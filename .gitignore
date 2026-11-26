@@ -5,4 +5,5 @@ coverage.out
 coverage.html
 .DS_Store
 .idea/
-.vscode/
+config.bat
+node_modules
