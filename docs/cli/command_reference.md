@@ -183,7 +183,8 @@ status 2 under the default `--gap-strategy fail`. See
 | `--quiet` | bool | — | suppress diagnostic output on stderr; only emit final exit code |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
 | `--stats-bar` | bool | — | show live ledger timing and ingest statistics on stderr (with --follow and a terminal stdout) |
-| `--dry-run` | bool | — | validate filters and report matches without writing to configured sinks |
+| `--dry-run` | bool | — | global preflight: validate filters, RPC and sink access, print a readiness checklist and exit without streaming |
+| `--dry-run-sinks` | bool | — | validate filters and report matches without writing to configured sinks |
 
 ```console
 # NDJSON into jq

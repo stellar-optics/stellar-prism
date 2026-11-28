@@ -295,11 +295,12 @@ A slow sink therefore slows polling instead of growing an unbounded queue.
 Lag always comes from one of two places, and the fix depends on which.
 
 1. **Take the sinks out of the picture.** Run the same command with
-   `--dry-run`, which applies every filter and reports matches without
-   writing to the configured sinks, and compare throughput with `--stats`:
+   `--dry-run-sinks`, which applies every filter and reports matches without
+   writing to the configured sinks, and compare throughput with `--stats`
+   (the global `--dry-run` only runs readiness checks and exits):
 
    ```console
-   prism events --contract CDLZF... --from 3960000 --limit 50000 --stats --dry-run
+   prism events --contract CDLZF... --from 3960000 --limit 50000 --stats --dry-run-sinks
    prism events --contract CDLZF... --from 3960000 --limit 50000 --stats --kafka-brokers ... --kafka-topic ...
    ```
 
@@ -498,7 +499,7 @@ rpc-url:
 | Symptom | First check | Likely fix |
 |---|---|---|
 | Exit 2, "gap in ... stream" | `prism health --json` → `oldestLedger` | Re-anchor (Path A), backfill (Path B), fix the lag that caused it |
-| `/readyz` 503, lag climbing | `--dry-run` vs normal throughput | Larger `--page-size` / `--backfill-workers`, or batch and fan out the sink |
+| `/readyz` 503, lag climbing | `--dry-run-sinks` vs normal throughput | Larger `--page-size` / `--backfill-workers`, or batch and fan out the sink |
 | "RPC call failed (... 429 ...)" | Request rate in `--wire-log` | `--adaptive`, larger `--page-size`, larger `--retry-backoff*`, an API key header |
 | "RPC call failed (... 503 ...)" | `prism health --follow` | Repeat `--rpc-url` to fail over; tune `--max-retries` for your supervisor |
 | Exit 1, "giving up after N consecutive failures" | stderr just before it | Raise `--max-retries`, or let the supervisor restart with a durable cursor |

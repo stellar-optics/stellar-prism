@@ -71,11 +71,13 @@ type streamFlags struct {
 	// decodeSpec resolves each contract's ABI and renders event topics and
 	// payloads with their declared field names.
 	decodeSpec bool
+	// dryRun replaces the configured sinks with a reporter that describes
+	// matches without delivering them (--dry-run-sinks).
+	dryRun bool
 
 	quiet     bool
 	verbosity int
 	stats     bool
-	dryRun    bool
 	statsBar  bool
 	// statusBar shows the ANSI footer while following on a terminal. It is on
 	// by default and turns itself off when stdout is redirected.
@@ -237,8 +239,8 @@ func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
 		"suppress diagnostic output on stderr; only emit final exit code")
 	cmd.Flags().BoolVar(&s.stats, "stats", false,
 		"print a run summary on exit: records processed, duplicates dropped, retries and elapsed time")
-	cmd.Flags().BoolVar(&s.dryRun, "dry-run", false,
-		"validate filters and report matches without writing to configured sinks")
+	cmd.Flags().BoolVar(&s.dryRun, "dry-run-sinks", false,
+		"validate filters and report matches without writing to configured sinks (the global --dry-run runs readiness checks and exits)")
 	cmd.Flags().BoolVar(&s.statusBar, "status-bar", true,
 		"show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal)")
 	cmd.Flags().BoolVar(&s.statsBar, "stats-bar", false,
@@ -904,6 +906,7 @@ func newEventsCmd(g *globalFlags, stdout, stderr io.Writer) *cobra.Command {
 		filterExpr    string
 		topicRegex    []string
 		contractsFile string
+		specPath      string
 		watchlistFile string
 	)
 
@@ -1034,6 +1037,24 @@ start the next run where the last one stopped.`,
 				sf.filter = filters
 			}
 
+			var localSpec *contractSpec
+			specContract := ""
+			if specPath != "" {
+				if sf.decodeSpec {
+					return fmt.Errorf("--spec and --decode-spec cannot be combined; choose a local spec or an RPC lookup")
+				}
+				if len(contractIDs) == 1 {
+					specContract = contractIDs[0]
+				} else if len(contractIDs) > 1 {
+					return fmt.Errorf("--spec supports at most one --contract; decoding locally needs an unambiguous contract")
+				}
+				var err error
+				localSpec, err = loadContractSpec(specPath, specContract)
+				if err != nil {
+					return err
+				}
+			}
+
 			client, closeClient, err := openClient(g, stderr)
 			if err != nil {
 				return err
@@ -1062,6 +1083,15 @@ start the next run where the last one stopped.`,
 				}
 				if sf.sampleRate > 0 || sf.maxRate > 0 {
 					src = stream.NewSampleFilter(src, sf.sampleRate, sf.maxRate)
+				}
+				if len(sf.excludeTopics) > 0 || len(sf.excludeContracts) > 0 {
+					src, err = stream.NewExcludeFilter(src, sf.excludeTopics, sf.excludeContracts)
+					if err != nil {
+						return nil, err
+					}
+				}
+				if localSpec != nil {
+					return localSpecDecoder(src, localSpec, specContract)
 				}
 				return src, nil
 			}
@@ -1100,6 +1130,8 @@ start the next run where the last one stopped.`,
 	cmd.Flags().StringVar(&watchlistFile, "watchlist", "",
 		"read contract IDs from this file (one per line, # comments allowed) and hot-reload it while streaming; lifts the 5-contract limit")
 	cmd.Flags().StringVar(&contractsFile, "contracts-file", "", "alias for --watchlist")
+	cmd.Flags().StringVar(&specPath, "spec", "",
+		"decode matching events with a local contract spec (.wasm or .json) instead of an RPC lookup")
 	// StringArray, not StringSlice: a comma separates segment *patterns*
 	// within one filter, which StringSlice's comma-splitting would destroy.
 	cmd.Flags().StringArrayVar(&sf.topicPatterns, "topic-pattern", nil,
@@ -1230,6 +1262,10 @@ func runStream(
 				return err
 			}
 		}
+	}
+
+	if g.dryRun {
+		return runDryRunCheck(ctx, cmd, client, sf, g, stdout, stderr)
 	}
 
 	// Diagnostics come from more than one goroutine: the stream reports
