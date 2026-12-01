@@ -328,8 +328,10 @@ sink failure stops the stream rather than dropping records.
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--webhook-url` | string | — | POST batches of records as JSON to this HTTP(S) endpoint |
-| `--webhook-batch-size` | int | `100` | records per webhook POST |
-| `--webhook-timeout` | duration | `1s` | POST a partial webhook batch after this long (0 means only the batch size triggers) |
+| `--webhook-batch-size` | int | `50` | records per webhook POST |
+| `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
+| `--webhook-timeout` | duration | `250ms` | deprecated alias for `--webhook-batch-timeout` |
+| `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
 | `--webhook-secret` | string | `$PRISM_WEBHOOK_SECRET` | HMAC-SHA256 secret for X-Prism-Signature |
 
