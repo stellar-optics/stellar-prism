@@ -46,14 +46,14 @@ var errType = reflect.TypeOf((*error)(nil)).Elem()
 // reflection helpers
 // ---------------------------------------------------------------------------
 
-func invokeMethod(client any, name string, args []any) (any, error, bool) {
+func invokeMethod(client any, name string, args []any) (any, bool, error) {
 	if client == nil {
-		return nil, errors.New("redis client is nil"), false
+		return nil, false, errors.New("redis client is nil")
 	}
 	v := reflect.ValueOf(client)
 	method := v.MethodByName(name)
 	if !method.IsValid() {
-		return nil, nil, false
+		return nil, false, nil
 	}
 	mt := method.Type()
 	n := mt.NumIn()
@@ -63,10 +63,10 @@ func invokeMethod(client any, name string, args []any) (any, error, bool) {
 		minArgs = n - 1
 	}
 	if len(args) < minArgs {
-		return nil, nil, false
+		return nil, false, nil
 	}
 	if !variadic && len(args) != n {
-		return nil, nil, false
+		return nil, false, nil
 	}
 
 	in := make([]reflect.Value, 0, n)
@@ -78,7 +78,7 @@ func invokeMethod(client any, name string, args []any) (any, error, bool) {
 				if rv.Type().ConvertibleTo(pt) {
 					rv = rv.Convert(pt)
 				} else {
-					return nil, nil, false
+					return nil, false, nil
 				}
 			}
 			in = append(in, rv)
@@ -93,7 +93,7 @@ func invokeMethod(client any, name string, args []any) (any, error, bool) {
 				if rv.Type().ConvertibleTo(elemType) {
 					rv = rv.Convert(elemType)
 				} else {
-					return nil, nil, false
+					return nil, false, nil
 				}
 			}
 			slice.Index(j).Set(rv)
@@ -107,7 +107,7 @@ func invokeMethod(client any, name string, args []any) (any, error, bool) {
 				if rv.Type().ConvertibleTo(pt) {
 					rv = rv.Convert(pt)
 				} else {
-					return nil, nil, false
+					return nil, false, nil
 				}
 			}
 			in = append(in, rv)
@@ -132,18 +132,18 @@ func invokeMethod(client any, name string, args []any) (any, error, bool) {
 			res = outs[0].Interface()
 		}
 	}
-	return res, err, true
+	return res, true, err
 }
 
-func callAny(client any, names []string, argSets [][]any) (any, error, bool) {
+func callAny(client any, names []string, argSets [][]any) (any, bool, error) {
 	for _, name := range names {
 		for _, args := range argSets {
-			if res, err, ok := invokeMethod(client, name, args); ok {
-				return res, err, true
+			if res, ok, err := invokeMethod(client, name, args); ok {
+				return res, true, err
 			}
 		}
 	}
-	return nil, nil, false
+	return nil, false, nil
 }
 
 func isNilReply(err error) bool {
@@ -201,15 +201,6 @@ func asString(v any) (string, error) {
 	return "", fmt.Errorf("cannot convert %T to string", v)
 }
 
-func commandString(v any) (string, error) {
-	if v == nil {
-		return "", nil
-	}
-	// If v already has a Result/Val method, asString handles it.
-	s, err := asString(v)
-	return s, err
-}
-
 func parseRedisKey(key any, fallback string) (string, error) {
 	switch v := key.(type) {
 	case nil:
@@ -253,14 +244,12 @@ type redisStoreBase struct {
 	mu     sync.Mutex
 }
 
-func (b *redisStoreBase) redisKey() string { return b.key }
-
 func (b *redisStoreBase) get(ctx context.Context, key string) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	argSets := [][]any{{ctx, key}, {key}}
-	res, err, ok := callAny(b.client, []string{"Get", "GetCtx", "Do"}, argSets)
+	res, ok, err := callAny(b.client, []string{"Get", "GetCtx", "Do"}, argSets)
 	if !ok {
 		return "", errors.New("redis client has no Get method")
 	}
@@ -286,7 +275,7 @@ func (b *redisStoreBase) set(ctx context.Context, key string, value any, expirat
 		{key, value, expiration},
 		{key, value},
 	}
-	_, err, ok := callAny(b.client, []string{"Set", "SetEx", "SetNX"}, argSets)
+	_, ok, err := callAny(b.client, []string{"Set", "SetEx", "SetNX"}, argSets)
 	if !ok {
 		return errors.New("redis client has no Set method")
 	}
@@ -303,7 +292,7 @@ func (b *redisStoreBase) setNX(ctx context.Context, key string, value any, expir
 		{key, value, expiration},
 		{key, value},
 	}
-	res, err, ok := callAny(b.client, []string{"SetNX", "Set"}, argSets)
+	res, ok, err := callAny(b.client, []string{"SetNX", "Set"}, argSets)
 	if !ok {
 		return false, errors.New("redis client has no SetNX method")
 	}
@@ -347,29 +336,11 @@ func (b *redisStoreBase) del(ctx context.Context, key string) error {
 		ctx = context.Background()
 	}
 	argSets := [][]any{{ctx, key}, {key}}
-	_, err, ok := callAny(b.client, []string{"Del", "Delete", "Unlink"}, argSets)
+	_, ok, err := callAny(b.client, []string{"Del", "Delete", "Unlink"}, argSets)
 	if !ok {
 		return nil
 	}
 	return err
-}
-
-func (b *redisStoreBase) eval(ctx context.Context, script string, keys []string, args ...any) (any, error, bool) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	all := []any{ctx, script, keys}
-	all = append(all, args...)
-	argSets := [][]any{all, {script, keys}}
-	// append args to second set too
-	second := []any{script, keys}
-	second = append(second, args...)
-	argSets[1] = second
-	res, err, ok := callAny(b.client, []string{"Eval", "EvalSha", "Do"}, argSets)
-	if !ok {
-		return nil, nil, false
-	}
-	return res, err, true
 }
 
 // ---------------------------------------------------------------------------
@@ -677,7 +648,6 @@ func (s *RedisCursorStore) Save(ctx context.Context, key string, state stream.Cu
 // [RedisLease.Renew] at least every TTL/2 to keep it.
 type RedisLease struct {
 	redisStoreBase
-	mu     sync.Mutex
 	holder string
 	ttl    time.Duration
 }
