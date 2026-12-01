@@ -1574,7 +1574,7 @@ key), `X-Prism-Timestamp` (Unix seconds) and, when a secret is configured,
 trusting a payload. The secret comes from `--webhook-secret` or
 `PRISM_WEBHOOK_SECRET`.
 
-Batching flushes at `--webhook-batch-size` records or `--webhook-timeout`
+Batching flushes at `--webhook-batch-size` records or `--webhook-batch-timeout`
 after the first buffered record, and on exit. Failures retry with exponential
 backoff from 100ms to 5s, ±20% jitter, honouring `Retry-After`; a 4xx other
 than 408/425/429 is treated as permanent. A failed batch stays buffered, so a

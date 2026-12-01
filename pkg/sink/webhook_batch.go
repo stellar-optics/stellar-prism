@@ -99,7 +99,10 @@ func NewWebhookBatch(opts WebhookBatchOptions) (*WebhookBatch, error) {
 	}
 	client := opts.Client
 	if client == nil {
-		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport := &http.Transport{}
+		if base, ok := http.DefaultTransport.(*http.Transport); ok {
+			transport = base.Clone()
+		}
 		transport.ForceAttemptHTTP2 = true
 		client = &http.Client{Transport: transport, Timeout: opts.Timeout}
 	}

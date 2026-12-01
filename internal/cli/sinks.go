@@ -237,8 +237,8 @@ func (s *sinkFlags) validate(cmd *cobra.Command) error {
 	if s.webhookTimeout < 0 {
 		return fmt.Errorf("--webhook-batch-timeout must not be negative")
 	}
-	if s.webhookConcurrency < 1 {
-		return fmt.Errorf("--webhook-concurrency must be greater than zero")
+	if s.webhookConcurrency < 0 {
+		return fmt.Errorf("--webhook-concurrency must not be negative")
 	}
 	if s.webhookMaxRetry < -1 {
 		return fmt.Errorf("--webhook-max-retries must be -1 or greater")

@@ -57,7 +57,7 @@ func TestWebhookSinkEndToEnd(t *testing.T) {
 		"--webhook-url", hook.URL,
 		"--webhook-secret", "s3cret",
 		"--webhook-batch-size", "2",
-		"--webhook-timeout", "50ms")
+		"--webhook-batch-timeout", "50ms")
 	if err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
