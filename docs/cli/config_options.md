@@ -319,7 +319,8 @@ Accepted by `events`, `serve`, `transactions`, `ledgers`, `operations`,
 | `csv-fields` | `PRISM_CSV_FIELDS` | all streaming commands |
 | `dlq-file` | `PRISM_DLQ_FILE` | all streaming commands |
 | `drain-timeout` | `PRISM_DRAIN_TIMEOUT` | all streaming commands |
-| `dry-run` | `PRISM_DRY_RUN` | all streaming commands |
+| `dry-run` | `PRISM_DRY_RUN` | all commands |
+| `dry-run-sinks` | `PRISM_DRY_RUN_SINKS` | all streaming commands |
 | `follow` | `PRISM_FOLLOW` | all streaming commands, `health` |
 | `format` | `PRISM_FORMAT` | all streaming commands |
 | `from` | `PRISM_FROM` | all streaming commands |

@@ -188,9 +188,13 @@ func isTerminalWriter(w io.Writer) bool {
 
 // globalFlags holds options shared by every subcommand.
 type globalFlags struct {
+	dryRun           bool
 	serveSSE         string
 	serveWS          string
 	serveGRPC        string
+	tlsCert          string
+	tlsKey           string
+	tlsAutoReload    bool
 	network          string
 	skipNetworkCheck bool
 	// color is one of "auto", "always" or "never", matching lens.
@@ -216,7 +220,8 @@ type globalFlags struct {
 	configFile string
 	// pprofPort enables the runtime profiling server on 127.0.0.1 when it is
 	// greater than zero.
-	pprofPort int
+	pprofPort   int
+	metricsPort int
 	// profilerFactory builds the profiler cmd/prism supplies. It is nil in
 	// library tests that do not exercise profiling.
 	profilerFactory ProfilerFactory
@@ -332,6 +337,8 @@ redacted before anything is written.`,
 
 	root.PersistentFlags().StringVar(&g.color, "color", "auto",
 		`when to colourise output: "auto", "always" or "never"`)
+	root.PersistentFlags().BoolVar(&g.dryRun, "dry-run", false,
+		"validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming")
 	root.PersistentFlags().StringArrayVar(&g.rpcURLs, "rpc-url", nil,
 		"Soroban RPC endpoint; repeat for a failover pool (default $"+rpc.URLEnvVar+", else "+rpc.DefaultURL+")")
 	root.PersistentFlags().StringArrayVarP(&g.headers, "header", "H", nil,
@@ -342,6 +349,8 @@ redacted before anything is written.`,
 		`write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr)`)
 	root.PersistentFlags().Int64Var(&g.wireLogMaxBody, "wire-log-max-body", 0,
 		"maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture)")
+	root.PersistentFlags().IntVar(&g.metricsPort, "metrics-port", 0,
+		"serve Prometheus metrics at /metrics on this port, e.g. 9090 (0 disables; --metrics-addr takes precedence)")
 	root.PersistentFlags().IntVar(&g.pprofPort, "pprof-port", 0,
 		"serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables)")
 	root.PersistentFlags().StringVar(&g.network, "network", "testnet",
@@ -356,6 +365,13 @@ redacted before anything is written.`,
 	root.PersistentFlags().StringVar(&g.serveWS, "ws", "", "broadcast WebSocket events at this listen address (/events or /ws)")
 	root.PersistentFlags().StringVar(&g.configFile, "config", "", "explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md")
 	root.PersistentFlags().StringVar(&g.serveGRPC, "serve-grpc", "", "serve gRPC PrismStream at this listen address")
+	root.PersistentFlags().StringVar(&g.tlsCert, "tls-cert", "", "path to TLS certificate file (PEM)")
+	root.PersistentFlags().StringVar(&g.tlsKey, "tls-key", "", "path to TLS private key file (PEM)")
+	root.PersistentFlags().BoolVar(&g.tlsAutoReload, "tls-auto-reload", false, "dynamically reload TLS certificate on file change")
+
+	abiCmd := newABICmd(g, stdout, stderr)
+	abiCmd.AddCommand(newABIInspectCmd(g, stdout, stderr))
+
 	root.AddCommand(
 		newServeCmd(g, stdout, stderr),
 		newEventsCmd(g, stdout, stderr),
@@ -363,19 +379,21 @@ redacted before anything is written.`,
 		newTransactionsCmd(g, stdout, stderr),
 		newOperationsCmd(g, stdout, stderr),
 		newSimulateCmd(g, stdout, stderr),
-		newABICmd(g, stdout, stderr),
+		abiCmd,
 		newStorageCmd(g, stdout, stderr),
 		newWASMCmd(g, stdout, stderr),
 		newFeeStatsCmd(g, stdout, stderr),
 		newContractsCmd(g, stdout, stderr),
 		newTradesCmd(g, stdout, stderr),
 		newHealthCmd(g, stdout, stderr),
+		newDoctorCmd(g, stdout, stderr),
 		newTxCmd(g, stdout, stderr),
 		newDiffCmd(g, stdout, stderr),
 		newGenerateTypesCmd(g, stdout, stderr),
 		newAuditCmd(g, stdout, stderr),
 		newAuditVerifyCmd(stdout, stderr),
 		newAggregateCmd(g, stdout, stderr),
+		newBenchmarkCmd(g, stdout, stderr),
 		newRewindCmd(stdout),
 		newReplayCmd(g, stdout, stderr),
 		newVersionCmd(stdout),
