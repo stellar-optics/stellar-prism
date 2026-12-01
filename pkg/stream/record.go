@@ -10,6 +10,7 @@
 package stream
 
 import (
+	"encoding/json"
 	"sync"
 	"time"
 )
@@ -118,8 +119,8 @@ type Record struct {
 }
 
 // Event is a Soroban event as delivered by RPC. The XDR fields are kept in
-// their base64 form so that decoding happens in the sink, only for the output
-// formats that need it.
+// their base64 form so sinks can re-decode them; SAC holds a decoded view when
+// the event matches a built-in Stellar Asset Contract token event.
 type Event struct {
 	// Type is "contract", "system" or "diagnostic".
 	Type string
@@ -136,6 +137,9 @@ type Event struct {
 	TopicXDR []string
 	// ValueXDR is the base64 ScVal payload.
 	ValueXDR string
+	// SAC is the decoded built-in Stellar Asset Contract token event, or nil
+	// for events that do not follow a SAC token shape.
+	SAC *SACEvent
 	// CallDepth is the zero-based invocation depth when call trace metadata is
 	// available. RPC getEvents currently omits this trace and leaves it zero.
 	CallDepth int
@@ -144,6 +148,37 @@ type Event struct {
 	// InvocationPath lists the contract IDs from the root invocation to the
 	// contract that emitted this event, when known.
 	InvocationPath []string
+	// SpecName is the contract-spec event name when local spec decoding matched.
+	SpecName string
+	// SpecParams are the named topics and data values decoded from the spec.
+	SpecParams []EventSpecParam
+	// Typed is set when the emitting contract's ABI was resolved and the
+	// topics and payload were decoded with it. It is nil when no spec was
+	// available, in which case the wire fields above are the output.
+	Typed *TypedEvent
+}
+
+// EventSpecParam is one named parameter of a spec-decoded event.
+type EventSpecParam struct {
+	Name     string
+	Type     string
+	Location string
+	XDR      string
+}
+
+// TypedEvent is an event rendered with its contract's declared ABI: the event
+// name and its named parameters rather than anonymous tuples.
+type TypedEvent struct {
+	// Name is the event name declared in the contract spec.
+	Name string
+	// Fields are the declared parameters, in declaration order.
+	Fields []TypedField
+}
+
+// TypedField is one named event parameter.
+type TypedField struct {
+	Name  string
+	Value string
 }
 
 // LedgerClose is ledger close metadata as delivered by RPC.
@@ -304,9 +339,14 @@ type StorageChange struct {
 	KeyXDR string
 	// EntryXDR is the base64 LedgerEntry, absent for removed entries.
 	EntryXDR string
+	// PreviousEntryXDR is the base64 LedgerEntry immediately before this
+	// mutation, when transaction metadata provides it or the source observed it.
+	PreviousEntryXDR string
 	// ChangeXDR is the base64 LedgerEntryChange exactly as the ledger emitted
 	// it, so consumers can re-decode without reconstructing anything.
-	ChangeXDR       string
+	ChangeXDR string
+	// StructuralDiff is populated by the contract diff source.
+	StructuralDiff  string
 	LiveUntilLedger uint32
 	RemainingTTL    uint32
 	TTLWarning      bool
@@ -324,6 +364,14 @@ type WASMEvent struct {
 	WASMHash string
 	// WASMSize is the byte length of the uploaded code, when available.
 	WASMSize int
+	// WASMSizeLimitBytes is the network's configured maximum contract size.
+	WASMSizeLimitBytes uint32
+	// WASMSizePercent is the percentage of the size budget used by the upload.
+	WASMSizePercent float64
+	// WASMSizeWarning marks uploads approaching the network limit.
+	WASMSizeWarning bool
+	// WASMSizeExceeded marks uploads larger than the network limit.
+	WASMSizeExceeded bool
 	// Executable describes how the contract was created: "wasm", "stellar_asset"
 	// or another future executable type.
 	Executable string
@@ -358,22 +406,33 @@ type FootprintConflict struct {
 
 // Simulation is the resource estimate returned by simulateTransaction.
 type Simulation struct {
-	Ledger         uint32
-	Error          string
-	ReturnValueXDR string
-	Instructions   uint32
-	DiskReadBytes  uint32
-	WriteBytes     uint32
-	MinResourceFee int64
-	Changed        []string
-	Previous       *SimulationSnapshot
+	Ledger             uint32
+	Error              string
+	ReturnValueXDR     string
+	ReturnValueJSON    json.RawMessage
+	Instructions       uint32
+	DiskReadBytes      uint32
+	WriteBytes         uint32
+	MinResourceFee     int64
+	ReadOnlyFootprint  []string
+	ReadWriteFootprint []string
+	AuthXDR            []string
+	AuthJSON           []json.RawMessage
+	EventsXDR          []string
+	EventsJSON         []json.RawMessage
+	Changed            []string
+	Previous           *SimulationSnapshot
 }
 
 // SimulationSnapshot contains the comparable values from the previous head.
 type SimulationSnapshot struct {
-	ReturnValueXDR string
-	Instructions   uint32
-	DiskReadBytes  uint32
-	WriteBytes     uint32
-	MinResourceFee int64
+	ReturnValueXDR     string
+	Instructions       uint32
+	DiskReadBytes      uint32
+	WriteBytes         uint32
+	MinResourceFee     int64
+	ReadOnlyFootprint  []string
+	ReadWriteFootprint []string
+	AuthXDR            []string
+	EventsXDR          []string
 }

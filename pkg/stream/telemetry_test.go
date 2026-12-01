@@ -88,7 +88,7 @@ func TestRecordAttributesIdentifyTheRecord(t *testing.T) {
 	}
 	attrs := make(map[string]string, len(RecordAttributes(record)))
 	for _, kv := range RecordAttributes(record) {
-		attrs[string(kv.Key)] = kv.Value.Emit()
+		attrs[string(kv.Key)] = kv.Value.String()
 	}
 
 	want := map[string]string{
@@ -111,7 +111,7 @@ func TestRecordAttributesIdentifyTheRecord(t *testing.T) {
 func TestRecordAttributesFallBackToTransactionHash(t *testing.T) {
 	attrs := make(map[string]string)
 	for _, kv := range RecordAttributes(Record{Sequence: 7, Kind: KindTransaction, Transaction: &Transaction{Hash: "abc123"}}) {
-		attrs[string(kv.Key)] = kv.Value.Emit()
+		attrs[string(kv.Key)] = kv.Value.String()
 	}
 	if got, want := attrs["transaction.hash"], "abc123"; got != want {
 		t.Errorf("transaction.hash = %q, want %q", got, want)
