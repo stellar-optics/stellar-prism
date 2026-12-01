@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -116,14 +117,64 @@ func TestEventsCommandDryRunHasNoOutputSideEffects(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
-	if stdout != "" {
-		t.Fatalf("stdout = %q, want no delivered records", stdout)
+	for _, want := range []string{
+		"dry-run readiness:",
+		"[ok] filter syntax",
+		"[ok] rpc health",
+		"[ok] latest ledger",
+		"[ok] sink configuration",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout missing %q\n%s", want, stdout)
+		}
 	}
-	if !strings.Contains(stderr, "dry-run: match") {
-		t.Fatalf("stderr = %q, want dry-run diagnostics", stderr)
+	if strings.Contains(stdout, `"kind":"event"`) {
+		t.Fatalf("stdout contains streamed records\n%s", stdout)
+	}
+	if strings.Contains(stderr, "dry-run: match") {
+		t.Fatalf("stderr = %q, want no record diagnostics", stderr)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("output file exists or stat failed: %v", err)
+	}
+}
+
+func TestEventsCommandDryRunFailsOnUnhealthyRPC(t *testing.T) {
+	srv := fakerpc.NewServer(fakerpc.MakeEvents(2200, 1))
+	srv.SetHealthError(errors.New("endpoint down"))
+	withFake(t, srv)
+
+	stdout, _, err := run(t, "events", "--from", "2200", "--dry-run")
+	if err == nil {
+		t.Fatal("Execute() error = nil, want a readiness failure")
+	}
+	if !strings.Contains(stdout, "[FAIL] rpc health") {
+		t.Fatalf("stdout = %q, want failed RPC health check", stdout)
+	}
+}
+
+func TestEventsCommandDryRunFailsOnInvalidContract(t *testing.T) {
+	withFake(t, fakerpc.NewServer(fakerpc.MakeEvents(2300, 1)))
+
+	stdout, _, err := run(t, "events", "--from", "2300", "--dry-run", "--contract", "not-a-contract")
+	if err == nil {
+		t.Fatal("Execute() error = nil, want a readiness failure")
+	}
+	if !strings.Contains(stdout, "[FAIL] contract addresses") || !strings.Contains(stdout, "invalid contract address") {
+		t.Fatalf("stdout = %q, want failed contract validation", stdout)
+	}
+}
+
+func TestEventsCommandDryRunFailsOnUnreachableSink(t *testing.T) {
+	withFake(t, fakerpc.NewServer(fakerpc.MakeEvents(2400, 1)))
+
+	stdout, _, err := run(t, "events", "--from", "2400", "--dry-run",
+		"--webhook-url", "http://127.0.0.1:1")
+	if err == nil {
+		t.Fatal("Execute() error = nil, want a readiness failure")
+	}
+	if !strings.Contains(stdout, "[FAIL] webhook sink") {
+		t.Fatalf("stdout = %q, want failed webhook check", stdout)
 	}
 }
 
@@ -401,9 +452,24 @@ func TestEventsCommandStateFileResumesAcrossRestarts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading state file: %v", err)
 	}
-	var st stream.State
-	if err := json.Unmarshal(data, &st); err != nil {
+	// The CLI keys every stream by its stream ID, so the file is a shared
+	// (partitioned) document holding this one stream.
+	var doc struct {
+		Version int                     `json:"version"`
+		Streams map[string]stream.State `json:"streams"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatalf("state file is not valid JSON: %v\n%s", err, data)
+	}
+	if doc.Version != stream.PartitionedStateVersion || len(doc.Streams) != 1 {
+		t.Fatalf("state file = %s, want one stream in a version %d document", data, stream.PartitionedStateVersion)
+	}
+	var st stream.State
+	for id, entry := range doc.Streams {
+		if !strings.HasPrefix(id, "events/") {
+			t.Errorf("derived stream ID = %q, want it to start with the command name", id)
+		}
+		st = entry
 	}
 	last := events[len(events)-1]
 	if st.Version != stream.StateVersion || st.Source != "events" ||
@@ -904,20 +970,10 @@ func TestEventsCommandShutsDownCleanlyOnSignal(t *testing.T) {
 		t.Fatalf("reading the state file: %v", err)
 	}
 	var found bool
-	for _, line := range nonEmptyLines(string(data)) {
-		var meta struct {
-			Cursor string `json:"cursor"`
-			Ledger uint32 `json:"ledger"`
-		}
-		if err := json.Unmarshal([]byte(line), &meta); err != nil {
-			t.Errorf("the state file holds an unreadable entry: %v\n%s", err, line)
-			continue
-		}
-		if meta.Cursor != "" {
-			found = true
-			if meta.Ledger != 1002 {
-				t.Errorf("the committed cursor is at ledger %d, want 1002", meta.Ledger)
-			}
+	for _, e := range committedCursors(t, data) {
+		found = true
+		if e.Ledger != 1002 {
+			t.Errorf("the committed cursor is at ledger %d, want 1002", e.Ledger)
 		}
 	}
 	if !found {

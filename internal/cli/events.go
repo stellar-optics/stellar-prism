@@ -38,6 +38,8 @@ type streamFlags struct {
 	heartbeat        time.Duration
 	pageSize         uint
 	retries          int
+	retryBackoff     time.Duration // first retry wait; see backoff
+	retryBackoffMax  time.Duration // retry wait ceiling; see backoff
 	adaptive         bool
 	backfillWorkers  int
 	batch            bool
@@ -47,7 +49,8 @@ type streamFlags struct {
 	maxGapRecoveries int
 	// pgDSN enables durable cursors in PostgreSQL. Empty means off, subject
 	// to the environment default resolved in runStream.
-	pgDSN string
+	pgDSN   string
+	statePG string
 	// pgCursorKey overrides the derived cursor row name.
 	pgCursorKey string
 	// derivedKey is computed by each command from its own query before
@@ -65,11 +68,20 @@ type streamFlags struct {
 	amqpExchange     string
 	amqpRoutingKey   string
 
+	// decodeSpec resolves each contract's ABI and renders event topics and
+	// payloads with their declared field names.
+	decodeSpec bool
+	// dryRun replaces the configured sinks with a reporter that describes
+	// matches without delivering them (--dry-run-sinks).
+	dryRun bool
+
 	quiet     bool
 	verbosity int
 	stats     bool
-	dryRun    bool
 	statsBar  bool
+	// statusBar shows the ANSI footer while following on a terminal. It is on
+	// by default and turns itself off when stdout is redirected.
+	statusBar bool
 	process   func([]stream.Record) ([]stream.Record, error)
 	filter    stream.RecordFilter
 
@@ -81,8 +93,11 @@ type streamFlags struct {
 	rotateCompress bool
 	rotateKeep     int
 
-	stateFile     string
-	resume        bool
+	stateFile string
+	resume    bool
+	// state selects and bounds this stream's partition of a shared
+	// --state-file; see flags.go.
+	state         stateFlags
 	pruneInterval time.Duration
 	pruneKeep     int
 	pruneMaxAge   time.Duration
@@ -98,6 +113,7 @@ type streamFlags struct {
 	stateKMSProvider string
 	// stateKMSKeyID identifies the key in the key management service.
 	stateKMSKeyID string
+	kmsKeyID      string
 	// stateKMSRegion is the region of the AWS key.
 	stateKMSRegion string
 	// stateKMSTokenEnv names the environment variable holding the token
@@ -111,6 +127,8 @@ type streamFlags struct {
 	haHeartbeat time.Duration
 	// haTTL is how long the lease stays valid without a renewal.
 	haTTL time.Duration
+	// haStandbyPoll is how often a standby asks for the lease.
+	haStandbyPoll time.Duration
 
 	// healthPort is the port the liveness and readiness probes are served
 	// on. Zero leaves them off.
@@ -125,7 +143,10 @@ type streamFlags struct {
 
 	// dlqFile is the optional dead letter queue. When set, records that fail
 	// validation or delivery are written there instead of stopping the run.
-	dlqFile          string
+	dlqFile string
+	// dlqDir writes one JSON file per failed record instead of appending to a
+	// shared queue file, so each failure can be inspected and replayed alone.
+	dlqDir           string
 	maxRecordRetries int
 
 	// stateKey identifies this stream inside the cursor metadata file. Two
@@ -137,6 +158,13 @@ type streamFlags struct {
 	// them empty, which is what keeps runStream generic.
 	topicPatterns []string
 	fanoutDir     string
+
+	// aggregate, aggregateWindow and aggregateEvery are events-only. With
+	// aggregate set, records feed a sliding time window and rolling
+	// throughput is printed in place of each event.
+	aggregate       bool
+	aggregateWindow time.Duration
+	aggregateEvery  time.Duration
 
 	// dedupWindow is the events-only re-poll de-duplicator window. Zero
 	// disables it.
@@ -154,6 +182,7 @@ type streamFlags struct {
 }
 
 func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
+	before := flagNames(cmd)
 	cmd.Flags().BoolVarP(&s.follow, "follow", "f", false,
 		"keep streaming as new ledgers close, like tail -f")
 	cmd.Flags().Uint32Var(&s.from, "from", 0,
@@ -167,7 +196,7 @@ func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
 	cmd.Flags().BoolVar(&s.asJSON, "json", false,
 		"emit NDJSON, one record per line")
 	cmd.Flags().StringVar(&s.format, "format", "", "output format: csv or tsv (default is human-readable; --json remains supported)")
-	cmd.Flags().StringVar(&s.csvFields, "csv-fields", "", "comma-separated CSV/TSV columns: id,ledger,time,kind,contract,tx,topic0,value")
+	cmd.Flags().StringVar(&s.csvFields, "csv-fields", "", "comma-separated CSV/TSV columns: timestamp,ledger,tx_hash,contract_id,topics,value")
 	cmd.Flags().BoolVar(&s.tsv, "tsv", false, "write tab-separated output (equivalent to --format tsv)")
 	cmd.Flags().BoolVar(&s.raw, "raw", false,
 		"leave XDR base64-encoded instead of decoding it")
@@ -181,12 +210,19 @@ func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
 		"how many records to request per RPC call")
 	cmd.Flags().IntVar(&s.retries, "max-retries", 0,
 		"give up after this many consecutive RPC failures (0 means never give up)")
+	defaultBackoff := stream.DefaultBackoff()
+	cmd.Flags().DurationVar(&s.retryBackoff, "retry-backoff", defaultBackoff.Initial,
+		"wait before the first retry of a failed RPC call; each further retry doubles it, with jitter (0 uses the default)")
+	cmd.Flags().DurationVar(&s.retryBackoffMax, "retry-backoff-max", defaultBackoff.Max,
+		"longest wait between retries of a failed RPC call (0 uses the default)")
 	cmd.Flags().StringVar(&s.pgDSN, "pg-dsn", "",
 		"PostgreSQL DSN for a durable cursor, so a restart resumes where this run stopped (default $"+envPGDSN+"; empty disables persistence)")
+	cmd.Flags().StringVar(&s.statePG, "state-pg", "",
+		"alias for --pg-dsn: PostgreSQL DSN for a durable cursor")
 	cmd.Flags().StringVar(&s.pgCursorKey, "pg-cursor-key", "",
 		"cursor row to save and resume under (default: <command>/<hash of --from and filters, so each distinct stream resumes itself)")
 	cmd.Flags().BoolVar(&s.adaptive, "adaptive", false,
-		"tune the wait between polls from how many new ledgers close each interval (with --follow)")
+		"schedule each poll for the predicted next ledger close, from a moving average of recent close intervals (with --follow)")
 	cmd.Flags().IntVar(&s.backfillWorkers, "backfill-workers", 1,
 		"fetch historical pages concurrently with this many workers when --from is set (1 means sequential)")
 	cmd.Flags().BoolVar(&s.batch, "batch", false,
@@ -203,10 +239,12 @@ func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
 		"suppress diagnostic output on stderr; only emit final exit code")
 	cmd.Flags().BoolVar(&s.stats, "stats", false,
 		"print a run summary on exit: records processed, duplicates dropped, retries and elapsed time")
-	cmd.Flags().BoolVar(&s.dryRun, "dry-run", false,
-		"validate filters and report matches without writing to configured sinks")
+	cmd.Flags().BoolVar(&s.dryRun, "dry-run-sinks", false,
+		"validate filters and report matches without writing to configured sinks (the global --dry-run runs readiness checks and exits)")
+	cmd.Flags().BoolVar(&s.statusBar, "status-bar", true,
+		"show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal)")
 	cmd.Flags().BoolVar(&s.statsBar, "stats-bar", false,
-		"show live ledger timing and ingest statistics on stderr (with --follow and a terminal stdout)")
+		"deprecated alias for --status-bar (with --follow and a terminal stdout)")
 	cmd.Flags().StringVar(&s.output, "output-file", "",
 		"append records to this file instead of stdout")
 	cmd.Flags().Int64Var(&s.rotateSize, "rotate-size", 0,
@@ -235,6 +273,8 @@ func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
 		`encrypt the state file with a key management service: "aws" or "gcp"`)
 	cmd.Flags().StringVar(&s.stateKMSKeyID, "state-kms-key-id", "",
 		"the key to use in the key management service (an ARN for AWS, a resource name for GCP)")
+	cmd.Flags().StringVar(&s.kmsKeyID, "kms-key-id", "",
+		"alias for --state-kms-key-id: the key to use in the key management service")
 	cmd.Flags().StringVar(&s.stateKMSRegion, "state-kms-region", "",
 		"region of the AWS key (default us-east-1, else $AWS_REGION)")
 	cmd.Flags().StringVar(&s.stateKMSTokenEnv, "state-kms-token-env", gcsTokenEnvVar,
@@ -245,6 +285,8 @@ func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
 		"how often the leader renews the lease")
 	cmd.Flags().DurationVar(&s.haTTL, "ha-ttl", stream.DefaultHATTL,
 		"how long the lease stays valid without a renewal")
+	cmd.Flags().DurationVar(&s.haStandbyPoll, "ha-standby-poll", stream.DefaultHAStandbyPoll,
+		"how often a standby polls for the lease; bounds failover time after the leader exits")
 	cmd.Flags().IntVar(&s.healthPort, "health-port", 0,
 		"serve /healthz, /readyz and /metrics on this port (0 disables the health server)")
 	cmd.Flags().Uint32Var(&s.maxLag, "max-lag", 0,
@@ -253,6 +295,8 @@ func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
 		"how long a shutdown may take to flush records and commit the final cursor")
 	cmd.Flags().StringVar(&s.dlqFile, "dlq-file", "",
 		"append malformed or undeliverable records to this file as NDJSON instead of stopping the stream")
+	cmd.Flags().StringVar(&s.dlqDir, "dlq-dir", "",
+		"write each malformed or undeliverable record to its own <timestamp>_<id>.json file in this directory, retrying transient failures with exponential backoff")
 	cmd.Flags().IntVar(&s.maxRecordRetries, "max-record-retries", 0,
 		"retry a failed record this many times before writing it to the dead-letter queue")
 	cmd.Flags().StringSliceVar(&s.kafkaBrokers, "kafka-brokers", nil,
@@ -271,6 +315,7 @@ func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
 		"AMQP routing key (default: the queue name)")
 	registerFlagCompletion(cmd, "kafka-partition-by", string(sink.PartitionContract), string(sink.PartitionTx), string(sink.PartitionRecord))
 	s.sinks.register(cmd)
+	s.registerStateFlags(cmd, before)
 }
 
 // validate checks the stream options before anything is fetched.
@@ -305,6 +350,13 @@ func (s *streamFlags) validate(cmd *cobra.Command) error {
 	if s.backfillWorkers < 1 {
 		return fmt.Errorf("--backfill-workers must be at least 1")
 	}
+	if s.retryBackoff < 0 || s.retryBackoffMax < 0 {
+		return fmt.Errorf("--retry-backoff and --retry-backoff-max must not be negative")
+	}
+	if b := s.backoff(); b.Max < b.Initial && s.retryBackoffMax > 0 {
+		return fmt.Errorf("--retry-backoff-max (%s) must not be less than --retry-backoff (%s)",
+			b.Max, b.Initial)
+	}
 	if _, _, err := s.rewindDistance(); err != nil {
 		return err
 	}
@@ -330,6 +382,20 @@ func (s *streamFlags) validate(cmd *cobra.Command) error {
 	if s.dlqFile != "" && s.output != "" && samePath(s.dlqFile, s.output) {
 		return fmt.Errorf("--dlq-file must differ from --output-file")
 	}
+	if s.sinks.fileRotatePath != "" {
+		if s.output != "" && samePath(s.sinks.fileRotatePath, s.output) {
+			return fmt.Errorf("--sink-file-rotate must differ from --output-file")
+		}
+		if s.dlqFile != "" && samePath(s.sinks.fileRotatePath, s.dlqFile) {
+			return fmt.Errorf("--sink-file-rotate must differ from --dlq-file")
+		}
+	}
+	if s.dlqFile != "" && s.dlqDir != "" {
+		return fmt.Errorf("--dlq-file and --dlq-dir are mutually exclusive")
+	}
+	if s.dlqDir != "" && s.output != "" && samePath(s.dlqDir, s.output) {
+		return fmt.Errorf("--dlq-dir must differ from --output-file")
+	}
 	if s.sinks.auditFile != "" {
 		if s.output != "" && samePath(s.sinks.auditFile, s.output) {
 			return fmt.Errorf("--sink-audit must differ from --output-file")
@@ -341,8 +407,8 @@ func (s *streamFlags) validate(cmd *cobra.Command) error {
 	if s.maxRecordRetries < 0 {
 		return fmt.Errorf("--max-record-retries must not be negative")
 	}
-	if s.maxRecordRetries > 0 && s.dlqFile == "" {
-		return fmt.Errorf("--max-record-retries requires --dlq-file")
+	if s.maxRecordRetries > 0 && s.dlqFile == "" && s.dlqDir == "" {
+		return fmt.Errorf("--max-record-retries requires --dlq-file or --dlq-dir")
 	}
 	if s.dedupWindow < 0 {
 		return fmt.Errorf("--dedup-window must not be negative")
@@ -362,7 +428,13 @@ func (s *streamFlags) validate(cmd *cobra.Command) error {
 	if s.statsBar && !s.follow {
 		return fmt.Errorf("--stats-bar requires --follow")
 	}
+	if err := s.validateAggregate(cmd); err != nil {
+		return err
+	}
 	if err := s.validateState(cmd); err != nil {
+		return err
+	}
+	if err := s.validateStateFlags(cmd); err != nil {
 		return err
 	}
 	if err := s.validateRuntime(); err != nil {
@@ -394,6 +466,9 @@ func (s *streamFlags) validateRuntime() error {
 	}
 	if s.haTTL < 0 {
 		return fmt.Errorf("--ha-ttl must not be negative")
+	}
+	if s.haStandbyPoll < 0 {
+		return fmt.Errorf("--ha-standby-poll must not be negative")
 	}
 	if s.haHeartbeat > 0 && s.haTTL > 0 && s.haTTL < 2*s.haHeartbeat {
 		// A lease that expires before the leader could renew it would be
@@ -465,11 +540,17 @@ func (s *streamFlags) validateStateEncryption(cmd *cobra.Command) error {
 	if s.statePassphraseFile != "" {
 		sources++
 	}
+	if s.stateKMSKeyID == "" {
+		s.stateKMSKeyID = s.kmsKeyID
+	}
 	if s.stateKMSProvider != "" {
 		sources++
 	}
 	if sources > 1 {
 		return fmt.Errorf("only one of --state-passphrase-env, --state-passphrase-file and --state-kms-provider may be given")
+	}
+	if s.stateKMSKeyID == "" {
+		s.stateKMSKeyID = s.kmsKeyID
 	}
 	if s.stateKMSProvider != "" {
 		provider := strings.ToLower(s.stateKMSProvider)
@@ -584,20 +665,39 @@ func (s *streamFlags) newSink(
 	}
 
 	var dlq *sink.DLQ
-	if s.dlqFile != "" {
-		file, err := os.OpenFile(s.dlqFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-		if err != nil {
-			closeSink(out)
-			return nil, fmt.Errorf("opening dead letter queue: %w", err)
+	if s.dlqFile != "" || s.dlqDir != "" {
+		var writer io.Writer
+		var closeWriter bool
+		if s.dlqFile != "" {
+			file, err := os.OpenFile(s.dlqFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+			if err != nil {
+				closeSink(out)
+				return nil, fmt.Errorf("opening dead letter queue: %w", err)
+			}
+			writer, closeWriter = file, true
 		}
 
-		dlq, err = sink.NewDLQ(out, file, sink.DLQOptions{
+		opts := sink.DLQOptions{
 			MaxRecordRetries: s.maxRecordRetries,
-			CloseWriter:      true,
+			CloseWriter:      closeWriter,
 			OnDeadLetter:     onDeadLetter,
-		})
+			Directory:        s.dlqDir,
+		}
+		if s.dlqDir != "" {
+			// A per-record queue is meant to survive transient outages, so it
+			// retries by default even when --max-record-retries was not given.
+			if opts.MaxRecordRetries == 0 {
+				opts.MaxRecordRetries = sink.DefaultDLQRetries
+			}
+			opts.RetryBackoff = 100 * time.Millisecond
+			opts.MaxRetryBackoff = 5 * time.Second
+		}
+
+		dlq, err = sink.NewDLQ(out, writer, opts)
 		if err != nil {
-			_ = file.Close()
+			if closer, ok := writer.(io.Closer); ok {
+				_ = closer.Close()
+			}
 			closeSink(out)
 			return nil, err
 		}
@@ -677,6 +777,15 @@ type closingSink struct {
 // Close runs the teardown registered by the code that built the chain.
 func (c *closingSink) Close() error { return c.closeFn() }
 
+// QueueDepth forwards the buffered-record count of the wrapped sink, so a
+// metrics collector outside the chain can still report the batch backlog.
+func (c *closingSink) QueueDepth() int {
+	if reporter, ok := c.Sink.(interface{ QueueDepth() int }); ok {
+		return reporter.QueueDepth()
+	}
+	return 0
+}
+
 // closeSink releases a sink that was built before a later construction step
 // failed, so a validation error cannot leak an open file.
 func closeSink(s stream.Sink) {
@@ -686,6 +795,24 @@ func closeSink(s stream.Sink) {
 }
 
 // options builds the tailer options implied by the flags.
+// backoff is the retry schedule for failed RPC calls: --retry-backoff,
+// doubled after each consecutive failure up to --retry-backoff-max, with
+// full jitter so several instances do not retry in lockstep. Unset values
+// leave the zero Backoff, which the tailer replaces with its default.
+func (s *streamFlags) backoff() stream.Backoff {
+	if s.retryBackoff <= 0 && s.retryBackoffMax <= 0 {
+		return stream.Backoff{}
+	}
+	b := stream.DefaultBackoff()
+	if s.retryBackoff > 0 {
+		b.Initial = s.retryBackoff
+	}
+	if s.retryBackoffMax > 0 {
+		b.Max = s.retryBackoffMax
+	}
+	return b
+}
+
 func (s *streamFlags) options(stderr io.Writer, quiet bool) (stream.Options, error) {
 	strategy, err := stream.ParseGapStrategy(s.gapStrategy)
 	if err != nil {
@@ -710,6 +837,7 @@ func (s *streamFlags) options(stderr io.Writer, quiet bool) (stream.Options, err
 		Filter:       s.filter,
 		PollInterval: s.poll,
 		MaxRetries:   s.retries,
+		Backoff:      s.backoff(),
 		// DrainTimeout bounds the final flush, so a sink that cannot be
 		// written does not hold the process past the grace period an
 		// orchestrator gives it.
@@ -778,6 +906,8 @@ func newEventsCmd(g *globalFlags, stdout, stderr io.Writer) *cobra.Command {
 		filterExpr    string
 		topicRegex    []string
 		contractsFile string
+		specPath      string
+		watchlistFile string
 	)
 
 	cmd := &cobra.Command{
@@ -795,8 +925,10 @@ last. The semantics are identical to ` + "`stellar events --topic`" + `.
 
 Use --filter-expr for client-side predicates over decoded values and topics,
 or --topic-regex for regular expressions over decoded topic symbols and
-strings. --contracts-file reads a hot-reloaded watchlist; addresses beyond
-the RPC limit of five are queried in coordinated groups.
+strings. --watchlist reads contract IDs from a file and reloads it whenever it
+changes, so contracts can be added or removed without restarting a --follow
+stream; addresses beyond the RPC limit of five are queried in coordinated
+groups.
 
 Events are retained by RPC for roughly 24 hours, so --from cannot reach
 further back than that. If the stream ever falls behind that window, prism
@@ -821,10 +953,13 @@ start the next run where the last one stopped.`,
   prism events --filter-expr 'value.amount > 1000000000 && topics[0].symbol == "transfer"'
 
   # Match related topic names and hot-reload a larger contract set
-  prism events --contracts-file /etc/prism/watchlist.txt --topic-regex '0:^transfer.*,1:.*' --follow
+  prism events --watchlist /etc/prism/watchlist.txt --topic-regex '0:^transfer.*,1:.*' --follow
 
   # Backfill from a ledger then keep following
   prism events --from 1234567 --follow
+
+  # Rolling throughput over the last minute, printed every 10s
+  prism events --watchlist ./watchlist.txt --follow --aggregate --window 1m
 
   # Resume across restarts with a durable cursor in PostgreSQL
   prism events --contract CBGSB... --follow --pg-dsn "$PRISM_PG_DSN"
@@ -854,31 +989,70 @@ start the next run where the last one stopped.`,
 				}
 				filters = append(filters, compiled)
 			}
-			if len(filters) > 0 {
-				sf.filter = filters
+			watchPath, err := resolveWatchlistFlag(watchlistFile, contractsFile)
+			if err != nil {
+				return err
 			}
-			var watchlist *stream.WatchlistManager
-			var cancelWatch context.CancelFunc
-			if contractsFile != "" {
+			var watchlist *stream.WatchlistFilter
+			if watchPath != "" {
 				if len(contractIDs) != 0 {
-					return fmt.Errorf("--contract cannot be combined with --contracts-file")
+					return fmt.Errorf("--contract cannot be combined with --watchlist")
 				}
-				var err error
-				watchlist, err = stream.NewWatchlistManager(contractsFile)
+				watchlist, err = stream.NewWatchlistFilter(watchPath)
 				if err != nil {
 					return err
 				}
-				watchCtx, cancel := context.WithCancel(cmd.Context())
-				cancelWatch = cancel
+				watchlist.OnChange(func(change stream.WatchlistChange) {
+					if !sf.quiet {
+						logWatchlistChange(stderr, watchPath, change)
+					}
+				})
+				watchCtx, cancelWatch := context.WithCancel(cmd.Context())
 				defer cancelWatch()
 				if err := watchlist.Start(watchCtx); err != nil {
 					return err
 				}
 				go func() {
 					for err := range watchlist.Errors() {
-						fmt.Fprintf(stderr, "prism: %v\n", err)
+						fmt.Fprintf(stderr, "prism: %v; keeping the previous watchlist\n", err)
 					}
 				}()
+				if !sf.quiet {
+					fmt.Fprintf(stderr, "prism: watching %d contracts from %s (hot-reload enabled)\n", watchlist.Len(), watchPath)
+				}
+				// The RPC filter already narrows each request to the active
+				// set; the client-side filter additionally drops records from
+				// a contract removed after its page was fetched, so a removal
+				// takes effect on the very next record.
+				filters = append(filters, watchlist)
+			}
+			if len(sf.excludeTopics) > 0 || len(sf.excludeContracts) > 0 {
+				blacklist, err := stream.NewBlacklistFilter(sf.excludeTopics, sf.excludeContracts)
+				if err != nil {
+					return err
+				}
+				filters = append(filters, blacklist)
+			}
+			if len(filters) > 0 {
+				sf.filter = filters
+			}
+
+			var localSpec *contractSpec
+			specContract := ""
+			if specPath != "" {
+				if sf.decodeSpec {
+					return fmt.Errorf("--spec and --decode-spec cannot be combined; choose a local spec or an RPC lookup")
+				}
+				if len(contractIDs) == 1 {
+					specContract = contractIDs[0]
+				} else if len(contractIDs) > 1 {
+					return fmt.Errorf("--spec supports at most one --contract; decoding locally needs an unambiguous contract")
+				}
+				var err error
+				localSpec, err = loadContractSpec(specPath, specContract)
+				if err != nil {
+					return err
+				}
 			}
 
 			client, closeClient, err := openClient(g, stderr)
@@ -887,7 +1061,9 @@ start the next run where the last one stopped.`,
 			}
 			defer closeClient()
 
-			sf.stateKey = eventsStateKey(contractIDs, topics, eventTypes)
+			sf.stateKey = eventsStateKey(contractIDs, topics, eventTypes,
+				filterPart("exclude-contract", sf.excludeContracts),
+				filterPart("exclude-topic", sf.excludeTopics))
 
 			newSource := func(startLedger uint32) (stream.Source, error) {
 				query := stream.EventQuery{
@@ -913,6 +1089,9 @@ start the next run where the last one stopped.`,
 					if err != nil {
 						return nil, err
 					}
+				}
+				if localSpec != nil {
+					return localSpecDecoder(src, localSpec, specContract)
 				}
 				return src, nil
 			}
@@ -946,7 +1125,13 @@ start the next run where the last one stopped.`,
 		"event type to include: contract, system or diagnostic (default: all)")
 	cmd.Flags().StringVar(&filterExpr, "filter-expr", "", "client-side boolean expression evaluated against decoded event payloads")
 	cmd.Flags().StringArrayVar(&topicRegex, "topic-regex", nil, "client-side topic rule as segment-index:regexp; repeatable and all rules must match")
-	cmd.Flags().StringVar(&contractsFile, "contracts-file", "", "read and hot-reload contract IDs from this file (one per line)")
+	cmd.Flags().BoolVar(&sf.decodeSpec, "decode-spec", false,
+		"resolve each contract's ABI through RPC and render events with their declared field names (falls back to the wire shape when no spec is published)")
+	cmd.Flags().StringVar(&watchlistFile, "watchlist", "",
+		"read contract IDs from this file (one per line, # comments allowed) and hot-reload it while streaming; lifts the 5-contract limit")
+	cmd.Flags().StringVar(&contractsFile, "contracts-file", "", "alias for --watchlist")
+	cmd.Flags().StringVar(&specPath, "spec", "",
+		"decode matching events with a local contract spec (.wasm or .json) instead of an RPC lookup")
 	// StringArray, not StringSlice: a comma separates segment *patterns*
 	// within one filter, which StringSlice's comma-splitting would destroy.
 	cmd.Flags().StringArrayVar(&sf.topicPatterns, "topic-pattern", nil,
@@ -955,10 +1140,16 @@ start the next run where the last one stopped.`,
 		"topic to exclude: base64 ScVal or symbol string (e.g., 'transfer'); repeatable")
 	cmd.Flags().StringSliceVar(&sf.excludeContracts, "exclude-contract", nil,
 		"contract ID to exclude; repeatable")
+	cmd.Flags().BoolVar(&sf.aggregate, "aggregate", false,
+		"print rolling throughput (event count, events/sec, unique senders) over a sliding --window instead of each event")
+	cmd.Flags().DurationVar(&sf.aggregateWindow, "window", time.Minute,
+		"sliding window length for --aggregate (e.g. 30s, 1m, 5m)")
+	cmd.Flags().DurationVar(&sf.aggregateEvery, "aggregate-interval", 10*time.Second,
+		"how often --aggregate prints a window summary")
 	cmd.Flags().StringVar(&sf.fanoutDir, "fanout-dir", "",
 		"write each watched contract's events to its own NDJSON file in this directory, in addition to the main output")
-	cmd.Flags().IntVar(&sf.dedupWindow, "dedup-window", 0,
-		"drop re-polled duplicate events, remembering this many recent fingerprints (0 disables; 4096 covers a page with margin)")
+	cmd.Flags().IntVar(&sf.dedupWindow, "dedup-window", stream.DefaultDedupWindow,
+		"drop re-polled duplicate events, remembering this many recent fingerprints (default 10000; 0 disables)")
 	cmd.Flags().Float64Var(&sf.sampleRate, "sample-rate", 0,
 		"fraction of matching events to emit deterministically (0.0 to 1.0; 0 disables)")
 	cmd.Flags().Float64Var(&sf.maxRate, "max-rate", 0,
@@ -1073,6 +1264,10 @@ func runStream(
 		}
 	}
 
+	if g.dryRun {
+		return runDryRunCheck(ctx, cmd, client, sf, g, stdout, stderr)
+	}
+
 	// Diagnostics come from more than one goroutine: the stream reports
 	// retries and gaps, and the background cursor pruner reports what it
 	// compacted. The writer is serialised so those lines cannot interleave
@@ -1134,21 +1329,57 @@ func runStream(
 		from = target.Ledger
 	}
 
-	out, err := sf.newSink(stdout, stderr, g.color, func(err error) {
-		fmt.Fprintf(stderr, "prism: batch flush failed: %v\n", err)
-	}, func(entry sink.DLQEntry) {
-		record := "-"
-		if entry.Record != nil {
-			record = entry.Record.ID
-		}
-		fmt.Fprintf(stderr, "prism: dead-lettered record %s (%s): %s\n",
-			record, entry.Stage, entry.Error)
-	})
-	if err != nil {
-		return err
+	if g.metricsPort < 0 || g.metricsPort > 65535 {
+		return fmt.Errorf("--metrics-port must be between 0 and 65535")
 	}
-	if sf.statsBar {
-		out = sink.NewStatusBar(out, stderr, sink.StatusBarOptions{Enabled: isTerminalWriter(stdout)})
+	if g.metricsPort > 0 && sf.sinks.metricsAddr == "" {
+		// --metrics-addr is the more specific flag, so it wins if both are
+		// given; --metrics-port exists for the common case.
+		sf.sinks.metricsAddr = fmt.Sprintf(":%d", g.metricsPort)
+	}
+
+	var out stream.Sink
+	if sf.aggregate {
+		// Aggregation replaces per-event output with periodic window
+		// summaries; the sink owns the ticker and prints a final summary
+		// when it is closed.
+		out = newWindowAggregateSink(stdout, sf.aggregateWindow, sf.aggregateEvery, sf.asJSON, nil)
+	} else {
+		out, err = sf.newSink(stdout, stderr, g.color, func(err error) {
+			fmt.Fprintf(stderr, "prism: batch flush failed: %v\n", err)
+		}, func(entry sink.DLQEntry) {
+			record := "-"
+			if entry.Record != nil {
+				record = entry.Record.ID
+			}
+			fmt.Fprintf(stderr, "prism: dead-lettered record %s (%s): %s\n",
+				record, entry.Stage, entry.Error)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	if sf.decodeSpec {
+		specOut, specErr := newSpecDecodeSink(out, client)
+		if specErr != nil {
+			closeSink(out)
+			return specErr
+		}
+		out = specOut
+	}
+	var queueReporter interface{ QueueDepth() int }
+	if reporter, ok := out.(interface{ QueueDepth() int }); ok {
+		queueReporter = reporter
+	}
+	var statusBar *sink.StatusBar
+	statusBarEnabled := sf.statusBar
+	if cmd.Flags().Changed("stats-bar") {
+		// --stats-bar predates --status-bar; an explicit value still wins.
+		statusBarEnabled = sf.statsBar
+	}
+	if statusBarEnabled && sf.follow && !sf.quiet && isTerminalWriter(stdout) {
+		statusBar = sink.NewStatusBar(out, stderr, sink.StatusBarOptions{Enabled: true})
+		out = statusBar
 	}
 	if sf.sinks.metrics != nil {
 		if addr := sf.sinks.metrics.Addr(); addr != "" {
@@ -1282,6 +1513,29 @@ func runStream(
 		}
 	}
 
+	// The metrics sink and the status bar both live on the poll cycle: a scrape
+	// or a footer refresh must show the lag of the newest poll even when that
+	// poll emitted nothing.
+	metrics := sf.sinks.metrics
+	onProgress := opts.OnProgress
+	opts.OnProgress = func(progress stream.Progress) {
+		if onProgress != nil {
+			onProgress(progress)
+		}
+		if statusBar != nil {
+			statusBar.Update(progress)
+		}
+		if metrics != nil {
+			metrics.SetLedgerLag(int64(progress.Lag()))
+			if queueReporter != nil {
+				metrics.SetQueueDepth(int64(queueReporter.QueueDepth()))
+			}
+		}
+	}
+	if metrics != nil {
+		opts.OnFetchLatency = metrics.ObserveRPCLatency
+	}
+
 	// The lease makes this instance the leader or a standby. Only the leader
 	// fetches, so two instances sharing a state file never emit the same
 	// records twice.
@@ -1330,6 +1584,9 @@ func runStream(
 	}
 	dsn := sf.pgDSN
 	if dsn == "" {
+		dsn = sf.statePG
+	}
+	if dsn == "" {
 		dsn = os.Getenv(envPGDSN)
 	}
 	store, closeStore, err := openCursorStore(ctx, dsn)
@@ -1358,10 +1615,23 @@ func runStream(
 			}
 		}
 	} else if sf.stateFile != "" {
-		file, err := stream.OpenStateFile(sf.stateFile)
+		streamID := sf.resolveStreamID(cmd, g.network)
+		file, err := stream.OpenStateFileWithOptions(sf.stateFile, stream.StateFileOptions{
+			StreamID:  streamID,
+			Retention: sf.state.retention,
+		})
 		if err != nil {
 			return err
 		}
+		if !sf.quiet && sf.verbosity > 0 {
+			fmt.Fprintf(stderr, "prism: state file %s, stream %s\n", file.Path(), streamID)
+		}
+		// History is pruned during saves, and also on a timer so a stream
+		// that goes quiet still has its old checkpoints compacted.
+		stopCompaction := file.StartCompaction(ctx, stream.DefaultStateCompactInterval, func(err error) {
+			fmt.Fprintf(stderr, "prism: compacting state file history: %v\n", err)
+		})
+		defer stopCompaction()
 		if sf.from != 0 {
 			saved, loadErr := file.Load()
 			if loadErr != nil {
@@ -1402,6 +1672,9 @@ func runStream(
 		controller := stream.NewRewindController()
 		opts.Rewind = controller
 		opts.OnRewind = func(target stream.RewindTarget) {
+			if dedupOut != nil {
+				dedupOut.Reset()
+			}
 			if !sf.quiet {
 				fmt.Fprintf(stderr, "prism: rewound %d ledgers back to ledger %d\n",
 					target.Back, target.Ledger)
@@ -1574,4 +1847,43 @@ func latestLedger(ctx context.Context, client rpc.Client) (uint32, error) {
 		return 0, fmt.Errorf("server did not report a latest ledger; pass --from to choose a start point")
 	}
 	return resp.Sequence, nil
+}
+
+// resolveWatchlistFlag folds --contracts-file, the original spelling, into
+// --watchlist. Naming the same file twice is harmless; naming two different
+// files is ambiguous and rejected rather than silently picking one.
+func resolveWatchlistFlag(watchlist, contractsFile string) (string, error) {
+	switch {
+	case watchlist == "":
+		return contractsFile, nil
+	case contractsFile == "" || contractsFile == watchlist:
+		return watchlist, nil
+	default:
+		return "", fmt.Errorf("--watchlist and --contracts-file name different files; use only --watchlist")
+	}
+}
+
+// watchlistLogLimit caps how many addresses one reload line spells out, so
+// replacing a several-hundred-contract file does not flood stderr.
+const watchlistLogLimit = 10
+
+// logWatchlistChange reports a hot reload on stderr. The stream itself keeps
+// running; this line is the operator's confirmation that the edit landed.
+func logWatchlistChange(w io.Writer, path string, change stream.WatchlistChange) {
+	fmt.Fprintf(w, "prism: watchlist %s reloaded: +%d added, -%d removed, now watching %d contracts\n",
+		path, len(change.Added), len(change.Removed), change.Total)
+	logIDs := func(sign string, ids []string) {
+		for i, id := range ids {
+			if i == watchlistLogLimit {
+				fmt.Fprintf(w, "prism:   %s ... and %d more\n", sign, len(ids)-watchlistLogLimit)
+				return
+			}
+			fmt.Fprintf(w, "prism:   %s %s\n", sign, id)
+		}
+	}
+	logIDs("+", change.Added)
+	logIDs("-", change.Removed)
+	if change.Total == 0 {
+		fmt.Fprintln(w, "prism: watchlist is empty; the stream stays open and resumes when contracts are added")
+	}
 }

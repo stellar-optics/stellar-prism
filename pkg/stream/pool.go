@@ -110,6 +110,9 @@ type endpoint struct {
 //
 // A background goroutine probes unhealthy endpoints and restores them as they
 // recover. Close stops it and waits, so a Pool never leaks a goroutine.
+//
+// See docs/guides/rpc_pooling_and_failover.md for operator configuration,
+// rate-limit handling, and the limits of the implemented strategies.
 type Pool struct {
 	mu        sync.Mutex
 	endpoints []*endpoint
@@ -386,6 +389,18 @@ func (p *Pool) SimulateTransaction(ctx context.Context, req protocol.SimulateTra
 func (p *Pool) GetLatestLedger(ctx context.Context) (protocol.GetLatestLedgerResponse, error) {
 	return poolCall(p, ctx, "getLatestLedger", func(c rpc.Client) (protocol.GetLatestLedgerResponse, error) {
 		return c.GetLatestLedger(ctx)
+	})
+}
+
+// GetLedgerEntries implements rpc.LedgerEntriesClient for a failover pool.
+func (p *Pool) GetLedgerEntries(ctx context.Context, req protocol.GetLedgerEntriesRequest) (protocol.GetLedgerEntriesResponse, error) {
+	return poolCall(p, ctx, "getLedgerEntries", func(c rpc.Client) (protocol.GetLedgerEntriesResponse, error) {
+		entries, ok := c.(rpc.LedgerEntriesClient)
+		if !ok {
+			return protocol.GetLedgerEntriesResponse{}, rpc.Permanent(fmt.Errorf(
+				"pooled endpoint does not implement LedgerEntriesClient"))
+		}
+		return entries.GetLedgerEntries(ctx, req)
 	})
 }
 
