@@ -6,8 +6,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/stellar-optics/stellar-prism/pkg/rpc"
 	"go.opentelemetry.io/otel/attribute"
+
+	"github.com/stellar-optics/stellar-prism/pkg/rpc"
 )
 
 // DefaultPollInterval is roughly one Stellar ledger close. Polling faster
