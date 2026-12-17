@@ -56,6 +56,7 @@ type Prometheus struct {
 	records      map[string]uint64
 	events       map[string]uint64
 	errors       map[string]uint64
+	dropped      map[string]uint64
 	bucketCounts []uint64
 	latencySum   float64
 	latencyCount uint64
@@ -112,6 +113,7 @@ func NewPrometheus(opts PrometheusOptions) (*Prometheus, error) {
 		records:      make(map[string]uint64),
 		events:       make(map[string]uint64),
 		errors:       make(map[string]uint64),
+		dropped:      make(map[string]uint64),
 		bucketCounts: make([]uint64, len(buckets)+1), // last bucket is +Inf
 		rpcBuckets:   make([]uint64, len(buckets)+1),
 	}
@@ -205,6 +207,17 @@ func (p *Prometheus) RecordError(stage string) {
 	p.mu.Unlock()
 }
 
+// RecordDropped counts a record discarded by a sink that cannot store its
+// kind, labelled by the record kind.
+func (p *Prometheus) RecordDropped(kind string) {
+	if kind == "" {
+		kind = "unknown"
+	}
+	p.mu.Lock()
+	p.dropped[kind]++
+	p.mu.Unlock()
+}
+
 // Handler returns an http.Handler serving the metrics in the Prometheus text
 // exposition format at any path.
 func (p *Prometheus) Handler() http.Handler {
@@ -294,6 +307,7 @@ func (p *Prometheus) gather() string {
 	}
 
 	writeCounter(p.namespace+"_records_total", "Records emitted by prism.", p.records)
+	writeCounter(p.namespace+"_records_dropped_total", "Records dropped because a sink cannot store them.", p.dropped)
 
 	// The events counter labels by event type rather than "kind", so it needs
 	// its own label name.

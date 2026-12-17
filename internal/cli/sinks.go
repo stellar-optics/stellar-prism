@@ -601,6 +601,11 @@ func (s *sinkFlags) addTo(base stream.Sink, decode bool, onAsyncError func(error
 			User:      s.clickhouseUser,
 			Password:  s.clickhousePassword,
 			BatchSize: s.clickhouseBatchSize,
+			OnDrop: func(kind stream.Kind) {
+				if s.metrics != nil {
+					s.metrics.RecordDropped(string(kind))
+				}
+			},
 		})
 		if chErr != nil {
 			return nil, chErr

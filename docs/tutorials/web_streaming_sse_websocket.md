@@ -10,8 +10,10 @@ This tutorial is grounded in the implementation:
 [`pkg/sink/websocket.go`](../../pkg/sink/websocket.go), the shared
 [`pkg/sink/broadcast.go`](../../pkg/sink/broadcast.go) hub, and the
 [`prism serve` wiring](../../internal/cli/serve.go). See also the
-[CLI reference](../cli/command_reference.md#prism-serve) and the
-[architecture overview](../architecture.md).
+[CLI reference](../cli/command_reference.md#prism-serve), the
+[architecture overview](../architecture.md), and the
+[security hardening guide](../security/hardening.md) for listener defaults,
+TLS, and deployment hardening.
 
 - [Start the broadcaster](#start-the-broadcaster)
 - [SSE: `/events`](#sse-events)
@@ -337,7 +339,9 @@ re-establishing an HTTP stream.
 
 - **No built-in authentication.** Put both listeners behind a reverse proxy or
   bind them to a private interface. The `--header` flag authenticates *outbound*
-  RPC requests and does not protect these inbound endpoints.
+  RPC requests and does not protect these inbound endpoints. See
+  [hardening for exposed endpoints](../security/hardening.md) for TLS flags,
+  listener bind addresses and a deployment checklist.
 - **No CORS headers are added.** For a cross-origin SSE page, configure CORS at
   the proxy. A cross-origin WebSocket handshake is rejected (`403`) by the
   default same-origin check.

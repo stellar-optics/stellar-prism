@@ -388,6 +388,7 @@ redacted before anything is written.`,
 
 	abiCmd := newABICmd(g, stdout, stderr)
 	abiCmd.AddCommand(newABIInspectCmd(g, stdout, stderr))
+	abiCmd.AddCommand(newABIDiffCmd(g, stdout, stderr))
 
 	root.AddCommand(
 		newServeCmd(g, stdout, stderr),

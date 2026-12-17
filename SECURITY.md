@@ -79,6 +79,10 @@ endpoint**, and malformed XDR arriving in its responses.
 
 ## For users
 
+- **Harden exposed endpoints and deployments.** Listeners, TLS, secret
+  handling, log redaction, file permissions, and systemd/Kubernetes examples
+  are in [docs/security/hardening.md](docs/security/hardening.md).
+
 - **`--rpc-url` may contain a secret.** Many hosted RPC providers embed an API
   key in the URL. Prefer `SOROBAN_RPC_URL` in the environment over a shell
   command that lands in your history, and be careful pasting a command line
@@ -89,6 +93,7 @@ endpoint**, and malformed XDR arriving in its responses.
   envelope encryption, and tampering is detected on read. See
   [docs/security/kms_and_state_encryption.md](docs/security/kms_and_state_encryption.md)
   for setup and least-privilege IAM policies.
-- **Exit code 2 means the stream gapped.** If you script around prism, treat
-  it as distinct from a generic failure: records were missed, and the range is
-  printed on stderr.
+- **Exit code 2 means the stream gapped** (or `prism abi diff` found a
+  breaking ABI change, or `prism tx --fail-on-error` failed). If you script
+  around prism, treat it as distinct from a generic failure: for a gap,
+  records were missed, and the range is printed on stderr.

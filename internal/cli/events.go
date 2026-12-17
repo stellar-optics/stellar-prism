@@ -63,6 +63,7 @@ type streamFlags struct {
 	kafkaBrokers     []string
 	kafkaTopic       string
 	kafkaPartitionBy string
+	kafkaHeaders     bool
 	amqpURL          string
 	amqpQueue        string
 	amqpExchange     string
@@ -314,6 +315,8 @@ func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
 		"publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers")
 	cmd.Flags().StringVar(&s.kafkaPartitionBy, "kafka-partition-by", string(sink.PartitionContract),
 		`Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID`)
+	cmd.Flags().BoolVar(&s.kafkaHeaders, "kafka-headers", true,
+		"attach prism-* metadata headers to Kafka messages")
 	cmd.Flags().StringVar(&s.amqpURL, "amqp-url", "",
 		"AMQP 0-9-1 broker URL, e.g. amqp://guest:guest@localhost:5672/; requires --amqp-queue")
 	cmd.Flags().StringVar(&s.amqpQueue, "amqp-queue", "",

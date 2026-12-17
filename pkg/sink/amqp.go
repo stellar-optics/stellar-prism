@@ -24,6 +24,8 @@ type AMQPMessage struct {
 	Kind      string
 	Timestamp time.Time
 	Body      []byte
+	// Headers carries the same prism-* metadata as the Kafka sink.
+	Headers map[string]string
 }
 
 // AMQPPublisher is the broker seam: it publishes messages and reports
@@ -55,6 +57,8 @@ type AMQPConfig struct {
 	// Timeout bounds a single publish. Zero means 10 seconds, so a wedged
 	// broker fails the stream instead of hanging it.
 	Timeout time.Duration
+	// DisableHeaders turns off the prism-* message headers.
+	DisableHeaders bool
 }
 
 // AMQP publishes stream records to a RabbitMQ queue as persistent JSON
@@ -69,11 +73,12 @@ type AMQPConfig struct {
 // synchronously and waits for the broker's acknowledgement, so a refused
 // message is a stream error rather than silent loss.
 type AMQP struct {
-	publisher  AMQPPublisher
-	exchange   string
-	routingKey string
-	decode     bool
-	timeout    time.Duration
+	publisher      AMQPPublisher
+	exchange       string
+	routingKey     string
+	decode         bool
+	timeout        time.Duration
+	disableHeaders bool
 	// dynamicKey routes each record by its own contract and event type
 	// instead of a fixed key. It is used whenever an exchange is configured
 	// without an explicit routing key.
@@ -110,12 +115,13 @@ func NewAMQP(cfg AMQPConfig, publisher AMQPPublisher) (*AMQP, error) {
 		timeout = 10 * time.Second
 	}
 	return &AMQP{
-		publisher:  publisher,
-		exchange:   cfg.Exchange,
-		routingKey: routingKey,
-		decode:     cfg.Decode,
-		timeout:    timeout,
-		dynamicKey: dynamicKey,
+		publisher:      publisher,
+		exchange:       cfg.Exchange,
+		routingKey:     routingKey,
+		decode:         cfg.Decode,
+		timeout:        timeout,
+		disableHeaders: cfg.DisableHeaders,
+		dynamicKey:     dynamicKey,
 	}, nil
 }
 
@@ -178,6 +184,9 @@ func (a *AMQP) publish(r stream.Record) error {
 		Kind:       string(r.Kind),
 		Timestamp:  r.Time,
 		Body:       body,
+	}
+	if !a.disableHeaders {
+		msg.Headers = recordMetadataHeaders(r)
 	}
 	if err := a.publisher.Publish(ctx, msg); err != nil {
 		return fmt.Errorf("amqp: publishing record %s to %q: %w", r.ID, routingKey, err)
@@ -393,6 +402,12 @@ func (p *amqpPublisher) publishLocked(ctx context.Context, msg AMQPMessage) erro
 		MessageId:    msg.MessageID,
 		Type:         msg.Kind,
 		Body:         msg.Body,
+	}
+	if len(msg.Headers) > 0 {
+		publishing.Headers = make(amqp.Table, len(msg.Headers))
+		for key, value := range msg.Headers {
+			publishing.Headers[key] = value
+		}
 	}
 	if !msg.Timestamp.IsZero() {
 		publishing.Timestamp = msg.Timestamp
