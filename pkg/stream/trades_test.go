@@ -78,3 +78,45 @@ func TestSorobanSwapEventIsNormalized(t *testing.T) {
 		t.Fatalf("trade = %+v", trade)
 	}
 }
+
+func TestSorobanContractEventsReadsOperationMetaV2(t *testing.T) {
+	name := xdr.ScSymbol("swap")
+	traderAccount := xdr.AccountId(xdr.PublicKey{Type: xdr.PublicKeyTypePublicKeyTypeEd25519, Ed25519: &xdr.Uint256{}})
+	traderAddress := xdr.ScAddress{Type: xdr.ScAddressTypeScAddressTypeAccount, AccountId: &traderAccount}
+	inContract, outContract := xdr.ContractId{}, xdr.ContractId{}
+	inContract[0] = 1
+	outContract[0] = 2
+	inAddress := xdr.ScAddress{Type: xdr.ScAddressTypeScAddressTypeContract, ContractId: &inContract}
+	outAddress := xdr.ScAddress{Type: xdr.ScAddressTypeScAddressTypeContract, ContractId: &outContract}
+	topics := []xdr.ScVal{{Type: xdr.ScValTypeScvSymbol, Sym: &name}, {Type: xdr.ScValTypeScvAddress, Address: &traderAddress}, {Type: xdr.ScValTypeScvAddress, Address: &inAddress}, {Type: xdr.ScValTypeScvAddress, Address: &outAddress}}
+	inAmount := xdr.Int128Parts{Lo: 100}
+	outAmount := xdr.Int128Parts{Lo: 250}
+	values := xdr.ScVec{{Type: xdr.ScValTypeScvI128, I128: &inAmount}, {Type: xdr.ScValTypeScvI128, I128: &outAmount}}
+	vec := &values
+	swap := xdr.ContractEvent{Type: xdr.ContractEventTypeContract, Body: xdr.ContractEventBody{V: 0, V0: &xdr.ContractEventV0{Topics: topics, Data: xdr.ScVal{Type: xdr.ScValTypeScvVec, Vec: &vec}}}}
+
+	meta := &xdr.TransactionMeta{V: 4, V4: &xdr.TransactionMetaV4{
+		Events: []xdr.TransactionEvent{
+			{Stage: xdr.TransactionEventStageTransactionEventStageAfterTx, Event: v4ContractEvent("fee")},
+		},
+		Operations: []xdr.OperationMetaV2{
+			{},
+			{Events: []xdr.ContractEvent{swap}},
+		},
+	}}
+
+	events := sorobanContractEvents(meta)
+	if len(events) != 1 {
+		t.Fatalf("events = %d, want 1 (fee event excluded)", len(events))
+	}
+	if events[0].opIndex != 1 {
+		t.Fatalf("opIndex = %d, want 1", events[0].opIndex)
+	}
+	trade, ok := sorobanSwapTrade(events[0].event, "tx", events[0].opIndex)
+	if !ok {
+		t.Fatal("swap event in OperationMetaV2.Events was not detected")
+	}
+	if trade.OpIndex != 1 {
+		t.Fatalf("trade OpIndex = %d, want 1", trade.OpIndex)
+	}
+}

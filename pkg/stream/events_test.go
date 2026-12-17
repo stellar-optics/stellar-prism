@@ -567,3 +567,186 @@ func TestTailerRecordBufferReusePreservesDeliveredRecords(t *testing.T) {
 		t.Fatalf("delivered event = %+v, want retained contract event", delivered[0].Event)
 	}
 }
+
+// v4ContractEvent builds a contract event whose first topic is the given
+// symbol, so tests can tell events apart after extraction.
+func v4ContractEvent(symbol string) xdr.ContractEvent {
+	sym := xdr.ScSymbol(symbol)
+	data := xdr.Int64(1)
+	contractID := xdr.ContractId{0x2a}
+	return xdr.ContractEvent{
+		Ext:        xdr.ExtensionPoint{V: 0},
+		ContractId: &contractID,
+		Type:       xdr.ContractEventTypeContract,
+		Body: xdr.ContractEventBody{
+			V: 0,
+			V0: &xdr.ContractEventV0{
+				Topics: []xdr.ScVal{{Type: xdr.ScValTypeScvSymbol, Sym: &sym}},
+				Data:   xdr.ScVal{Type: xdr.ScValTypeScvI64, I64: &data},
+			},
+		},
+	}
+}
+
+// v4LedgerCloseMeta is a hand-built Protocol 23 fixture: one transaction
+// whose V4 metadata carries a transaction-level fee event plus contract
+// events in two operations (one in operation 0, two in operation 1).
+func v4LedgerCloseMeta() *xdr.LedgerCloseMeta {
+	meta := xdr.TransactionMeta{
+		V: 4,
+		V4: &xdr.TransactionMetaV4{
+			Events: []xdr.TransactionEvent{
+				{
+					Stage: xdr.TransactionEventStageTransactionEventStageAfterTx,
+					Event: v4ContractEvent("fee"),
+				},
+			},
+			Operations: []xdr.OperationMetaV2{
+				{Events: []xdr.ContractEvent{v4ContractEvent("op0")}},
+				{Events: []xdr.ContractEvent{v4ContractEvent("op1a"), v4ContractEvent("op1b")}},
+			},
+		},
+	}
+	return &xdr.LedgerCloseMeta{
+		V: 0,
+		V0: &xdr.LedgerCloseMetaV0{
+			LedgerHeader: xdr.LedgerHeaderHistoryEntry{
+				Hash:   xdr.Hash{0x01},
+				Header: xdr.LedgerHeader{LedgerSeq: 1234567},
+			},
+			TxProcessing: []xdr.TransactionResultMeta{
+				{
+					Result:            xdr.TransactionResultPair{TransactionHash: xdr.Hash{0xaa}},
+					TxApplyProcessing: meta,
+				},
+			},
+		},
+	}
+}
+
+func TestContractEventsFromMeta(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		meta       *xdr.TransactionMeta
+		wantOps    []uint32
+		wantEvents []uint32
+		wantTxEvts int
+	}{
+		{name: "nil meta", meta: nil},
+		{
+			name: "v4 operation events, fee event separate",
+			meta: &xdr.TransactionMeta{V: 4, V4: &xdr.TransactionMetaV4{
+				Events: []xdr.TransactionEvent{
+					{Stage: xdr.TransactionEventStageTransactionEventStageAfterTx, Event: v4ContractEvent("fee")},
+				},
+				Operations: []xdr.OperationMetaV2{
+					{Events: []xdr.ContractEvent{v4ContractEvent("op0")}},
+					{Events: []xdr.ContractEvent{v4ContractEvent("op1a"), v4ContractEvent("op1b")}},
+				},
+			}},
+			wantOps:    []uint32{0, 1, 1},
+			wantEvents: []uint32{0, 0, 1},
+			wantTxEvts: 1,
+		},
+		{
+			name: "v3 soroban events at operation zero",
+			meta: &xdr.TransactionMeta{V: 3, V3: &xdr.TransactionMetaV3{
+				SorobanMeta: &xdr.SorobanTransactionMeta{
+					Events: []xdr.ContractEvent{v4ContractEvent("a"), v4ContractEvent("b")},
+				},
+			}},
+			wantOps:    []uint32{0, 0},
+			wantEvents: []uint32{0, 1},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			events, txEvents := contractEventsFromMeta(tc.meta)
+			if len(events) != len(tc.wantOps) {
+				t.Fatalf("events = %d, want %d", len(events), len(tc.wantOps))
+			}
+			for i, indexed := range events {
+				if indexed.opIndex != tc.wantOps[i] || indexed.eventIndex != tc.wantEvents[i] {
+					t.Errorf("event %d at (op %d, event %d), want (op %d, event %d)",
+						i, indexed.opIndex, indexed.eventIndex, tc.wantOps[i], tc.wantEvents[i])
+				}
+			}
+			if len(txEvents) != tc.wantTxEvts {
+				t.Fatalf("transaction events = %d, want %d", len(txEvents), tc.wantTxEvts)
+			}
+			if tc.wantTxEvts > 0 && txEvents[0].Stage != xdr.TransactionEventStageTransactionEventStageAfterTx {
+				t.Errorf("transaction event stage = %v, want after-tx stage preserved", txEvents[0].Stage)
+			}
+		})
+	}
+}
+
+func TestExtractEventsFromLedgerCloseMetaV4(t *testing.T) {
+	t.Parallel()
+
+	extractors := []struct {
+		name    string
+		extract func(*xdr.LedgerCloseMeta) []Record
+	}{
+		{name: "zero-copy", extract: ExtractEventsFromLedgerCloseMeta},
+		{name: "standard", extract: ExtractEventsFromLedgerCloseMetaStandard},
+		{name: "pooled", extract: func(lcm *xdr.LedgerCloseMeta) []Record {
+			pooled := ExtractEventsFromLedgerCloseMetaPooled(lcm)
+			defer ReleaseEvents(pooled)
+			records := make([]Record, 0, len(pooled))
+			for _, r := range pooled {
+				event := *r.Event
+				event.TopicXDR = append([]string(nil), r.Event.TopicXDR...)
+				records = append(records, Record{ID: r.ID, Sequence: r.Sequence, Time: r.Time, Kind: r.Kind, Event: &event})
+			}
+			return records
+		}},
+	}
+
+	var reference []Record
+	for _, extractor := range extractors {
+		t.Run(extractor.name, func(t *testing.T) {
+			records := extractor.extract(v4LedgerCloseMeta())
+			if len(records) != 3 {
+				t.Fatalf("records = %d, want 3 contract events (fee event must not be emitted)", len(records))
+			}
+			wantOps := []uint32{0, 1, 1}
+			wantEvents := []uint32{0, 0, 1}
+			for i, record := range records {
+				if record.Event.Type != protocol.EventTypeContract {
+					t.Errorf("record %d type = %q, want contract", i, record.Event.Type)
+				}
+				if record.Event.OpIndex != wantOps[i] || record.Event.EventIndex != wantEvents[i] {
+					t.Errorf("record %d at (op %d, event %d), want (op %d, event %d)",
+						i, record.Event.OpIndex, record.Event.EventIndex, wantOps[i], wantEvents[i])
+				}
+			}
+			if reference == nil {
+				reference = records
+			} else if !reflect.DeepEqual(records, reference) {
+				t.Errorf("records differ from first extractor:\n got %+v\nwant %+v", records, reference)
+			}
+		})
+	}
+}
+
+func TestExtractEventsFromLedgerCloseMetaV3Unchanged(t *testing.T) {
+	t.Parallel()
+
+	records := ExtractEventsFromLedgerCloseMeta(createMockLedgerCloseMeta(2, 3))
+	if len(records) != 6 {
+		t.Fatalf("records = %d, want 6", len(records))
+	}
+	for i, record := range records {
+		if record.Event.OpIndex != 0 {
+			t.Errorf("record %d OpIndex = %d, want 0 for V3 metadata", i, record.Event.OpIndex)
+		}
+		if want := uint32(i % 3); record.Event.EventIndex != want {
+			t.Errorf("record %d EventIndex = %d, want %d", i, record.Event.EventIndex, want)
+		}
+	}
+}

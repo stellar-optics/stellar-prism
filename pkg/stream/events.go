@@ -901,6 +901,51 @@ func EncodeScValBase64ZeroCopy(val *xdr.ScVal) (string, error) {
 	return arena.EncodeScValBase64(val)
 }
 
+// indexedEvent is a contract event with its position in the transaction:
+// the operation that emitted it and its index within that operation.
+type indexedEvent struct {
+	opIndex    uint32
+	eventIndex uint32
+	event      xdr.ContractEvent
+}
+
+// contractEventsFromMeta returns the contract events in a transaction's
+// metadata with their operation indices, plus the transaction-level events
+// separately so callers decide whether to emit them.
+//
+// Protocol 23 (CAP-0067) moved contract events out of SorobanMeta: in V3
+// metadata they are SorobanMeta.Events, all attributed to operation 0; in V4
+// metadata each operation carries its own events in Operations[i].Events.
+// V4.Events are transaction-level fee events (TransactionEvent with a stage),
+// not contract events, so they are never mixed into the first return value.
+func contractEventsFromMeta(meta *xdr.TransactionMeta) ([]indexedEvent, []xdr.TransactionEvent) {
+	if meta == nil {
+		return nil, nil
+	}
+	switch {
+	case meta.V == 3 && meta.V3 != nil && meta.V3.SorobanMeta != nil:
+		events := meta.V3.SorobanMeta.Events
+		out := make([]indexedEvent, 0, len(events))
+		for i, event := range events {
+			out = append(out, indexedEvent{opIndex: 0, eventIndex: uint32(i), event: event})
+		}
+		return out, nil
+	case meta.V == 4 && meta.V4 != nil:
+		total := 0
+		for _, op := range meta.V4.Operations {
+			total += len(op.Events)
+		}
+		out := make([]indexedEvent, 0, total)
+		for i, op := range meta.V4.Operations {
+			for j, event := range op.Events {
+				out = append(out, indexedEvent{opIndex: uint32(i), eventIndex: uint32(j), event: event})
+			}
+		}
+		return out, meta.V4.Events
+	}
+	return nil, nil
+}
+
 // ExtractEventsFromLedgerCloseMeta extracts Soroban events from LedgerCloseMeta
 // using zero-copy byte slicing and sync.Pool optimizations.
 func ExtractEventsFromLedgerCloseMeta(lcm *xdr.LedgerCloseMeta) []Record {
@@ -925,16 +970,12 @@ func ExtractEventsFromLedgerCloseMeta(lcm *xdr.LedgerCloseMeta) []Record {
 		txHash := arena.FormatTxHash(lcm.TransactionHash(txIdx))
 		meta := lcm.TxApplyProcessing(txIdx)
 
-		var events []xdr.ContractEvent
-		if meta.V == 3 && meta.V3 != nil && meta.V3.SorobanMeta != nil {
-			events = meta.V3.SorobanMeta.Events
-		} else if meta.V == 4 && meta.V4 != nil {
-			for _, ce := range meta.V4.Events {
-				events = append(events, ce.Event)
-			}
-		}
+		// Transaction-level fee events are deliberately not emitted as
+		// contract events; see contractEventsFromMeta.
+		events, _ := contractEventsFromMeta(&meta)
 
-		for evtIdx, evt := range events {
+		for evtIdx, indexed := range events {
+			evt := indexed.event
 			var contractID string
 			if evt.ContractId != nil {
 				if id, err := strkey.Encode(strkey.VersionByteContract, evt.ContractId[:]); err == nil {
@@ -987,8 +1028,8 @@ func ExtractEventsFromLedgerCloseMeta(lcm *xdr.LedgerCloseMeta) []Record {
 					ContractID: contractID,
 					TxHash:     txHash,
 					TxIndex:    uint32(txIdx),
-					OpIndex:    0,
-					EventIndex: uint32(evtIdx),
+					OpIndex:    indexed.opIndex,
+					EventIndex: indexed.eventIndex,
 					TopicXDR:   topics,
 					ValueXDR:   valueStr,
 				},
@@ -1023,16 +1064,12 @@ func ExtractEventsFromLedgerCloseMetaPooled(lcm *xdr.LedgerCloseMeta) []*Record 
 		txHash := arena.FormatTxHash(lcm.TransactionHash(txIdx))
 		meta := lcm.TxApplyProcessing(txIdx)
 
-		var events []xdr.ContractEvent
-		if meta.V == 3 && meta.V3 != nil && meta.V3.SorobanMeta != nil {
-			events = meta.V3.SorobanMeta.Events
-		} else if meta.V == 4 && meta.V4 != nil {
-			for _, ce := range meta.V4.Events {
-				events = append(events, ce.Event)
-			}
-		}
+		// Transaction-level fee events are deliberately not emitted as
+		// contract events; see contractEventsFromMeta.
+		events, _ := contractEventsFromMeta(&meta)
 
-		for evtIdx, evt := range events {
+		for evtIdx, indexed := range events {
+			evt := indexed.event
 			var contractID string
 			if evt.ContractId != nil {
 				if id, err := strkey.Encode(strkey.VersionByteContract, evt.ContractId[:]); err == nil {
@@ -1083,8 +1120,8 @@ func ExtractEventsFromLedgerCloseMetaPooled(lcm *xdr.LedgerCloseMeta) []*Record 
 			r.Event.ContractID = contractID
 			r.Event.TxHash = txHash
 			r.Event.TxIndex = uint32(txIdx)
-			r.Event.OpIndex = 0
-			r.Event.EventIndex = uint32(evtIdx)
+			r.Event.OpIndex = indexed.opIndex
+			r.Event.EventIndex = indexed.eventIndex
 			r.Event.TopicXDR = topics
 			r.Event.ValueXDR = valueStr
 
@@ -1127,16 +1164,12 @@ func ExtractEventsFromLedgerCloseMetaStandard(lcm *xdr.LedgerCloseMeta) []Record
 		txHash := hex.EncodeToString(txHashBytes[:])
 		meta := lcm.TxApplyProcessing(txIdx)
 
-		var events []xdr.ContractEvent
-		if meta.V == 3 && meta.V3 != nil && meta.V3.SorobanMeta != nil {
-			events = meta.V3.SorobanMeta.Events
-		} else if meta.V == 4 && meta.V4 != nil {
-			for _, ce := range meta.V4.Events {
-				events = append(events, ce.Event)
-			}
-		}
+		// Transaction-level fee events are deliberately not emitted as
+		// contract events; see contractEventsFromMeta.
+		events, _ := contractEventsFromMeta(&meta)
 
-		for evtIdx, evt := range events {
+		for evtIdx, indexed := range events {
+			evt := indexed.event
 			var contractID string
 			if evt.ContractId != nil {
 				if id, err := strkey.Encode(strkey.VersionByteContract, evt.ContractId[:]); err == nil {
@@ -1183,8 +1216,8 @@ func ExtractEventsFromLedgerCloseMetaStandard(lcm *xdr.LedgerCloseMeta) []Record
 					ContractID: contractID,
 					TxHash:     txHash,
 					TxIndex:    uint32(txIdx),
-					OpIndex:    0,
-					EventIndex: uint32(evtIdx),
+					OpIndex:    indexed.opIndex,
+					EventIndex: indexed.eventIndex,
 					TopicXDR:   topics,
 					ValueXDR:   valueStr,
 				},
