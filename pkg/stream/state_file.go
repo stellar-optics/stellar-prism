@@ -9,12 +9,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"sync"
 	"time"
 	"unicode"
-	"runtime"
 )
 
 // StateVersion is the on-disk schema version of a single-stream state file.
@@ -754,10 +754,10 @@ func (s *StateFile) writeAtomic(data []byte, pattern string) error {
 	// The deferred Remove will clean up the temp file regardless of whether
 	// the rename succeeded or failed. If the rename succeeded, tmpName is
 	// set to "" so the deferred Remove is a no-op.
-// tmpName kept as-is so defer can clean up temp file on error
+	// tmpName kept as-is so defer can clean up temp file on error
 	if osErr != nil {
 		// Return the error but the temp file will be cleaned up by the
-	// defer. The previous state is preserved.
+		// defer. The previous state is preserved.
 		return fmt.Errorf("replacing state file %q: %w", s.path, osErr)
 	}
 	return nil

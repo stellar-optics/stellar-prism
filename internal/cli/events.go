@@ -845,16 +845,16 @@ func (s *streamFlags) options(stderr io.Writer, quiet bool) (stream.Options, err
 	}
 
 	return stream.Options{
-		Follow:           s.follow,
-		Limit:            s.limit,
-		Filter:           s.filter,
-		PollInterval:     s.poll,
-		MaxRetries:       s.retries,
-		Backoff:          s.backoff(),
+		Follow:       s.follow,
+		Limit:        s.limit,
+		Filter:       s.filter,
+		PollInterval: s.poll,
+		MaxRetries:   s.retries,
+		Backoff:      s.backoff(),
 		// DrainTimeout bounds the final flush, so a sink that cannot be
 		// written does not hold the process past the grace period an
 		// orchestrator gives it.
-		DrainTimeout:     s.drainTimeout,
+		DrainTimeout: s.drainTimeout,
 		// Adaptive switches the follow loop to the adaptive poller. Its bounds
 		// stay zero so the tailer fills the documented defaults in; the CLI
 		// keeps its flag surface to one switch.

@@ -510,7 +510,7 @@ func TestFileMetadataStorePruneFailsWhenTheDirectoryIsNotWritable(t *testing.T) 
 	// so a read-only directory is what stops it.
 	if runtime.GOOS == "windows" {
 		// On Windows, make the directory read-only via attributes; the test
-	 // still verifies Prune reports an error.
+		// still verifies Prune reports an error.
 		if err := os.Chmod(dir, 0o500); err != nil {
 			t.Fatalf("making the directory read-only: %v", err)
 		}

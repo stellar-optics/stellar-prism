@@ -737,12 +737,12 @@ func (l *RedisLease) TryAcquire(ctx context.Context) (bool, error) {
 // ---------------------------------------------------------------------------
 
 type redisTCPClient struct {
-	address    string
-	password   string
-	username   string
-	db         int
-	tls        bool
-	timeout    time.Duration
+	address  string
+	password string
+	username string
+	db       int
+	tls      bool
+	timeout  time.Duration
 }
 
 // NewRedisClient parses rawURL (redis:// or rediss://) and returns a minimal
@@ -785,12 +785,12 @@ func NewRedisClient(rawURL string) (RedisClient, error) {
 		username = u.User.Username()
 	}
 	return &redisTCPClient{
-		address:    host,
-		password:   password,
-		username:   username,
-		db:         db,
-		tls:        u.Scheme == "rediss",
-		timeout:    5 * time.Second,
+		address:  host,
+		password: password,
+		username: username,
+		db:       db,
+		tls:      u.Scheme == "rediss",
+		timeout:  5 * time.Second,
 	}, nil
 }
 
