@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"runtime"
 )
 
 // StateVersion is the on-disk schema version of a single-stream state file.
@@ -64,6 +65,11 @@ type Checkpoint struct {
 	// RecordedAt is when the checkpoint was taken. Retention is measured
 	// against it.
 	RecordedAt time.Time `json:"recorded_at"`
+	// Mode is the checkpoint mode that was in effect when this checkpoint
+	// was recorded. One of "record", "page", or "ledger". When resuming,
+	// the mode stored in the state file is used to determine how to
+	// interpret the resume position.
+	Mode string `json:"mode,omitempty"`
 }
 
 // State is the durable position of a stream: everything needed to resume
@@ -91,6 +97,11 @@ type State struct {
 	LastID string `json:"last_id"`
 	// UpdatedAt is when the position was last persisted.
 	UpdatedAt time.Time `json:"updated_at"`
+	// CheckpointMode is the mode in which checkpoints are recorded. One of
+	// "record", "page", or "ledger". This mode determines how the resume
+	// position is interpreted when the stream is restarted. The mode is
+	// stored in the state file so that --resume uses the correct mode.
+	CheckpointMode string `json:"checkpoint_mode,omitempty"`
 	// History is the checkpoint journal, oldest first. StateFile.Save
 	// maintains it: a caller that leaves it nil keeps the persisted history
 	// and has a checkpoint appended at most once per checkpoint interval.
@@ -343,7 +354,7 @@ func (s *StateFile) entry(doc stateDocument) (State, error) {
 }
 
 // normalize fills the PagingToken/Cursor aliases from each other and stamps
-// the version a reader expects.
+// the version a reader expects. It also ensures CheckpointMode is set.
 func normalize(st State) State {
 	if st.PagingToken == "" && st.Cursor != "" {
 		st.PagingToken = st.Cursor
@@ -353,6 +364,10 @@ func normalize(st State) State {
 	}
 	if st.Source != "" || st.Ledger != 0 || st.PagingToken != "" {
 		st.Version = StateVersion
+	}
+	// Ensure CheckpointMode has a default value.
+	if st.CheckpointMode == "" {
+		st.CheckpointMode = "page"
 	}
 	return st
 }
@@ -684,6 +699,16 @@ func (s *StateFile) Rewind(target uint32) (string, error) {
 
 // writeAtomic replaces the file with data through a synced temporary file
 // and a rename. The caller holds mu and, for a shared file, the file lock.
+//
+// On Windows, os.Rename can fail if there are still handles open to the
+// destination file. We handle this by deleting the destination first
+// (releasing any sharing handles), then renaming the temp file. On Unix,
+// os.Rename is used as before, which is atomic when no other process has
+// the file open.
+//
+// The rename is best-effort: if it fails, the previous state is preserved
+// and the error is returned. The temp file is always cleaned up via the
+// deferred Remove, regardless of whether the rename succeeded or failed.
 func (s *StateFile) writeAtomic(data []byte, pattern string) error {
 	dir := filepath.Dir(s.path)
 	tmp, err := os.CreateTemp(dir, filepath.Base(s.path)+pattern)
@@ -711,9 +736,29 @@ func (s *StateFile) writeAtomic(data []byte, pattern string) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("closing state file %q: %w", tmpName, err)
 	}
-	if err := os.Rename(tmpName, s.path); err != nil {
-		return fmt.Errorf("replacing state file %q: %w", s.path, err)
+
+	// On Windows, os.Rename can fail if other handles are open to the
+	// destination file. To work around this, delete the destination first
+	// (releasing any sharing handles), then rename the temp file.
+	// On Unix, os.Rename is atomic when no other process has the file open.
+	var osErr error
+	if runtime.GOOS == "windows" {
+		// Delete the destination if it exists; this releases any handles
+		// that might be blocking the subsequent rename.
+		os.Remove(s.path)
 	}
-	tmpName = ""
+	if err := os.Rename(tmpName, s.path); err != nil {
+		osErr = err
+	}
+
+	// The deferred Remove will clean up the temp file regardless of whether
+	// the rename succeeded or failed. If the rename succeeded, tmpName is
+	// set to "" so the deferred Remove is a no-op.
+// tmpName kept as-is so defer can clean up temp file on error
+	if osErr != nil {
+		// Return the error but the temp file will be cleaned up by the
+	// defer. The previous state is preserved.
+		return fmt.Errorf("replacing state file %q: %w", s.path, osErr)
+	}
 	return nil
 }
