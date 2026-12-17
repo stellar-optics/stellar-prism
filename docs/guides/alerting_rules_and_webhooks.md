@@ -22,16 +22,21 @@ The rule engine inspects each contract event or ledger close record against conf
 
 #### CLI Flags
 ```bash
+export PRISM_ALERT_TELEGRAM_TOKEN_FILE=/run/secrets/telegram-token
 prism events \
   --contract CBGSB... \
-  --alert-telegram-token "123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ" \
+  --alert-telegram-token "@$PRISM_ALERT_TELEGRAM_TOKEN_FILE" \
   --alert-telegram-chat-id "-1001234567890" \
   --follow
 ```
 
+The token stays in a file (or in the `PRISM_ALERT_TELEGRAM_TOKEN`
+environment variable) instead of appearing in shell history and process
+listings.
+
 #### Configuration File (`.prism.yaml`)
 ```yaml
-alert-telegram-token: "123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ"
+alert-telegram-token: "@/run/secrets/telegram-token"
 alert-telegram-chat-id: "-1001234567890"
 ```
 
@@ -60,15 +65,16 @@ Transfer exceeded threshold of 100,000 tokens
 
 #### CLI Flags
 ```bash
+export PRISM_ALERT_PAGERDUTY_ROUTING_KEY_FILE=/run/secrets/pagerduty-routing-key
 prism events \
   --contract CBGSB... \
-  --alert-pagerduty-routing-key "0123456789abcdef0123456789abcdef" \
+  --alert-pagerduty-routing-key "@$PRISM_ALERT_PAGERDUTY_ROUTING_KEY_FILE" \
   --follow
 ```
 
 #### Configuration File (`.prism.yaml`)
 ```yaml
-alert-pagerduty-routing-key: "0123456789abcdef0123456789abcdef"
+alert-pagerduty-routing-key: "@/run/secrets/pagerduty-routing-key"
 ```
 
 ### Severity Mapping

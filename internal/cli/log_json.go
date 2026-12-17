@@ -56,13 +56,14 @@ func (l *jsonLogger) Log(level, message string, fields ...any) {
 			if !ok {
 				continue
 			}
-			entry.Fields[key] = fields[i+1]
+			entry.Fields[key] = redactLogValue(key, fields[i+1])
 		}
 	}
 
 	if l.prefix != "" {
 		entry.Message = l.prefix + ": " + entry.Message
 	}
+	entry.Message = RedactURL(entry.Message)
 
 	b, err := json.Marshal(entry)
 	if err != nil {
@@ -172,4 +173,28 @@ func DefaultLogger() *jsonLogger {
 // StackTraceDefault emits a goroutine stack trace via the default logger.
 func StackTraceDefault(message string) {
 	DefaultLogger().StackTrace(message)
+}
+
+// redactLogValue masks secret fields and URL credentials before a JSON log
+// entry is written.
+func redactLogValue(key string, value any) any {
+	if IsSecretKey(key) {
+		if value == nil {
+			return nil
+		}
+		if s, ok := value.(string); ok && s == "" {
+			return ""
+		}
+		return SecretRedacted
+	}
+	switch v := value.(type) {
+	case string:
+		return RedactURL(v)
+	case error:
+		return RedactURL(v.Error())
+	case map[string]any:
+		return RedactConfigMap(v)
+	default:
+		return value
+	}
 }
