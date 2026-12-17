@@ -14,51 +14,68 @@ import (
 	"github.com/stellar-optics/stellar-prism/internal/cli"
 )
 
-func createSampleLedgerCloseMeta(seq uint32) xdr.LedgerCloseMeta {
-	return xdr.LedgerCloseMeta{
-		V: 0,
-		V0: &xdr.LedgerCloseMetaV0{
-			LedgerHeader: xdr.LedgerHeaderHistoryEntry{
-				Hash: xdr.Hash{byte(seq >> 24), byte(seq >> 16), byte(seq >> 8), byte(seq)},
-				Header: xdr.LedgerHeader{
-					LedgerSeq: xdr.Uint32(seq),
-					ScpValue: xdr.StellarValue{
-						CloseTime: xdr.TimePoint(1700000000 + int64(seq)*5),
-					},
-				},
-			},
-		},
-	}
-}
-
+// createArchiveFixture writes a real history-archive checkpoint: the
+// ledger, history and results files with the entry types they actually
+// contain, one transaction per ledger.
 func createArchiveFixture(t *testing.T, archiveDir string, chk uint32, ledgers []uint32) {
 	t.Helper()
 
-	dir1 := fmt.Sprintf("%02x", uint8(chk>>24))
-	dir2 := fmt.Sprintf("%02x", uint8(chk>>16))
-	dir3 := fmt.Sprintf("%02x", uint8(chk>>8))
-
-	chkDir := filepath.Join(archiveDir, "history", dir1, dir2, dir3)
-	if err := os.MkdirAll(chkDir, 0o755); err != nil {
-		t.Fatalf("creating archive fixture dir: %v", err)
-	}
-
-	filePath := filepath.Join(chkDir, fmt.Sprintf("history-%08x.xdr.gz", chk))
-	f, err := os.Create(filePath)
-	if err != nil {
-		t.Fatalf("creating fixture file %s: %v", filePath, err)
-	}
-	defer f.Close()
-
-	gz := gzip.NewWriter(f)
-	defer gz.Close()
-
-	for _, seq := range ledgers {
-		meta := createSampleLedgerCloseMeta(seq)
-		if err := xdr.MarshalFramed(gz, meta); err != nil {
-			t.Fatalf("writing framed ledger meta %d: %v", seq, err)
+	dir := filepath.Join(fmt.Sprintf("%02x", uint8(chk>>24)), fmt.Sprintf("%02x", uint8(chk>>16)), fmt.Sprintf("%02x", uint8(chk>>8)))
+	write := func(kind string, entries []any) {
+		kindDir := filepath.Join(archiveDir, kind, dir)
+		if err := os.MkdirAll(kindDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(filepath.Join(kindDir, fmt.Sprintf("%s-%08x.xdr.gz", kind, chk)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		gz := gzip.NewWriter(f)
+		defer gz.Close()
+		for _, entry := range entries {
+			if err := xdr.MarshalFramed(gz, entry); err != nil {
+				t.Fatalf("writing %s entry: %v", kind, err)
+			}
 		}
 	}
+
+	var headers, histories, results []any
+	for _, seq := range ledgers {
+		headers = append(headers, xdr.LedgerHeaderHistoryEntry{
+			Hash: xdr.Hash{byte(seq >> 24), byte(seq >> 16), byte(seq >> 8), byte(seq)},
+			Header: xdr.LedgerHeader{
+				LedgerSeq: xdr.Uint32(seq),
+				ScpValue:  xdr.StellarValue{CloseTime: xdr.TimePoint(1700000000 + int64(seq)*5)},
+			},
+		})
+		account := xdr.MuxedAccount{Type: xdr.CryptoKeyTypeKeyTypeEd25519, Ed25519: &xdr.Uint256{}}
+		histories = append(histories, xdr.TransactionHistoryEntry{
+			LedgerSeq: xdr.Uint32(seq),
+			TxSet: xdr.TransactionSet{
+				Txs: []xdr.TransactionEnvelope{
+					{Type: xdr.EnvelopeTypeEnvelopeTypeTx, V1: &xdr.TransactionV1Envelope{
+						Tx: xdr.Transaction{SourceAccount: account},
+					}},
+				},
+			},
+		})
+		result, err := xdr.NewTransactionResultResult(xdr.TransactionResultCodeTxSuccess, []xdr.OperationResult{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		results = append(results, xdr.TransactionHistoryResultEntry{
+			LedgerSeq: xdr.Uint32(seq),
+			TxResultSet: xdr.TransactionResultSet{
+				Results: []xdr.TransactionResultPair{
+					{TransactionHash: xdr.Hash{byte(seq), 0xaa}, Result: xdr.TransactionResult{Result: result}},
+				},
+			},
+		})
+	}
+	write("ledger", headers)
+	write("history", histories)
+	write("results", results)
 }
 
 func TestReplayCommandOfflineIntegration(t *testing.T) {

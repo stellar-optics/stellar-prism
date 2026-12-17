@@ -133,7 +133,8 @@ section lists only the flags that are specific to it, plus its default
 
 - Without `--follow`, a command drains what the server currently has and
   exits; with it, the command keeps polling as ledgers close.
-- `--from` and `--since` are mutually exclusive. Neither can reach further
+- `--from` and `--since` are mutually exclusive. With `--datastore-url`,
+  `--from` can reach past RPC retention into a SEP-54 store. Neither can reach further
   back than the RPC's retention window.
 - `--rewind 500` steps back 500 ledgers from the start point; `--rewind 30m`
   steps back roughly 30 minutes' worth. While following, sending `SIGUSR2`
@@ -152,7 +153,8 @@ prism events --contract CDLZF... --rewind 500 --follow
 | `--max-retries` | int | — | give up after this many consecutive RPC failures (0 means never give up) |
 | `--retry-backoff` | duration | `500ms` | wait before the first retry of a failed RPC call; each further retry doubles it, with jitter (0 uses the default) |
 | `--retry-backoff-max` | duration | `30s` | longest wait between retries of a failed RPC call (0 uses the default) |
-| `--gap-strategy` | string | `"fail"` | what to do when retention pruned records: "fail" (exit 2) or "resume" from the oldest retained ledger |
+| `--gap-strategy` | string | `"fail"` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "datastore" to recover from --datastore-url |
+| `--datastore-url` | string | — | SEP-54 ledger metadata store for backfill beyond RPC retention (file://, s3:// or gs://); events/ledgers/transactions only. Ledgers older than the RPC floor come from the store, then the stream hands over to RPC |
 | `--max-gap-recoveries` | int | — | limit how many times --gap-strategy resume may skip ahead (0 means no limit) |
 
 A failed RPC call is retried with the cursor unchanged, waiting
