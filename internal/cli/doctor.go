@@ -36,9 +36,9 @@ func (df *doctorFlags) register(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&df.kafkaTopic, "kafka-topic", "",
 		"Kafka topic for sink connectivity")
 	cmd.Flags().StringVar(&df.timescaleDSN, "timescale-dsn", "",
-		"PostgreSQL/TimescaleDB connection string to test connectivity")
+		"PostgreSQL/TimescaleDB connection string to test connectivity (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file)")
 	cmd.Flags().StringVar(&df.pgDSN, "pg-dsn", "",
-		"alias for --timescale-dsn")
+		"alias for --timescale-dsn (also @/path/to/file or --pg-dsn-file)")
 	cmd.Flags().StringVar(&df.cloudBucket, "cloud-bucket", "",
 		"S3 or GCS cloud storage bucket to test")
 	cmd.Flags().StringVar(&df.cloudURL, "cloud-url", "",
@@ -210,34 +210,60 @@ It exits 0 if all required checks pass, or 1 if any critical checks fail.`,
 				hasCriticalFailures = true
 			}
 
-			// Output results
+			// Output results. Redact every known secret and URL credential so a
+			// DSN, API key or authenticated endpoint never reaches the report.
+			out := newRedactingWriter(stdout, doctorSecretValues(df, g))
 			for _, res := range results {
-				fmt.Fprintln(stdout, formatCheck(res, colorEnabled))
+				fmt.Fprintln(out, formatCheck(res, colorEnabled))
 			}
 
-			fmt.Fprintln(stdout)
+			fmt.Fprintln(out)
 			if hasCriticalFailures {
 				summary := "Doctor detected 1 or more critical issues."
 				if colorEnabled {
-					fmt.Fprintf(stdout, "\033[31m%s\033[0m\n", summary)
+					fmt.Fprintf(out, "\033[31m%s\033[0m\n", summary)
 				} else {
-					fmt.Fprintln(stdout, summary)
+					fmt.Fprintln(out, summary)
 				}
 				return &ExitCodeError{Code: 1, Message: summary}
 			}
 
 			summary := "All required checks passed."
 			if colorEnabled {
-				fmt.Fprintf(stdout, "\033[32m%s\033[0m\n", summary)
+				fmt.Fprintf(out, "\033[32m%s\033[0m\n", summary)
 			} else {
-				fmt.Fprintln(stdout, summary)
+				fmt.Fprintln(out, summary)
 			}
 			return nil
 		},
 	}
 
 	df.register(cmd)
+	registerSecretFlags(cmd)
 	return cmd
+}
+
+// doctorSecretValues collects the secret values doctor may hold, including
+// credentials embedded in URLs and DSNs and those read from the environment.
+func doctorSecretValues(df doctorFlags, g *globalFlags) []string {
+	var out []string
+	add := func(raw string) {
+		if raw == "" {
+			return
+		}
+		out = append(out, raw)
+		out = append(out, SecretPartsFromURL(raw)...)
+	}
+	add(df.timescaleDSN)
+	add(df.pgDSN)
+	add(df.esURL)
+	add(df.cloudURL)
+	add(os.Getenv(envPGDSN))
+	add(os.Getenv("PRISM_TIMESCALE_DSN"))
+	for _, raw := range g.rpcURLs {
+		add(raw)
+	}
+	return out
 }
 
 func checkRPCConnectivity(ctx context.Context, g *globalFlags) []checkResult {

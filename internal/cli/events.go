@@ -222,9 +222,9 @@ func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
 	cmd.Flags().DurationVar(&s.retryBackoffMax, "retry-backoff-max", defaultBackoff.Max,
 		"longest wait between retries of a failed RPC call (0 uses the default)")
 	cmd.Flags().StringVar(&s.pgDSN, "pg-dsn", "",
-		"PostgreSQL DSN for a durable cursor, so a restart resumes where this run stopped (default $"+envPGDSN+"; empty disables persistence)")
+		"PostgreSQL DSN for a durable cursor, so a restart resumes where this run stopped (default $"+envPGDSN+"; also @/path/to/file or --pg-dsn-file; empty disables persistence)")
 	cmd.Flags().StringVar(&s.statePG, "state-pg", "",
-		"alias for --pg-dsn: PostgreSQL DSN for a durable cursor")
+		"alias for --pg-dsn: PostgreSQL DSN for a durable cursor (also --state-pg-file)")
 	cmd.Flags().StringVar(&s.pgCursorKey, "pg-cursor-key", "",
 		"cursor row to save and resume under (default: <command>/<hash of --from and filters, so each distinct stream resumes itself)")
 	cmd.Flags().BoolVar(&s.adaptive, "adaptive", false,
@@ -286,7 +286,7 @@ func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
 	cmd.Flags().StringVar(&s.stateKMSTokenEnv, "state-kms-token-env", gcsTokenEnvVar,
 		"environment variable holding the OAuth token used to reach the GCP key service")
 	cmd.Flags().StringVar(&s.stateRedisURL, "state-redis-url", "",
-		"Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0")
+		"Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file)")
 	cmd.Flags().StringVar(&s.stateRedisKey, "state-redis-key", "",
 		"Redis key for durable cursor metadata (default prism:cursor:<stream_name>)")
 	cmd.Flags().StringVar(&s.haLeaseFile, "ha-lease-file", "",
@@ -318,7 +318,7 @@ func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
 	cmd.Flags().BoolVar(&s.kafkaHeaders, "kafka-headers", true,
 		"attach prism-* metadata headers to Kafka messages")
 	cmd.Flags().StringVar(&s.amqpURL, "amqp-url", "",
-		"AMQP 0-9-1 broker URL, e.g. amqp://guest:guest@localhost:5672/; requires --amqp-queue")
+		"AMQP 0-9-1 broker URL, e.g. amqp://guest:guest@localhost:5672/; requires --amqp-queue (default $PRISM_AMQP_URL; credentials can come from @/path/to/file or --amqp-url-file)")
 	cmd.Flags().StringVar(&s.amqpQueue, "amqp-queue", "",
 		"declare this durable queue and publish records to it instead of stdout; requires --amqp-url")
 	cmd.Flags().StringVar(&s.amqpExchange, "amqp-exchange", "",
@@ -328,6 +328,7 @@ func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
 	registerFlagCompletion(cmd, "kafka-partition-by", string(sink.PartitionContract), string(sink.PartitionTx), string(sink.PartitionRecord))
 	s.sinks.register(cmd)
 	s.registerStateFlags(cmd, before)
+	registerSecretFlags(cmd)
 }
 
 // validate checks the stream options before anything is fetched.
@@ -864,6 +865,7 @@ func (s *streamFlags) options(stderr io.Writer, quiet bool) (stream.Options, err
 		Adaptive:         s.adaptive,
 		GapStrategy:      strategy,
 		MaxGapRecoveries: s.maxGapRecoveries,
+		CheckpointMode:   s.state.checkpointMode,
 		OnRetry: func(attempt int, delay time.Duration, err error) {
 			if s.sinks.metrics != nil {
 				s.sinks.metrics.RecordError("rpc")

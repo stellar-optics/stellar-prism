@@ -215,7 +215,7 @@ prism ledgers --follow --json --output-file /var/log/prism/ledgers.ndjson \
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-region` | string | `us-east-1, else $AWS_REGION` | region of the AWS key |
 | `--state-kms-token-env` | string | `"GOOGLE_OAUTH_ACCESS_TOKEN"` | environment variable holding the OAuth token used to reach the GCP key service |
-| `--pg-dsn` | string | `$PRISM_PG_DSN; empty disables persistence` | PostgreSQL DSN for a durable cursor, so a restart resumes where this run stopped |
+| `--pg-dsn` | string | `$PRISM_PG_DSN; empty disables persistence` | PostgreSQL DSN for a durable cursor, so a restart resumes where this run stopped (also `@/path/to/file` or `--pg-dsn-file`) |
 | `--pg-cursor-key` | string | — | cursor row to save and resume under (default: &lt;command&gt;/&lt;hash of --from and filters, so each distinct stream resumes itself) |
 
 `--state-file` writes one of two formats:
@@ -338,7 +338,7 @@ headers are always on). See
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for `--webhook-batch-timeout` |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
-| `--webhook-secret` | string | `$PRISM_WEBHOOK_SECRET` | HMAC-SHA256 secret for X-Prism-Signature |
+| `--webhook-secret` | string | `$PRISM_WEBHOOK_SECRET` | HMAC-SHA256 secret for X-Prism-Signature (also `@/path/to/file` or `--webhook-secret-file`) |
 
 **Object storage (S3 / GCS)**
 
@@ -360,9 +360,9 @@ headers are always on). See
 |---|---|---|---|
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-index` | string | `"stellar-events"` | base Elasticsearch index; records roll over daily |
-| `--sink-es-api-key` | string | `$PRISM_ES_API_KEY` | Elasticsearch API key |
+| `--sink-es-api-key` | string | `$PRISM_SINK_ES_API_KEY`, else `$PRISM_ES_API_KEY` | Elasticsearch API key (also `@/path/to/file` or `--sink-es-api-key-file`) |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
-| `--sink-es-password` | string | — | Elasticsearch basic-auth password (prefer $PRISM_ES_API_KEY for API keys) |
+| `--sink-es-password` | string | `$PRISM_SINK_ES_PASSWORD` | Elasticsearch basic-auth password (also `@/path/to/file` or `--sink-es-password-file`; prefer an API key) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
 | `--sink-es-flush-interval` | duration | `1s` | flush a partial Elasticsearch bulk request after this interval |
 
@@ -370,7 +370,7 @@ headers are always on). See
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--sink-nats` | string | — | NATS server URL |
+| `--sink-nats` | string | `$PRISM_SINK_NATS` | NATS server URL (also `@/path/to/file` or `--sink-nats-file`) |
 | `--nats-subject` | string | `"stellar.events.{{.ContractID}}"` | NATS subject template using .ContractID, .Topic0, .ID or .Ledger |
 | `--nats-jetstream` | bool | — | wait for JetStream publish acknowledgements |
 | `--sink-zmq` | string | — | ZeroMQ PUB endpoint |
@@ -398,8 +398,8 @@ headers are always on). See
 prism events --contract CDLZF... --follow \
   --kafka-brokers kafka-1:9092,kafka-2:9092 --kafka-topic soroban-events
 
-# Signed webhook batches (secret from the environment)
-PRISM_WEBHOOK_SECRET=s3cr3t prism events --contract CDLZF... --follow \
+# Signed webhook batches (secret stays in a file or environment)
+PRISM_WEBHOOK_SECRET_FILE=/run/secrets/webhook prism events --contract CDLZF... --follow \
   --webhook-url https://hooks.example.com/prism --webhook-batch-size 50
 
 # Archive to S3 in gzipped NDJSON chunks

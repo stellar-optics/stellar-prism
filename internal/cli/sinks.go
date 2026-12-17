@@ -105,7 +105,7 @@ func (s *sinkFlags) register(cmd *cobra.Command) {
 	flags.StringVar(&s.webhookURL, "webhook-url", "",
 		"POST batches of records as JSON to this HTTP(S) endpoint")
 	flags.StringVar(&s.webhookSecret, "webhook-secret", "",
-		"HMAC-SHA256 secret for X-Prism-Signature (default $"+webhookSecretEnvVar+")")
+		"HMAC-SHA256 secret for X-Prism-Signature (default $"+webhookSecretEnvVar+"; also @/path/to/file or --webhook-secret-file)")
 	flags.IntVar(&s.webhookBatch, "webhook-batch-size", 50,
 		"records per webhook POST")
 	flags.DurationVar(&s.webhookTimeout, "webhook-batch-timeout", 250*time.Millisecond,
@@ -166,11 +166,11 @@ func (s *sinkFlags) register(cmd *cobra.Command) {
 	flags.StringVar(&s.esURL, "sink-es-url", "", "Elasticsearch or OpenSearch endpoint for bulk ingestion")
 	flags.StringVar(&s.esIndex, "sink-es-index", "stellar-events", "base Elasticsearch index; records roll over daily")
 	flags.StringVar(&s.esUsername, "sink-es-username", "", "Elasticsearch basic-auth username")
-	flags.StringVar(&s.esPassword, "sink-es-password", "", "Elasticsearch basic-auth password (prefer $"+esAPIKeyEnvVar+" for API keys)")
-	flags.StringVar(&s.esAPIKey, "sink-es-api-key", "", "Elasticsearch API key (default $"+esAPIKeyEnvVar+")")
+	flags.StringVar(&s.esPassword, "sink-es-password", "", "Elasticsearch basic-auth password (default $PRISM_SINK_ES_PASSWORD; also @/path/to/file or --sink-es-password-file; prefer an API key)")
+	flags.StringVar(&s.esAPIKey, "sink-es-api-key", "", "Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $"+esAPIKeyEnvVar+"; also @/path/to/file or --sink-es-api-key-file)")
 	flags.IntVar(&s.esBatchSize, "sink-es-batch-size", 100, "records per Elasticsearch bulk request")
 	flags.DurationVar(&s.esFlushInterval, "sink-es-flush-interval", time.Second, "flush a partial Elasticsearch bulk request after this interval")
-	flags.StringVar(&s.natsURL, "sink-nats", "", "NATS server URL")
+	flags.StringVar(&s.natsURL, "sink-nats", "", "NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file)")
 	flags.StringVar(&s.natsURL, "sink-nats-url", "", "alias for --sink-nats")
 	flags.StringVar(&s.natsSubject, "nats-subject", "stellar.events.{{.ContractID}}.{{.Topic0}}", "NATS subject template using .ContractID, .Topic0, .ID or .Ledger")
 	flags.BoolVar(&s.natsJetStream, "nats-jetstream", false, "wait for JetStream publish acknowledgements")
@@ -190,7 +190,7 @@ func (s *sinkFlags) register(cmd *cobra.Command) {
 	flags.Int64Var(&s.parquetMaxSizeMB, "parquet-max-mb", 0,
 		"rotate a Parquet part file once its staged rows reach this many megabytes (0 bounds parts by row count only)")
 	flags.StringVar(&s.amqpURL, "sink-amqp-url", "",
-		"publish records to RabbitMQ at this AMQP 0-9-1 URL, in addition to the other outputs")
+		"publish records to RabbitMQ at this AMQP 0-9-1 URL, in addition to the other outputs (default $PRISM_SINK_AMQP_URL; credentials can come from @/path/to/file or --sink-amqp-url-file)")
 	flags.StringVar(&s.amqpQueue, "sink-amqp-queue", "stellar.events",
 		"durable AMQP queue to declare and bind to the exchange")
 	flags.StringVar(&s.amqpExchange, "sink-amqp-exchange", "stellar.events",
@@ -206,7 +206,7 @@ func (s *sinkFlags) register(cmd *cobra.Command) {
 	flags.StringVar(&s.clickhouseAddr, "clickhouse-addr", "", "ClickHouse native TCP endpoint (host:port, default port 9000)")
 	flags.StringVar(&s.clickhouseDB, "clickhouse-db", "default", "ClickHouse database name")
 	flags.StringVar(&s.clickhouseUser, "clickhouse-user", "default", "ClickHouse user")
-	flags.StringVar(&s.clickhousePassword, "clickhouse-password", "", "ClickHouse password")
+	flags.StringVar(&s.clickhousePassword, "clickhouse-password", "", "ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file)")
 	flags.IntVar(&s.clickhouseBatchSize, "clickhouse-batch-size", 5000, "ClickHouse bulk insert batch size")
 	flags.StringVar(&s.sqsQueue, "sink-sqs-queue", "", "AWS SQS queue URL")
 	flags.StringVar(&s.snsTopic, "sink-sns-topic", "", "AWS SNS topic ARN")
@@ -215,6 +215,7 @@ func (s *sinkFlags) register(cmd *cobra.Command) {
 	flags.DurationVar(&s.awsFlushInterval, "sink-aws-flush-interval", 250*time.Millisecond, "flush a partial SNS/SQS batch after this interval (0 disables the timer)")
 	flags.StringVar(&s.pubsubTopic, "sink-pubsub-topic", "", "Google Pub/Sub topic as projects/PROJECT/topics/TOPIC")
 
+	registerSecretFlags(cmd)
 	registerFlagCompletion(cmd, "cloud-provider", "s3", "gcs")
 	registerFlagCompletion(cmd, "parquet-codec", "snappy", "zstd", "gzip", "uncompressed")
 	registerFlagCompletion(cmd, "syslog-format", string(sink.SyslogRFC5424), string(sink.SyslogJournald))
