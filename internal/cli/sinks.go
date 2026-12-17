@@ -96,6 +96,7 @@ type sinkFlags struct {
 	awsFlushInterval    time.Duration
 	pubsubTopic         string
 	metrics             *sink.Prometheus
+	otelMetrics         *sink.OTelMetrics
 	constructedSinks    []io.Closer
 }
 
@@ -413,6 +414,9 @@ func (s *sinkFlags) addTo(base stream.Sink, decode bool, onAsyncError func(error
 	observeError := func(err error) {
 		if s.metrics != nil {
 			s.metrics.RecordError("sink")
+		}
+		if s.otelMetrics != nil {
+			s.otelMetrics.RecordError("sink")
 		}
 		if onAsyncError != nil {
 			onAsyncError(err)

@@ -51,6 +51,9 @@ type StorageChangeQuery struct {
 	// have no ScVal key and are therefore omitted when this filter is set.
 	// See docs/guides/storage_change_streaming.md.
 	Keys []string
+	// SkipUnknownMeta skips transactions whose result metadata uses a meta
+	// version newer than the SDK can decode instead of failing the stream.
+	SkipUnknownMeta bool
 }
 
 // StorageChangeSource streams contract-related ledger entry mutations by
@@ -243,11 +246,17 @@ func (s *StorageChangeSource) extract(record *Record) ([]Record, error) {
 
 	var meta xdr.TransactionMeta
 	if err := xdr.SafeUnmarshalBase64(tx.ResultMetaXDR, &meta); err != nil {
+		if s.query.SkipUnknownMeta && isUnknownMetaVersion(err) {
+			return nil, nil
+		}
 		return nil, fmt.Errorf("decoding result meta: %w", err)
 	}
 
 	groups, err := metaChanges(&meta)
 	if err != nil {
+		if s.query.SkipUnknownMeta && isUnknownMetaVersion(err) {
+			return nil, nil
+		}
 		return nil, err
 	}
 
@@ -335,6 +344,18 @@ func (s *StorageChangeSource) extract(record *Record) ([]Record, error) {
 		}
 	}
 	return records, nil
+}
+
+// isUnknownMetaVersion reports whether err is a meta-version failure that
+// --skip-unknown-meta may skip: an XDR union with a switch value the SDK does
+// not know, or the explicit unsupported-version error from metaChanges.
+func isUnknownMetaVersion(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "union TransactionMeta has invalid V") ||
+		strings.Contains(msg, "unsupported transaction meta version")
 }
 
 // metaChanges returns the ledger entry change groups of a transaction in

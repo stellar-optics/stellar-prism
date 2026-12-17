@@ -10,11 +10,12 @@ import (
 
 func newStorageCmd(g *globalFlags, stdout, stderr io.Writer) *cobra.Command {
 	var (
-		sf          streamFlags
-		contractIDs []string
-		changeTypes []string
-		entryTypes  []string
-		keys        []string
+		sf              streamFlags
+		contractIDs     []string
+		changeTypes     []string
+		entryTypes      []string
+		keys            []string
+		skipUnknownMeta bool
 	)
 
 	cmd := &cobra.Command{
@@ -70,12 +71,13 @@ start the next run where the last one stopped.`,
 
 			newSource := func(startLedger uint32) (stream.Source, error) {
 				return stream.NewStorageChangeSource(client, stream.StorageChangeQuery{
-					StartLedger: startLedger,
-					PageLimit:   sf.pageSize,
-					ContractIDs: contractIDs,
-					ChangeTypes: changeTypes,
-					EntryTypes:  entryTypes,
-					Keys:        keys,
+					StartLedger:     startLedger,
+					PageLimit:       sf.pageSize,
+					ContractIDs:     contractIDs,
+					ChangeTypes:     changeTypes,
+					EntryTypes:      entryTypes,
+					Keys:            keys,
+					SkipUnknownMeta: skipUnknownMeta,
 				})
 			}
 			return runStream(cmd, client, newSource, sf.from, &sf, g, stdout, stderr)
@@ -90,6 +92,8 @@ start the next run where the last one stopped.`,
 		"entry type to include: contract_data, contract_code or ttl (default: all)")
 	cmd.Flags().StringSliceVar(&keys, "key", nil,
 		"contract data storage key to include, as a base64 XDR ScVal; repeatable (AAAAFA== is the instance key)")
+	cmd.Flags().BoolVar(&skipUnknownMeta, "skip-unknown-meta", false,
+		"skip transactions whose result meta uses an unknown future TransactionMeta version instead of failing")
 	sf.register(cmd, stream.DefaultStorageChangePageLimit)
 
 	return cmd

@@ -25,6 +25,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/stellar-optics/stellar-prism/pkg/rpc"
+	"github.com/stellar-optics/stellar-prism/pkg/sink"
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
 )
 
@@ -223,11 +224,15 @@ type globalFlags struct {
 	// greater than zero.
 	pprofPort   int
 	metricsPort int
-	// otelEndpoint is the OTLP/HTTP collector URL traces are exported to.
-	// Empty disables tracing.
+	// otelEndpoint is the OTLP/HTTP collector URL traces and metrics are
+	// exported to. Empty disables telemetry.
 	otelEndpoint string
 	// otelSampleRate is the fraction of traces to keep, between 0 and 1.
 	otelSampleRate float64
+	// otelMetrics enables OTLP metric export when otelEndpoint is set.
+	otelMetrics bool
+	// otelMetricsSink publishes the stream's instruments over OpenTelemetry.
+	otelMetricsSink *sink.OTelMetrics
 	// telemetryShutdown flushes and stops the trace provider. It is nil when
 	// tracing is disabled.
 	telemetryShutdown func(context.Context) error
@@ -367,9 +372,11 @@ redacted before anything is written.`,
 	root.PersistentFlags().IntVar(&g.pprofPort, "pprof-port", 0,
 		"serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables)")
 	root.PersistentFlags().StringVar(&g.otelEndpoint, "otel-endpoint", "",
-		"OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing)")
+		"OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry)")
 	root.PersistentFlags().Float64Var(&g.otelSampleRate, "otel-sample-rate", 1,
 		"fraction of traces to sample, between 0 and 1")
+	root.PersistentFlags().BoolVar(&g.otelMetrics, "otel-metrics", true,
+		"export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set")
 	root.PersistentFlags().StringVar(&g.network, "network", "testnet",
 		"expected Stellar network: testnet, mainnet, futurenet, or standalone")
 	root.PersistentFlags().BoolVar(&g.skipNetworkCheck, "insecure-skip-network-check", false,
