@@ -215,7 +215,7 @@ prism ledgers --follow --json --output-file /var/log/prism/ledgers.ndjson \
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-region` | string | `us-east-1, else $AWS_REGION` | region of the AWS key |
 | `--state-kms-token-env` | string | `"GOOGLE_OAUTH_ACCESS_TOKEN"` | environment variable holding the OAuth token used to reach the GCP key service |
-| `--pg-dsn` | string | `$PRISM_PG_DSN; empty disables persistence` | PostgreSQL DSN for a durable cursor, so a restart resumes where this run stopped |
+| `--pg-dsn` | string | `$PRISM_PG_DSN; empty disables persistence` | PostgreSQL DSN for a durable cursor, so a restart resumes where this run stopped (also `@/path/to/file` or `--pg-dsn-file`) |
 | `--pg-cursor-key` | string | — | cursor row to save and resume under (default: &lt;command&gt;/&lt;hash of --from and filters, so each distinct stream resumes itself) |
 
 `--state-file` writes one of two formats:
@@ -318,7 +318,7 @@ sink failure stops the stream rather than dropping records.
 | `--kafka-brokers` | strings | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kafka-partition-by` | string | `"contract"` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
-| `--amqp-url` | string | — | AMQP 0-9-1 broker URL, e.g. amqp://guest:guest@localhost:5672/; requires --amqp-queue |
+| `--amqp-url` | string | `$PRISM_AMQP_URL` | AMQP 0-9-1 broker URL, e.g. amqp://guest:guest@localhost:5672/; requires --amqp-queue (also `@/path/to/file` or `--amqp-url-file`) |
 | `--amqp-queue` | string | — | declare this durable queue and publish records to it instead of stdout; requires --amqp-url |
 | `--amqp-exchange` | string | — | AMQP exchange to publish to (default: the default exchange, routing by queue name) |
 | `--amqp-routing-key` | string | — | AMQP routing key (default: the queue name) |
@@ -333,7 +333,7 @@ sink failure stops the stream rather than dropping records.
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for `--webhook-batch-timeout` |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
-| `--webhook-secret` | string | `$PRISM_WEBHOOK_SECRET` | HMAC-SHA256 secret for X-Prism-Signature |
+| `--webhook-secret` | string | `$PRISM_WEBHOOK_SECRET` | HMAC-SHA256 secret for X-Prism-Signature (also `@/path/to/file` or `--webhook-secret-file`) |
 
 **Object storage (S3 / GCS)**
 
@@ -355,9 +355,9 @@ sink failure stops the stream rather than dropping records.
 |---|---|---|---|
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-index` | string | `"stellar-events"` | base Elasticsearch index; records roll over daily |
-| `--sink-es-api-key` | string | `$PRISM_ES_API_KEY` | Elasticsearch API key |
+| `--sink-es-api-key` | string | `$PRISM_SINK_ES_API_KEY`, else `$PRISM_ES_API_KEY` | Elasticsearch API key (also `@/path/to/file` or `--sink-es-api-key-file`) |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
-| `--sink-es-password` | string | — | Elasticsearch basic-auth password (prefer $PRISM_ES_API_KEY for API keys) |
+| `--sink-es-password` | string | `$PRISM_SINK_ES_PASSWORD` | Elasticsearch basic-auth password (also `@/path/to/file` or `--sink-es-password-file`; prefer an API key) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
 | `--sink-es-flush-interval` | duration | `1s` | flush a partial Elasticsearch bulk request after this interval |
 
@@ -365,7 +365,7 @@ sink failure stops the stream rather than dropping records.
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--sink-nats` | string | — | NATS server URL |
+| `--sink-nats` | string | `$PRISM_SINK_NATS` | NATS server URL (also `@/path/to/file` or `--sink-nats-file`) |
 | `--nats-subject` | string | `"stellar.events.{{.ContractID}}"` | NATS subject template using .ContractID, .Topic0, .ID or .Ledger |
 | `--nats-jetstream` | bool | — | wait for JetStream publish acknowledgements |
 | `--sink-zmq` | string | — | ZeroMQ PUB endpoint |
@@ -393,8 +393,8 @@ sink failure stops the stream rather than dropping records.
 prism events --contract CDLZF... --follow \
   --kafka-brokers kafka-1:9092,kafka-2:9092 --kafka-topic soroban-events
 
-# Signed webhook batches (secret from the environment)
-PRISM_WEBHOOK_SECRET=s3cr3t prism events --contract CDLZF... --follow \
+# Signed webhook batches (secret stays in a file or environment)
+PRISM_WEBHOOK_SECRET_FILE=/run/secrets/webhook prism events --contract CDLZF... --follow \
   --webhook-url https://hooks.example.com/prism --webhook-batch-size 50
 
 # Archive to S3 in gzipped NDJSON chunks
