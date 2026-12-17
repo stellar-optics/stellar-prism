@@ -46,6 +46,7 @@ type streamFlags struct {
 	batchSize        int
 	batchTimeout     time.Duration
 	gapStrategy      string
+	datastoreURL     string
 	maxGapRecoveries int
 	// pgDSN enables durable cursors in PostgreSQL. Empty means off, subject
 	// to the environment default resolved in runStream.
@@ -237,7 +238,7 @@ func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
 	cmd.Flags().DurationVar(&s.batchTimeout, "batch-timeout", 250*time.Millisecond,
 		"flush a batch after this long (0 means only the record count triggers)")
 	cmd.Flags().StringVar(&s.gapStrategy, "gap-strategy", string(stream.GapFail),
-		`what to do when retention pruned records: "fail" (exit 2) or "resume" from the oldest retained ledger`)
+		`what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "datastore" to recover from --datastore-url`)
 	cmd.Flags().IntVar(&s.maxGapRecoveries, "max-gap-recoveries", 0,
 		"limit how many times --gap-strategy resume may skip ahead (0 means no limit)")
 	cmd.Flags().BoolVar(&s.quiet, "quiet", false,
@@ -328,6 +329,45 @@ func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
 	registerSecretFlags(cmd)
 }
 
+// registerDatastoreFlag adds --datastore-url to the commands that can
+// backfill from a SEP-54 store: events, ledgers and transactions.
+func (s *streamFlags) registerDatastoreFlag(cmd *cobra.Command) {
+	cmd.Flags().StringVar(&s.datastoreURL, "datastore-url", "",
+		"SEP-54 ledger metadata store for backfill beyond RPC retention (file://, s3:// or gs://); ledgers older than the RPC floor come from the store, then the stream hands over to RPC")
+}
+
+// wrapDatastore returns live unchanged when no datastore is configured.
+// With one, it returns a handover source: the store covers ledgers older
+// than the RPC retention floor (read from getHealth), then RPC takes over
+// with no gap and no duplicates. This is also the recovery path a
+// --gap-strategy run names when retention has pruned the start point.
+func (s *streamFlags) wrapDatastore(ctx context.Context, client rpc.Client, kind stream.DatastoreKind,
+	startLedger uint32, contractIDs, eventTypes []string,
+	newLive func(startLedger uint32) (stream.Source, error)) (stream.Source, error) {
+	if s.datastoreURL == "" {
+		return newLive(startLedger)
+	}
+	health, ok := client.(rpc.HealthClient)
+	if !ok {
+		return nil, fmt.Errorf("--datastore-url needs an RPC client that reports its retention floor")
+	}
+	archive, err := stream.NewDatastoreSource(ctx, stream.DatastoreConfig{
+		URL: s.datastoreURL, Kind: kind, StartLedger: startLedger,
+		ContractIDs: contractIDs, EventTypes: eventTypes,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return stream.NewHandoverSource(archive, startLedger,
+		func(ctx context.Context) (uint32, error) {
+			resp, err := health.GetHealth(ctx)
+			if err != nil {
+				return 0, err
+			}
+			return resp.OldestLedger, nil
+		}, newLive), nil
+}
+
 // validate checks the stream options before anything is fetched.
 //
 // cmd is required: it is what tells an explicitly-set flag apart from one
@@ -370,8 +410,12 @@ func (s *streamFlags) validate(cmd *cobra.Command) error {
 	if _, _, err := s.rewindDistance(); err != nil {
 		return err
 	}
-	if _, err := stream.ParseGapStrategy(s.gapStrategy); err != nil {
+	strategy, err := stream.ParseGapStrategy(s.gapStrategy)
+	if err != nil {
 		return err
+	}
+	if strategy == stream.GapDatastore && s.datastoreURL == "" {
+		return fmt.Errorf("--gap-strategy datastore requires --datastore-url")
 	}
 	if s.batch {
 		if s.batchSize < 0 {
@@ -1080,7 +1124,7 @@ start the next run where the last one stopped.`,
 				filterPart("exclude-contract", sf.excludeContracts),
 				filterPart("exclude-topic", sf.excludeTopics))
 
-			newSource := func(startLedger uint32) (stream.Source, error) {
+			newLiveSource := func(startLedger uint32) (stream.Source, error) {
 				query := stream.EventQuery{
 					ContractIDs: contractIDs,
 					Topics:      topics,
@@ -1109,6 +1153,9 @@ start the next run where the last one stopped.`,
 					return localSpecDecoder(src, localSpec, specContract)
 				}
 				return src, nil
+			}
+			newSource := func(startLedger uint32) (stream.Source, error) {
+				return sf.wrapDatastore(cmd.Context(), client, stream.DatastoreEvents, startLedger, contractIDs, eventTypes, newLiveSource)
 			}
 
 			// The key names this exact query: same filters, same stream, and
@@ -1170,6 +1217,7 @@ start the next run where the last one stopped.`,
 	cmd.Flags().Float64Var(&sf.maxRate, "max-rate", 0,
 		"maximum events per second to emit (0 disables)")
 	sf.register(cmd, stream.DefaultPageLimit)
+	sf.registerDatastoreFlag(cmd)
 	registerFlagCompletion(cmd, "type", "contract", "system", "diagnostic")
 	registerFlagCompletion(cmd, "gap-strategy", string(stream.GapFail), string(stream.GapResume))
 
@@ -1218,12 +1266,15 @@ start the next run where the last one stopped.`,
 			sf.stateKey = "ledgers"
 
 			newSource := func(startLedger uint32) (stream.Source, error) {
-				return stream.NewLedgerSource(client, stream.LedgerQuery{
-					StartLedger:        startLedger,
-					PageLimit:          sf.pageSize,
-					Consensus:          consensus,
-					ExpectedValidators: expected,
-				}), nil
+				return sf.wrapDatastore(cmd.Context(), client, stream.DatastoreLedgers, startLedger, nil, nil,
+					func(liveStart uint32) (stream.Source, error) {
+						return stream.NewLedgerSource(client, stream.LedgerQuery{
+							StartLedger:        liveStart,
+							PageLimit:          sf.pageSize,
+							Consensus:          consensus,
+							ExpectedValidators: expected,
+						}), nil
+					})
 			}
 			sf.derivedKey = cursorKey(cmd.Name(), fromKeyPart(sf.from))
 			return runStream(cmd, client, newSource, sf.from, &sf, g, stdout, stderr)
@@ -1233,6 +1284,7 @@ start the next run where the last one stopped.`,
 	cmd.Flags().BoolVar(&consensus, "consensus", false, "extract signed consensus value and close delta diagnostics (headers do not prove quorum health)")
 	cmd.Flags().StringSliceVar(&expected, "expected-validator", nil, "expected value signer address; repeatable, requires --consensus")
 	sf.register(cmd, stream.DefaultLedgerPageLimit)
+	sf.registerDatastoreFlag(cmd)
 	registerFlagCompletion(cmd, "gap-strategy", string(stream.GapFail), string(stream.GapResume))
 	return cmd
 }

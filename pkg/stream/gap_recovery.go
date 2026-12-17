@@ -16,6 +16,10 @@ const (
 	// server still retains, and keeps streaming. The missed range is reported
 	// through Stats and, when configured, the OnGap callback.
 	GapResume GapStrategy = "resume"
+	// GapDatastore recovers by rewinding into a SEP-54 datastore (see
+	// HandoverSource), which still holds the pruned ledgers, instead of
+	// skipping them. It requires --datastore-url.
+	GapDatastore GapStrategy = "datastore"
 )
 
 // ParseGapStrategy validates a user-supplied strategy name.
@@ -25,9 +29,11 @@ func ParseGapStrategy(value string) (GapStrategy, error) {
 		return GapFail, nil
 	case GapResume:
 		return GapResume, nil
+	case GapDatastore:
+		return GapDatastore, nil
 	default:
 		return "", fmt.Errorf(
-			"unknown gap strategy %q; expected %q or %q", value, GapFail, GapResume)
+			"unknown gap strategy %q; expected %q, %q or %q", value, GapFail, GapResume, GapDatastore)
 	}
 }
 
@@ -104,7 +110,13 @@ func (r *GapRecovery) Handle(src Source, gap *GapError) (bool, error) {
 			src.Name(), gap)
 	}
 
-	rewinder.Rewind(gap.Oldest)
+	if strategy == GapDatastore {
+		// Rewind to where the stream had reached: the datastore side of
+		// the handover still holds those ledgers.
+		rewinder.Rewind(gap.From)
+	} else {
+		rewinder.Rewind(gap.Oldest)
+	}
 	r.recovered++
 	r.notify(GapEvent{Gap: gap, Strategy: strategy, Recovered: true})
 	return true, nil

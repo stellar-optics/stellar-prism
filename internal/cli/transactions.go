@@ -106,7 +106,7 @@ start the next run where the last one stopped.`,
 				boolPart(trapped, "trapped"),
 				boolPart(feeBump, "fee-bump"))
 
-			newSource := func(startLedger uint32) (stream.Source, error) {
+			newLiveSource := func(startLedger uint32) (stream.Source, error) {
 				if len(statuses) == 0 && len(filters) == 0 {
 					return stream.NewTransactionSource(client, stream.TransactionQuery{
 						StartLedger: startLedger,
@@ -120,6 +120,9 @@ start the next run where the last one stopped.`,
 					Statuses:    statuses,
 					Filters:     filters,
 				})
+			}
+			newSource := func(startLedger uint32) (stream.Source, error) {
+				return sf.wrapDatastore(cmd.Context(), client, stream.DatastoreTransactions, startLedger, nil, nil, newLiveSource)
 			}
 			sf.derivedKey = cursorKey(cmd.Name(), fromKeyPart(sf.from))
 			if detectConflicts {
@@ -144,6 +147,7 @@ start the next run where the last one stopped.`,
 	cmd.Flags().StringSliceVar(&feeAccounts, "fee-account", nil,
 		"only emit transactions whose fee was paid by this account; G or M address, repeatable")
 	sf.register(cmd, stream.DefaultTransactionPageLimit)
+	sf.registerDatastoreFlag(cmd)
 	cmd.Flags().BoolVar(&detectConflicts, "detect-conflicts", false,
 		"annotate Soroban transactions with same-ledger read/write footprint conflicts")
 	registerFlagCompletion(cmd, "status", stream.TxStatusSuccess, stream.TxStatusFailed)
