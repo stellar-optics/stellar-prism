@@ -191,11 +191,31 @@ func (s *EventSource) Fetch(ctx context.Context, cursor string) (Batch, error) {
 	merged := Batch{Records: getRecordBuffer(initialCapacity)}
 	seen := getEventIDSet()
 	defer putEventIDSet(seen)
+	// cutoff bounds what may be emitted when a group page is full. Groups
+	// are fetched from the same cursor, so a sparse group can return
+	// records past the end of a full group's page. Emitting those would
+	// move the tailer's high-water mark beyond records the full group has
+	// not returned yet, and they would then be dropped as duplicates on
+	// the next fetch — silently skipped. Holding back everything past the
+	// smallest full-page end is safe: NextCursor stays at that page end,
+	// so held-back records are refetched next time.
+	cutoff := ""
 	for _, group := range groups {
 		batch, err := s.fetchGroup(ctx, cursor, group)
 		if err != nil {
 			putRecordBuffer(merged.Records)
 			return Batch{}, err
+		}
+		if batch.Full && len(batch.Records) > 0 {
+			last := batch.Records[0].ID
+			for _, record := range batch.Records[1:] {
+				if record.ID > last {
+					last = record.ID
+				}
+			}
+			if cutoff == "" || last < cutoff {
+				cutoff = last
+			}
 		}
 		if batch.Latest > merged.Latest {
 			merged.Latest = batch.Latest
@@ -215,6 +235,15 @@ func (s *EventSource) Fetch(ctx context.Context, cursor string) (Batch, error) {
 		if batch.NextCursor != "" && (merged.NextCursor == "" || batch.NextCursor < merged.NextCursor) {
 			merged.NextCursor = batch.NextCursor
 		}
+	}
+	if cutoff != "" {
+		kept := merged.Records[:0]
+		for _, record := range merged.Records {
+			if record.ID <= cutoff {
+				kept = append(kept, record)
+			}
+		}
+		merged.Records = kept
 	}
 	sort.Slice(merged.Records, func(i, j int) bool { return merged.Records[i].ID < merged.Records[j].ID })
 	if merged.NextCursor == "" {

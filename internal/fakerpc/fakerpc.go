@@ -378,6 +378,36 @@ func (s *Server) Calls() int {
 	return s.calls
 }
 
+// matchesEventFilters reports whether an event passes the request's
+// contract-ID and event-type filters, mirroring the real server. Topic
+// filters are not simulated. A request with no filters matches everything.
+func matchesEventFilters(e protocol.EventInfo, filters []protocol.EventFilter) bool {
+	if len(filters) == 0 {
+		return true
+	}
+	for _, f := range filters {
+		if len(f.ContractIDs) > 0 {
+			matched := false
+			for _, id := range f.ContractIDs {
+				if e.ContractID == id {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+		}
+		if len(f.EventType) > 0 {
+			if _, ok := f.EventType[e.EventType]; !ok {
+				continue
+			}
+		}
+		return true
+	}
+	return false
+}
+
 // GetEvents implements rpc.Client.
 func (s *Server) GetEvents(ctx context.Context, req protocol.GetEventsRequest) (protocol.GetEventsResponse, error) {
 	s.mu.Lock()
@@ -436,6 +466,9 @@ func (s *Server) GetEvents(ctx context.Context, req protocol.GetEventsRequest) (
 	// Select everything strictly after the cursor, or from the start ledger.
 	var out []protocol.EventInfo
 	for _, e := range s.events {
+		if !matchesEventFilters(e, req.Filters) {
+			continue
+		}
 		if hasCursor {
 			if e.ID > req.Pagination.Cursor.String() {
 				out = append(out, e)
@@ -539,6 +572,9 @@ func (s *Server) GetEventsBatch(ctx context.Context, reqs []protocol.GetEventsRe
 		// Select everything strictly after the cursor, or from the start ledger.
 		var out []protocol.EventInfo
 		for _, e := range s.events {
+			if !matchesEventFilters(e, req.Filters) {
+				continue
+			}
 			if hasCursor {
 				if e.ID > req.Pagination.Cursor.String() {
 					out = append(out, e)

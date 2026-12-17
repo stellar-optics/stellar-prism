@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"math/big"
 	"reflect"
+	"sort"
 	"testing"
 
 	protocol "github.com/stellar/go-stellar-sdk/protocols/rpc"
 	"github.com/stellar/go-stellar-sdk/xdr"
 
+	"github.com/stellar-optics/stellar-prism/internal/fakerpc"
 	"github.com/stellar-optics/stellar-prism/pkg/rpc"
 )
 
@@ -748,5 +750,87 @@ func TestExtractEventsFromLedgerCloseMetaV3Unchanged(t *testing.T) {
 		if want := uint32(i % 3); record.Event.EventIndex != want {
 			t.Errorf("record %d EventIndex = %d, want %d", i, record.Event.EventIndex, want)
 		}
+	}
+}
+
+type staticWatchlist struct{ ids []string }
+
+func (w staticWatchlist) ContractIDs() []string { return append([]string(nil), w.ids...) }
+
+type idCollector struct{ ids []string }
+
+func (c *idCollector) Emit(r Record) error { c.ids = append(c.ids, r.ID); return nil }
+func (c *idCollector) Flush() error        { return nil }
+
+// TestEventSourceMergedGroupsDoNotSkipRecords is the regression test for
+// merged contract-ID group pages: with more contracts than MaxContractIDs,
+// one group returns a full page ending early while a sparse group returns
+// records far past it. Emitting the sparse records immediately would move
+// the tailer's high-water mark past the full group's unread records, which
+// would then be dropped as duplicates. Every record must arrive exactly
+// once, with zero duplicates counted.
+func TestEventSourceMergedGroupsDoNotSkipRecords(t *testing.T) {
+	t.Parallel()
+
+	contracts := make([]string, 0, MaxContractIDs+1)
+	for i := 0; i <= MaxContractIDs; i++ {
+		contracts = append(contracts, testContractID(byte(i+1)))
+	}
+	// Group A (first MaxContractIDs contracts) is busy: one event per
+	// ledger from 100. Group B (the last contract) is sparse: events at
+	// ledgers 110 and 150, far past group A's first full page.
+	var events []protocol.EventInfo
+	for ledger := uint32(100); ledger < 120; ledger++ {
+		events = append(events, protocol.EventInfo{
+			ID:         protocol.Cursor{Ledger: ledger, Tx: 1}.String(),
+			Ledger:     int32(ledger), //nolint:gosec // test data
+			EventType:  protocol.EventTypeContract,
+			ContractID: contracts[0],
+			TopicXDR:   []string{"AAAAAwAAAAc="},
+			ValueXDR:   "AAAAAwAAAAc=",
+		})
+	}
+	events = append(events, protocol.EventInfo{
+		ID:         protocol.Cursor{Ledger: 110, Tx: 2}.String(),
+		Ledger:     110,
+		EventType:  protocol.EventTypeContract,
+		ContractID: contracts[MaxContractIDs],
+		TopicXDR:   []string{"AAAAAwAAAAc="},
+		ValueXDR:   "AAAAAwAAAAc=",
+	}, protocol.EventInfo{
+		ID:         protocol.Cursor{Ledger: 150, Tx: 2}.String(),
+		Ledger:     150,
+		EventType:  protocol.EventTypeContract,
+		ContractID: contracts[MaxContractIDs],
+		TopicXDR:   []string{"AAAAAwAAAAc="},
+		ValueXDR:   "AAAAAwAAAAc=",
+	})
+
+	sort.Slice(events, func(i, j int) bool { return events[i].ID < events[j].ID })
+	srv := fakerpc.NewServer(events, fakerpc.WithPageLimit(2))
+	src, err := NewEventSource(srv, EventQuery{
+		Watchlist:   staticWatchlist{ids: contracts},
+		StartLedger: 100,
+		PageLimit:   2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := &idCollector{}
+	tailer := NewTailer(src, sink, Options{})
+	if err := tailer.Run(context.Background()); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+
+	if len(sink.ids) != len(events) {
+		t.Fatalf("emitted %d records, want %d\n got: %v", len(sink.ids), len(events), sink.ids)
+	}
+	for i, event := range events {
+		if sink.ids[i] != event.ID {
+			t.Fatalf("record %d = %q, want %q (all: %v)", i, sink.ids[i], event.ID, sink.ids)
+		}
+	}
+	if duplicates := tailer.Stats().Duplicates; duplicates != 0 {
+		t.Fatalf("Stats().Duplicates = %d, want 0", duplicates)
 	}
 }
