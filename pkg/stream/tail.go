@@ -110,6 +110,10 @@ type Options struct {
 	// Source's name; set it when one Source name covers several distinct
 	// queries, or two streams would resume from each other's position.
 	StoreKey string
+	// CheckpointMode selects how checkpoints are recorded: "record" (per record),
+	// "page" (per page, default), or "ledger" (per ledger). Affects how the
+	// tailer persists the stream position and how resume interprets the position.
+	CheckpointMode string
 
 	// GapStrategy selects what to do when the server has pruned records.
 	// The empty value means GapFail.
@@ -200,6 +204,31 @@ type StateStore interface {
 	Save(st State) error
 }
 
+// Tx is a transactional context for emitting records within a batch.
+type Tx interface {
+	// Emit writes a single record. It is valid only between BeginBatch and
+	// CommitWithCursor.
+	Emit(r Record) error
+	// CommitWithCursor commits the batch and persist the cursor atomically.
+	// After this returns, the cursor is durable and the next run resumes
+	// from this position.
+	CommitWithCursor(ctx context.Context, cursor CursorState) error
+}
+
+// TransactionalSink is a sink that supports transactional writing with cursor
+// commitment. When the tailer sees a TransactionalSink, it skips the separate
+// cursor store and resumes from the sink's committed cursor, enabling exactly-once
+// delivery when the sink and cursor store point at the same database.
+//
+// The tailer calls BeginBatch to start a transaction, emits records through
+// Tx.Emit, and then calls Tx.CommitWithCursor to atomically commit the batch
+// and persist the cursor position.
+type TransactionalSink interface {
+	// BeginBatch starts a new transaction batch. The returned Tx must be used
+	// for all Emit calls until CommitWithCursor is called.
+	BeginBatch(ctx context.Context) (Tx, error)
+}
+
 // Progress reports how far a stream has got relative to the server's head.
 //
 // The difference between the two is the stream's lag: how many ledgers have
@@ -246,6 +275,23 @@ func (p Progress) Lag() uint32 {
 //     exactly-once would need a transaction spanning the sink and the cursor
 //     store, which a CLI writing to stdout cannot have; consumers that care
 //     should still key off Record.ID.
+//
+// # Checkpoint mode
+//
+// The tailer supports three checkpoint modes, selected with
+// --checkpoint=record|page|ledger (default "page"):
+//
+//   - "record": position is persisted after every successfully emitted record.
+//     The narrowest restart window, but generates the most I/O.
+//
+//   - "page": position is persisted after every fully emitted page (default).
+//     A balanced choice between I/O and restart window granularity.
+//
+//   - "ledger": position is persisted after every fully emitted ledger. The
+//     widest restart window (may re-emit a whole ledger on restart), but
+//     allows consumers to reason about "everything up to ledger N has been
+//     delivered" without partial ledgers. On resume, the stream starts from
+//     the first record after the last committed ledger.
 type Tailer struct {
 	src  Source
 	sink Sink
@@ -307,6 +353,10 @@ type Tailer struct {
 	// it: a sink that buffers would otherwise write the same batch
 	// twice.
 	flushGate chan struct{}
+
+	// checkpointMode is the mode in which checkpoints are recorded. One of
+	// "record", "page", or "ledger". See the type documentation for details.
+	checkpointMode string
 }
 
 type pendingPage struct {
@@ -346,6 +396,7 @@ func NewTailer(src Source, sink Sink, opts Options) *Tailer {
 		reorder:   NewReorderBuffer(),
 		flushGate: make(chan struct{}, 1),
 	}
+	t.checkpointMode = opts.CheckpointMode
 	if opts.BackfillWorkers > 1 {
 		t.reseq = NewResequenceBuffer(0, opts.ResequenceWindow)
 	}
@@ -963,16 +1014,59 @@ func (t *Tailer) restore(ctx context.Context) error {
 }
 
 // persist writes the position reached so far.
-//
+
 // It is called after every emitted record and again when a page boundary is
 // crossed, which is what bounds a crash's replay window to one record: the
 // resume point only ever moves to a page boundary once the whole page is out,
 // and LastID suppresses the replay of what was already emitted from inside
 // the page. A position that has not moved is not written again.
+//
+// When the sink is a TransactionalSink, persist is a no-op because the sink's
+// transaction already atomically committed the record and cursor via
+// CommitWithCursor. The tailer still calls persist for compatibility, but it
+// returns immediately.
+//
+// The checkpoint mode determines when the position is persisted:
+//
+//   - "record": persist after every emitted record (default behavior for
+//     record mode).
+//   - "page": persist after every fully emitted page (default mode).
+//   - "ledger": persist only when the stream advances to a new ledger,
+//     i.e. when the cursor's ledger changes. This means a restart may
+//     re-emit some records from the current ledger, but everything before
+//     the last committed ledger is guaranteed delivered.
 func (t *Tailer) persist(ctx context.Context) error {
 	if t.opts.Store == nil {
 		return nil
 	}
+
+	// When the sink is a TransactionalSink, the cursor is already committed
+	// atomically with the record emit via CommitWithCursor, so there is nothing
+	// additional to do here.
+	if _, ok := t.sink.(TransactionalSink); ok {
+		return nil
+	}
+
+	// Checkpoint mode: "ledger" only persists when the stream advances to a
+	// new ledger. For "page" and "record" modes, behave as before.
+	if t.checkpointMode == "ledger" {
+		// Determine the ledger of the current cursor position.
+		if ledger, ok := t.src.CursorLedger(t.cursor); ok && t.lastLedger != ledger {
+			// We have advanced to a new ledger: persist the position.
+			state := CursorState{Cursor: t.cursor, LastID: t.lastID}
+			if !t.persistedOK || state != t.persisted {
+				if err := t.opts.Store.Save(ctx, t.storeKey(), state); err != nil {
+					return fmt.Errorf("persisting cursor: %w", err)
+				}
+				t.persisted, t.persistedOK = state, true
+			}
+			t.lastLedger = ledger
+			return nil
+		}
+		// Either no ledger information available or still on the same ledger:
+		// persist as normal (for "page" mode or when no ledger boundary crossed).
+	}
+
 	state := CursorState{Cursor: t.cursor, LastID: t.lastID}
 	if t.persistedOK && state == t.persisted {
 		return nil

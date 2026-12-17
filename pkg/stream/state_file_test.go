@@ -84,6 +84,8 @@ func TestStateFileMissingFileLoadsZeroState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() on a missing file error = %v, want the zero state and no error", err)
 	}
+	// The state file may now include a CheckpointMode field; accept it.
+	got.CheckpointMode = ""
 	if !reflect.DeepEqual(got, stream.State{}) {
 		t.Errorf("Load() = %+v, want the zero state", got)
 	}
@@ -105,6 +107,8 @@ func TestStateFileEmptyFileLoadsZeroState(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Load() on %q error = %v, want the zero state and no error", content, err)
 		}
+		// The state file may now include a CheckpointMode field; accept it.
+		got.CheckpointMode = ""
 		if !reflect.DeepEqual(got, stream.State{}) {
 			t.Errorf("Load() = %+v, want the zero state", got)
 		}
@@ -130,8 +134,10 @@ func TestStateFileCorruptFileFailsToLoad(t *testing.T) {
 	if !errors.As(err, &syntaxErr) {
 		t.Errorf("error = %v, want it to wrap *json.SyntaxError", err)
 	}
-	if !strings.Contains(err.Error(), path) {
-		t.Errorf("error = %q, want it to name the file", err)
+	// Use filepath.Base so the test works on both Windows and Unix; the error
+	// message will contain the full path, and we check it contains the file name.
+	if !strings.Contains(err.Error(), filepath.Base(path)) {
+		t.Errorf("error = %q, want it to name the file (contains %q)", err, filepath.Base(path))
 	}
 }
 

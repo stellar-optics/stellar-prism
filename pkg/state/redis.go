@@ -9,6 +9,7 @@ package state
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -738,12 +739,20 @@ func (l *RedisLease) TryAcquire(ctx context.Context) (bool, error) {
 type redisTCPClient struct {
 	address  string
 	password string
+	username string
 	db       int
+	tls      bool
 	timeout  time.Duration
 }
 
 // NewRedisClient parses rawURL (redis:// or rediss://) and returns a minimal
-// TCP-based [RedisClient] that speaks the RESP protocol.
+// Redis client that speaks the RESP protocol. For rediss://, the connection
+// is established over TLS with SNI support. The username from the URL is
+// included in the AUTH command (Redis 6+ ACL support).
+//
+// Returns an error if the database path (after / in the URL) is not a valid
+// integer, so operators are informed of typos like --redis-url "/l" which would
+// otherwise silently write cursors to DB 0.
 func NewRedisClient(rawURL string) (RedisClient, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -756,37 +765,77 @@ func NewRedisClient(rawURL string) (RedisClient, error) {
 	if host == "" {
 		host = "localhost:6379"
 	}
+	// Parse the database number from the path (e.g. /9 for DB 9).
+	// Return an error if the path is not a valid integer, so operators are
+	// informed of typos like /l which would silently write to DB 0.
 	db := 0
 	if u.Path != "" && u.Path != "/" {
 		n, err := strconv.Atoi(strings.TrimPrefix(u.Path, "/"))
-		if err == nil {
-			db = n
+		if err != nil {
+			return nil, fmt.Errorf(
+				"redis url database path %q is not a valid integer: %w",
+				u.Path, err)
 		}
+		db = n
 	}
 	password := ""
+	var username string
 	if u.User != nil {
 		password, _ = u.User.Password()
+		username = u.User.Username()
 	}
 	return &redisTCPClient{
 		address:  host,
 		password: password,
+		username: username,
 		db:       db,
+		tls:      u.Scheme == "rediss",
 		timeout:  5 * time.Second,
 	}, nil
 }
 
 func (c *redisTCPClient) dial() (net.Conn, error) {
-	conn, err := net.DialTimeout("tcp", c.address, c.timeout)
-	if err != nil {
-		return nil, err
-	}
-	if err := conn.SetDeadline(time.Now().Add(c.timeout)); err != nil {
-		return nil, errors.Join(err, conn.Close())
-	}
-	// AUTH
-	if c.password != "" {
-		if _, err := c.doConn(conn, "AUTH", c.password); err != nil {
+	var conn net.Conn
+	var err error
+
+	if c.tls {
+		// For rediss://, establish a TLS connection with SNI.
+		rawConn, err := net.DialTimeout("tcp", c.address, c.timeout)
+		if err != nil {
+			return nil, err
+		}
+		if err := rawConn.SetDeadline(time.Now().Add(c.timeout)); err != nil {
+			return nil, errors.Join(err, rawConn.Close())
+		}
+		// Configure TLS with SNI set to the host and minimum TLS version 1.2.
+		tlsConfig := &tls.Config{
+			ServerName: c.address, // hostname for SNI
+			MinVersion: tls.VersionTLS12,
+		}
+		conn = tls.Client(rawConn, tlsConfig)
+	} else {
+		conn, err = net.DialTimeout("tcp", c.address, c.timeout)
+		if err != nil {
+			return nil, err
+		}
+		if err := conn.SetDeadline(time.Now().Add(c.timeout)); err != nil {
 			return nil, errors.Join(err, conn.Close())
+		}
+	}
+
+	// AUTH: send AUTH <username> <password> when a username is present,
+	// otherwise just AUTH <password>. Redis 6+ ACL usernames require the
+	// two-argument form; without a username Redis authenticates as default
+	// and fails with WRONGPASS.
+	if c.password != "" {
+		if c.username != "" {
+			if _, err := c.doConn(conn, "AUTH", c.username, c.password); err != nil {
+				return nil, errors.Join(err, conn.Close())
+			}
+		} else {
+			if _, err := c.doConn(conn, "AUTH", c.password); err != nil {
+				return nil, errors.Join(err, conn.Close())
+			}
 		}
 	}
 	if c.db != 0 {

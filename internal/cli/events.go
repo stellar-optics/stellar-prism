@@ -862,6 +862,7 @@ func (s *streamFlags) options(stderr io.Writer, quiet bool) (stream.Options, err
 		Adaptive:         s.adaptive,
 		GapStrategy:      strategy,
 		MaxGapRecoveries: s.maxGapRecoveries,
+		CheckpointMode:   s.state.checkpointMode,
 		OnRetry: func(attempt int, delay time.Duration, err error) {
 			if s.sinks.metrics != nil {
 				s.sinks.metrics.RecordError("rpc")
