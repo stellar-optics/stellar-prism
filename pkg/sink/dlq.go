@@ -54,7 +54,7 @@ type DLQEntry struct {
 	Error    string `json:"error"`
 	// Stack is the goroutine stack at the moment the record failed, kept so a
 	// quarantined record explains where in prism it was abandoned.
-	Stack  string `json:"stack,omitempty"`
+	Stack string `json:"stack,omitempty"`
 	// Record is the original stream.Record that failed. New entries (version
 	// >= 1) serialize it using sink.MarshalRecord(r, false), which produces
 	// the documented lowerCamel schema with raw XDR kept losslessly. Old-format

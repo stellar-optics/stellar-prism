@@ -895,6 +895,7 @@ func waitForOutput(t *testing.T, b *safeBuffer, want string) {
 // SIGTERM stops the fetching, the records still in memory are flushed, the
 // final cursor is committed, and the command exits cleanly.
 func TestEventsCommandShutsDownCleanlyOnSignal(t *testing.T) {
+	skipWithoutUnixSignals(t)
 	// The signal is delivered to this process, so its disposition is
 	// claimed before anything else happens: without a handler the runtime
 	// would terminate the test binary.
@@ -926,7 +927,7 @@ func TestEventsCommandShutsDownCleanlyOnSignal(t *testing.T) {
 	waitForOutput(t, stdout, `"ledger":1000`)
 
 	// Interrupt the run the way an orchestrator does.
-	if err := syscall.Kill(syscall.Getpid(), syscall.SIGTERM); err != nil {
+	if err := sigtermSelf(); err != nil {
 		t.Fatalf("Kill() error = %v", err)
 	}
 

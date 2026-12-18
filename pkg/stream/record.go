@@ -147,7 +147,7 @@ type Event struct {
 	// determined, or empty otherwise.
 	Source string
 	// ContractID is the strkey contract address that emitted the event.
-	ContractID string `json:"id"`
+	ContractID string
 	// TxHash is the hex hash of the emitting transaction.
 	TxHash string
 	// TxIndex and OpIndex locate the event within its ledger.
@@ -166,7 +166,7 @@ type Event struct {
 	// available. RPC getEvents currently omits this trace and leaves it zero.
 	CallDepth int
 	// ParentContractID identifies the immediate caller when known.
-	ParentContractID string `json:"id"`
+	ParentContractID string
 	// InvocationPath lists the contract IDs from the root invocation to the
 	// contract that emitted this event, when known.
 	InvocationPath []string
@@ -353,7 +353,7 @@ type StorageChange struct {
 	// EntryType is "contract_data", "contract_code" or "ttl".
 	EntryType string
 	// ContractID is the strkey contract address for contract data entries.
-	ContractID string `json:"id"`
+	ContractID string
 	// Durability is "persistent" or "temporary" for contract data entries.
 	Durability string
 	// KeyHash is the hex ledger key hash for TTL entries.
@@ -388,7 +388,7 @@ type WASMEvent struct {
 	// Action is "upload" or "create".
 	Action string
 	// ContractID is the strkey contract address for create actions.
-	ContractID string `json:"id"`
+	ContractID string
 	// WASMHash is the hex sha256 of the uploaded code for upload actions, or
 	// the executable's code hash for create actions when known.
 	WASMHash string
