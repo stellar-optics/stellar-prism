@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package prism.v1;
 
-option go_package = "github.com/stellar-optics/stellar-prism/proto;prismpb";
+option go_package = "github.com/stellar-optics/stellar-prism/v1;prismpb";
 
 // PrismStream exposes typed event and ledger subscriptions.
 //
@@ -16,20 +16,20 @@ option go_package = "github.com/stellar-optics/stellar-prism/proto;prismpb";
 //   - new request fields are optional and preserve the old behaviour when unset;
 //   - new response fields are additive, and unknown fields must be ignored;
 //   - breaking changes require a new package version (prism.v2).
-service PrismStream {
-  rpc StreamEvents(EventRequest) returns (stream EventResponse);
-  rpc StreamLedgers(LedgerRequest) returns (stream LedgerResponse);
+service PrismStreamService {
+  rpc StreamEvents(StreamEventsRequest) returns (stream StreamEventsResponse);
+  rpc StreamLedgers(StreamLedgersRequest) returns (stream StreamLedgersResponse);
 }
 
 // EventStreamService provides a secondary service alias whose RPCs are
-// equivalent to PrismStream. It exists solely so that clients using the
+// equivalent to PrismStreamService. It exists solely so that clients using the
 // naming "EventStreamService" / "FilterRequest" continue to work without
 // code generation. This service is declared in prism.proto so that all
 // gRPC toolchains can generate stubs for it; the hand-written
 // proto/event_stream_service.go is deprecated and will be removed once
 // code generation is wired up.
 service EventStreamService {
-  rpc Subscribe(EventRequest) returns (stream EventResponse);
+  rpc Subscribe(SubscribeRequest) returns (stream SubscribeResponse);
 }
 
 // EventRequest selects events. With no fields set, every event the server
@@ -71,7 +71,49 @@ message EventResponse {
   string value_xdr = 8;
 }
 
-message LedgerResponse {
+message StreamEventsRequest {
+  string contract_id = 1;
+  repeated string contract_ids = 2;
+  repeated string topic_patterns = 3;
+  string filter_expr = 4;
+  repeated string event_types = 5;
+  string after_id = 6;
+  uint32 from_ledger = 7;
+}
+
+message StreamEventsResponse {
+  string id = 1;
+  uint32 ledger = 2;
+  int64 closed_at_unix_ms = 3;
+  bytes record_json = 4;
+  string tx_hash = 5;
+  string contract_id = 6;
+  repeated string topics_xdr = 7;
+  string value_xdr = 8;
+}
+
+message StreamLedgersRequest {
+  uint32 from_ledger = 1;
+}
+
+message StreamLedgersResponse {
+  string id = 1;
+  uint32 ledger = 2;
+  int64 closed_at_unix_ms = 3;
+  bytes record_json = 4;
+}
+
+message SubscribeRequest {
+  string contract_id = 1;
+  repeated string contract_ids = 2;
+  repeated string topic_patterns = 3;
+  string filter_expr = 4;
+  repeated string event_types = 5;
+  string after_id = 6;
+  uint32 from_ledger = 7;
+}
+
+message SubscribeResponse {
   string id = 1;
   uint32 ledger = 2;
   int64 closed_at_unix_ms = 3;
