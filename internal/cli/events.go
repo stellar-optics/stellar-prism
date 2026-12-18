@@ -129,9 +129,29 @@ type streamFlags struct {
 	// used to reach the GCP key service.
 	stateKMSTokenEnv string
 
+	// haBackend selects the leader election backend: file, postgres, redis or
+	// kubernetes. Empty defaults to file when haLeaseFile is set.
+	haBackend string
 	// haLeaseFile is the lease file of the active-passive election. When
 	// it is set, only the instance holding the lease streams.
 	haLeaseFile string
+	// haLeaseName is the logical lease name/key for postgres, redis and
+	// kubernetes backends.
+	haLeaseName string
+	// haPGDSN is the PostgreSQL DSN for --ha-backend postgres (falls back to
+	// --pg-dsn / $PRISM_PG_DSN).
+	haPGDSN string
+	// haPGTable is the PostgreSQL table for --ha-backend postgres.
+	haPGTable string
+	// haRedisURL is the Redis URL for --ha-backend redis (falls back to
+	// --state-redis-url / $PRISM_STATE_REDIS_URL).
+	haRedisURL string
+	// haK8sNamespace is the Kubernetes namespace for --ha-backend kubernetes.
+	haK8sNamespace string
+	// haK8sLeaseName overrides the Kubernetes Lease object name.
+	haK8sLeaseName string
+	// haHolder overrides the holder identity written to the lease record.
+	haHolder string
 	// haHeartbeat is how often the leader renews the lease.
 	haHeartbeat time.Duration
 	// haTTL is how long the lease stays valid without a renewal.
@@ -294,14 +314,31 @@ func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
 		"Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file)")
 	cmd.Flags().StringVar(&s.stateRedisKey, "state-redis-key", "",
 		"Redis key for durable cursor metadata (default prism:cursor:<stream_name>)")
+	cmd.Flags().StringVar(&s.haBackend, "ha-backend", "",
+		`leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set)`)
 	cmd.Flags().StringVar(&s.haLeaseFile, "ha-lease-file", "",
 		"run as an active-passive pair, taking this lease file as the lock; only the leader streams")
+	cmd.Flags().StringVar(&s.haLeaseName, "ha-lease-name", stream.DefaultPGLeaseName,
+		"logical lease name/key for postgres, redis, and kubernetes HA backends")
+	cmd.Flags().StringVar(&s.haPGDSN, "ha-pg-dsn", "",
+		"PostgreSQL DSN for --ha-backend postgres (defaults to --pg-dsn / $"+envPGDSN+")")
+	cmd.Flags().StringVar(&s.haPGTable, "ha-pg-table", stream.DefaultPGLeaseTable,
+		"PostgreSQL table holding leader leases for --ha-backend postgres")
+	cmd.Flags().StringVar(&s.haRedisURL, "ha-redis-url", "",
+		"Redis URL for --ha-backend redis (defaults to --state-redis-url / $PRISM_STATE_REDIS_URL)")
+	cmd.Flags().StringVar(&s.haK8sNamespace, "ha-k8s-namespace", "",
+		"Kubernetes namespace for --ha-backend kubernetes (defaults to $POD_NAMESPACE or in-cluster service account namespace)")
+	cmd.Flags().StringVar(&s.haK8sLeaseName, "ha-k8s-lease-name", "",
+		"Kubernetes Lease object name for --ha-backend kubernetes (defaults to --ha-lease-name)")
+	cmd.Flags().StringVar(&s.haHolder, "ha-holder", "",
+		"holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid)")
 	cmd.Flags().DurationVar(&s.haHeartbeat, "ha-heartbeat", stream.DefaultHAHeartbeat,
 		"how often the leader renews the lease")
 	cmd.Flags().DurationVar(&s.haTTL, "ha-ttl", stream.DefaultHATTL,
 		"how long the lease stays valid without a renewal")
 	cmd.Flags().DurationVar(&s.haStandbyPoll, "ha-standby-poll", stream.DefaultHAStandbyPoll,
 		"how often a standby polls for the lease; bounds failover time after the leader exits")
+	registerFlagCompletion(cmd, "ha-backend", "file", "postgres", "redis", "kubernetes")
 	cmd.Flags().IntVar(&s.healthPort, "health-port", 0,
 		"serve /healthz, /readyz and /metrics on this port (0 disables the health server)")
 	cmd.Flags().Uint32Var(&s.maxLag, "max-lag", 0,
@@ -476,7 +513,33 @@ func (s *streamFlags) rewindDistance() (stream.RewindDistance, bool, error) {
 // accepted rather than rejected: the election fills the documented defaults
 // in, and a caller that never set the flags gets the same behaviour as one
 // that set them to their default.
+func (s *streamFlags) resolvedHABackend() string {
+	b := strings.ToLower(strings.TrimSpace(s.haBackend))
+	if b == "" && s.haLeaseFile != "" {
+		return "file"
+	}
+	return b
+}
+
 func (s *streamFlags) validateRuntime() error {
+	switch backend := s.resolvedHABackend(); backend {
+	case "":
+	case "file":
+		if s.haLeaseFile == "" {
+			return fmt.Errorf("--ha-backend file requires --ha-lease-file")
+		}
+	case "postgres":
+		if s.haPGDSN == "" && s.pgDSN == "" && os.Getenv(envPGDSN) == "" {
+			return fmt.Errorf("--ha-backend postgres requires --ha-pg-dsn, --pg-dsn, or $%s", envPGDSN)
+		}
+	case "redis":
+		if s.haRedisURL == "" && s.stateRedisURL == "" && os.Getenv("PRISM_STATE_REDIS_URL") == "" {
+			return fmt.Errorf("--ha-backend redis requires --ha-redis-url, --state-redis-url, or $PRISM_STATE_REDIS_URL")
+		}
+	case "kubernetes":
+	default:
+		return fmt.Errorf(`invalid --ha-backend %q: expected one of "file", "postgres", "redis", "kubernetes"`, s.haBackend)
+	}
 	if s.haHeartbeat < 0 {
 		return fmt.Errorf("--ha-heartbeat must not be negative")
 	}
