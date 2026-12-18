@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unsafe"
 
 	protocol "github.com/stellar/go-stellar-sdk/protocols/rpc"
 	"github.com/stellar/go-stellar-sdk/strkey"
@@ -938,8 +937,9 @@ func (a *EventPageArena) Reset() {
 	a.buf = a.buf[:0]
 }
 
-// EncodeScValBase64 encodes an ScVal into base64 directly inside the arena buffer,
-// returning a zero-copy string reference.
+// EncodeScValBase64 encodes an ScVal into base64 and returns an independent
+// copy whose lifetime is not tied to the arena. The caller must not keep
+// the returned string beyond the function that used the arena.
 func (a *EventPageArena) EncodeScValBase64(val xdr.EncoderTo) (string, error) {
 	if val == nil {
 		return "", nil
@@ -961,10 +961,14 @@ func (a *EventPageArena) EncodeScValBase64(val xdr.EncoderTo) (string, error) {
 	}
 	a.buf = a.buf[:start+encLen]
 	base64.StdEncoding.Encode(a.buf[start:], raw)
-	return unsafe.String(&a.buf[start], encLen), nil
+	// Return a copy of the string data that is not tied to the arena buffer.
+	s := string(a.buf[start : start+encLen])
+	return s, nil
 }
 
-// FormatID formats a record ID directly into the arena buffer.
+// FormatID formats a record ID directly into the arena buffer and returns an
+// independent copy. The caller must not keep the returned string beyond the
+// function that used the arena.
 func (a *EventPageArena) FormatID(seq uint32, txIdx, evtIdx int) string {
 	start := len(a.buf)
 	needed := 24 // "0001234567-000000-000000"
@@ -974,10 +978,14 @@ func (a *EventPageArena) FormatID(seq uint32, txIdx, evtIdx int) string {
 	}
 	formatted := fmt.Sprintf("%010d-%06d-%06d", seq, txIdx, evtIdx)
 	a.buf = append(a.buf, formatted...)
-	return unsafe.String(&a.buf[start], len(formatted))
+	// Return a copy of the string data that is not tied to the arena buffer.
+	s := string(a.buf[start : start+len(formatted)])
+	return s
 }
 
-// FormatTxHash formats a transaction hash hex directly into the arena buffer.
+// FormatTxHash formats a transaction hash hex directly into the arena buffer and
+// returns an independent copy. The caller must not keep the returned string
+// beyond the function that used the arena.
 func (a *EventPageArena) FormatTxHash(h xdr.Hash) string {
 	start := len(a.buf)
 	needed := hex.EncodedLen(len(h))
@@ -988,22 +996,24 @@ func (a *EventPageArena) FormatTxHash(h xdr.Hash) string {
 	curLen := len(a.buf)
 	a.buf = a.buf[:curLen+needed]
 	hex.Encode(a.buf[curLen:], h[:])
-	return unsafe.String(&a.buf[start], needed)
+	// Return a copy of the string data that is not tied to the arena buffer.
+	s := string(a.buf[start : start+needed])
+	return s
 }
 
-// EncodeScValBase64ZeroCopy serializes an ScVal to base64 using pooled buffers
-// and zero-copy byte-to-string slicing where lifetime is bounded by page processing.
+// EncodeScValBase64ZeroCopy serializes an ScVal to base64 with proper allocation.
+// It returns an independently-owned string so the caller is not tied to the arena lifetime.
+// This function always allocates new memory and should be used when the caller
+// needs strings that outlive the arena scope.
 func EncodeScValBase64ZeroCopy(val *xdr.ScVal) (string, error) {
 	if val == nil {
 		return "", nil
 	}
-	arena, ok := eventPageArenaPool.Get().(*EventPageArena)
-	if !ok {
-		arena = NewEventPageArena()
+	s, err := xdr.MarshalBase64(val)
+	if err != nil {
+		return "", err
 	}
-	arena.Reset()
-	defer eventPageArenaPool.Put(arena)
-	return arena.EncodeScValBase64(val)
+	return s, nil
 }
 
 type extractedMetaEvent struct {
