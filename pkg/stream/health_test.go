@@ -2,6 +2,7 @@ package stream_test
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -253,5 +254,53 @@ func TestHealthServerNeedsAnAddressAndAMonitor(t *testing.T) {
 		Addr: ":8086",
 	}); err == nil {
 		t.Error("NewHealthServer() error = nil without a monitor")
+	}
+}
+
+func TestHealthServerIncludesRPCVersionInfo(t *testing.T) {
+	t.Parallel()
+
+	monitor := stream.NewHealthMonitor(stream.HealthMonitorOptions{})
+	monitor.SetRPCVersionInfo(stream.RPCVersionInfo{
+		RPCVersion:         "22.1.0",
+		CaptiveCoreVersion: "v22.0.0",
+		ProtocolVersion:    22,
+	})
+	server, err := stream.NewHealthServer(stream.HealthServerOptions{
+		Addr:    "127.0.0.1:0",
+		Monitor: monitor,
+	})
+	if err != nil {
+		t.Fatalf("NewHealthServer() error = %v", err)
+	}
+
+	status, body := get(t, server.Handler(), "/healthz")
+	if status != http.StatusOK {
+		t.Fatalf("/healthz status = %d, want %d (%s)", status, http.StatusOK, body)
+	}
+	var payload struct {
+		Status             string `json:"status"`
+		Alive              bool   `json:"alive"`
+		RPCVersion         string `json:"rpcVersion"`
+		CaptiveCoreVersion string `json:"captiveCoreVersion"`
+		ProtocolVersion    uint32 `json:"protocolVersion"`
+	}
+	if err := json.Unmarshal([]byte(body), &payload); err != nil {
+		t.Fatalf("/healthz body is not valid JSON: %v\n%s", err, body)
+	}
+	if payload.Status != "ok" || !payload.Alive {
+		t.Errorf("/healthz status/alive = %q/%v, want ok/true", payload.Status, payload.Alive)
+	}
+	if payload.RPCVersion != "22.1.0" || payload.CaptiveCoreVersion != "v22.0.0" || payload.ProtocolVersion != 22 {
+		t.Errorf("/healthz version fields = %+v, want 22.1.0 / v22.0.0 / 22", payload)
+	}
+
+	status, metricsBody := get(t, server.Handler(), "/metrics")
+	if status != http.StatusOK {
+		t.Fatalf("/metrics status = %d, want %d", status, http.StatusOK)
+	}
+	wantMetric := `prism_rpc_info{rpc_version="22.1.0",captive_core_version="v22.0.0",protocol_version="22"} 1`
+	if !strings.Contains(metricsBody, wantMetric) {
+		t.Errorf("/metrics missing %q\n%s", wantMetric, metricsBody)
 	}
 }

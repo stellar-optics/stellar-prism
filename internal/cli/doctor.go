@@ -319,6 +319,8 @@ func checkRPCConnectivity(ctx context.Context, g *globalFlags) []checkResult {
 		var healthStatus string
 		var latestLedger uint32
 		var protocolVersion int
+		var rpcVersion string
+		var captiveCoreVersion string
 		var reportedNetwork string
 		isHealthy := true
 
@@ -362,6 +364,18 @@ func checkRPCConnectivity(ctx context.Context, g *globalFlags) []checkResult {
 			}
 		}
 
+		// Probe getVersionInfo
+		if vc, ok := client.(rpc.VersionInfoClient); ok {
+			vResp, vErr := vc.GetVersionInfo(probeCtx)
+			if vErr == nil {
+				rpcVersion = vResp.Version
+				captiveCoreVersion = vResp.CaptiveCoreVersion
+				if protocolVersion == 0 && vResp.ProtocolVersion > 0 {
+					protocolVersion = int(vResp.ProtocolVersion)
+				}
+			}
+		}
+
 		// If neither HealthClient nor NetworkClient, test GetLatestLedger
 		if latestLedger == 0 {
 			if lResp, lErr := client.GetLatestLedger(probeCtx); lErr == nil {
@@ -384,6 +398,12 @@ func checkRPCConnectivity(ctx context.Context, g *globalFlags) []checkResult {
 		if latestLedger > 0 {
 			details = append(details, fmt.Sprintf("latest ledger: %d", latestLedger))
 		}
+		if rpcVersion != "" {
+			details = append(details, fmt.Sprintf("rpc: %s", rpcVersion))
+		}
+		if captiveCoreVersion != "" {
+			details = append(details, fmt.Sprintf("captive-core: %s", captiveCoreVersion))
+		}
 		if protocolVersion > 0 {
 			details = append(details, fmt.Sprintf("protocol: %d", protocolVersion))
 		}
@@ -391,8 +411,14 @@ func checkRPCConnectivity(ctx context.Context, g *globalFlags) []checkResult {
 			details = append(details, fmt.Sprintf("network: %s", g.network))
 		}
 
+		status := statusSuccess
+		if protocolVersion > int(rpc.SupportedProtocols.Max) {
+			status = statusWarning
+			details = append(details, fmt.Sprintf("warning: protocol %d is newer than supported max %d", protocolVersion, rpc.SupportedProtocols.Max))
+		}
+
 		results = append(results, checkResult{
-			status:  statusSuccess,
+			status:  status,
 			title:   title,
 			message: strings.Join(details, ", "),
 		})

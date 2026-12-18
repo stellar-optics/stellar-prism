@@ -77,6 +77,13 @@ type Prometheus struct {
 	rpcLatencyCount uint64
 	rpcBuckets      []uint64
 
+	// rpcInfo records the upstream RPC version metadata exposed on
+	// prism_rpc_info.
+	rpcVersion         string
+	captiveCoreVersion string
+	protocolVersion    uint32
+	rpcInfoSet         bool
+
 	server *metricsServer
 	// buildInfo is the build identity reported by prism_build_info. When
 	// nil, the running binary's metadata is read from runtime/debug.
@@ -179,6 +186,17 @@ func (p *Prometheus) SetQueueDepth(depth int64) {
 	}
 	p.mu.Lock()
 	p.queueDepth = depth
+	p.mu.Unlock()
+}
+
+// SetRPCInfo records the upstream RPC version, captive-core version, and
+// protocol version exposed as labels on the prism_rpc_info gauge.
+func (p *Prometheus) SetRPCInfo(rpcVersion, captiveCoreVersion string, protocolVersion uint32) {
+	p.mu.Lock()
+	p.rpcVersion = rpcVersion
+	p.captiveCoreVersion = captiveCoreVersion
+	p.protocolVersion = protocolVersion
+	p.rpcInfoSet = true
 	p.mu.Unlock()
 }
 
@@ -401,6 +419,18 @@ func (p *Prometheus) gather() string {
 		promQuote(info.GoVersion),
 		promQuote(info.StellarGoSDK),
 		promQuote(info.StellarXDRLens))
+
+	if p.rpcInfoSet {
+		rpcInfo := p.namespace + "_rpc_info"
+		fmt.Fprintf(&b, "# HELP %s RPC server version, captive-core version and protocol version.\n", rpcInfo)
+		fmt.Fprintf(&b, "# TYPE %s gauge\n", rpcInfo)
+		fmt.Fprintf(&b, "%s{rpc_version=%s,captive_core_version=%s,protocol_version=%s} 1\n",
+			rpcInfo,
+			promQuote(p.rpcVersion),
+			promQuote(p.captiveCoreVersion),
+			promQuote(strconv.FormatUint(uint64(p.protocolVersion), 10)),
+		)
+	}
 
 	return b.String()
 }

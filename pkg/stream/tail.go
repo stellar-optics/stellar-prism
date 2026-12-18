@@ -552,7 +552,7 @@ func (t *Tailer) Run(ctx context.Context) (err error) {
 
 		pollCtx, batch, err := t.pollPage(ctx)
 		if err != nil {
-			if IsCancellation(err) {
+			if isCallerCancellation(ctx, err) {
 				return t.finish(nil)
 			}
 			return err
@@ -961,7 +961,7 @@ func (t *Tailer) fetchWithRetry(ctx context.Context) (Batch, error) {
 			return batch, nil
 		}
 
-		if IsCancellation(err) {
+		if isCallerCancellation(ctx, err) {
 			return Batch{}, err
 		}
 		if !rpc.IsRetryable(err) {

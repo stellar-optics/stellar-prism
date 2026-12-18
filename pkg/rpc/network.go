@@ -19,6 +19,56 @@ type NetworkClient interface {
 	GetNetwork(context.Context) (protocol.GetNetworkResponse, error)
 }
 
+// VersionInfoClient is the optional RPC capability used to inspect the
+// server's RPC, captive-core, and protocol versions at startup.
+type VersionInfoClient interface {
+	GetVersionInfo(context.Context) (protocol.GetVersionInfoResponse, error)
+}
+
+// EndpointVersionInfo holds the version metadata reported by one RPC endpoint.
+type EndpointVersionInfo struct {
+	Endpoint string
+	Info     protocol.GetVersionInfoResponse
+	Err      error
+}
+
+// ProtocolRange defines an inclusive range of Stellar protocol versions.
+type ProtocolRange struct {
+	Min uint32
+	Max uint32
+}
+
+// Contains reports whether version falls within the inclusive range [Min, Max].
+func (r ProtocolRange) Contains(version uint32) bool {
+	return version >= r.Min && version <= r.Max
+}
+
+// SupportedProtocols is the inclusive range of Stellar protocol versions that
+// prism's bundled Stellar SDK is known to decode.
+var SupportedProtocols = ProtocolRange{Min: 20, Max: 25}
+
+// CheckProtocolVersion reports whether protocolVersion is within
+// SupportedProtocols. A zero version indicates the server did not report a
+// protocol version and returns nil.
+func CheckProtocolVersion(protocolVersion uint32) error {
+	if protocolVersion == 0 {
+		return nil
+	}
+	if protocolVersion > SupportedProtocols.Max {
+		return fmt.Errorf(
+			"RPC reports protocol version %d, which is newer than the maximum supported protocol %d (supported range: %d-%d)",
+			protocolVersion, SupportedProtocols.Max, SupportedProtocols.Min, SupportedProtocols.Max,
+		)
+	}
+	if protocolVersion < SupportedProtocols.Min {
+		return fmt.Errorf(
+			"RPC reports protocol version %d, which is older than the minimum supported protocol %d (supported range: %d-%d)",
+			protocolVersion, SupportedProtocols.Min, SupportedProtocols.Min, SupportedProtocols.Max,
+		)
+	}
+	return nil
+}
+
 // ExpectedPassphrase returns the canonical passphrase for a named preset.
 func ExpectedPassphrase(preset string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(preset)) {
@@ -200,17 +250,7 @@ func (f *FailoverRpcClient) markSuccess(idx int) {
 }
 
 func isFailoverError(err error) bool {
-	if err == nil {
-		return false
-	}
-	if IsRetryable(err) {
-		return true
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "500") || strings.Contains(msg, "502") ||
-		strings.Contains(msg, "503") || strings.Contains(msg, "504") ||
-		strings.Contains(msg, "429") || strings.Contains(msg, "timeout") ||
-		strings.Contains(msg, "connection refused") || strings.Contains(msg, "eof")
+	return IsRetryable(err)
 }
 
 func executeFailover[T any](f *FailoverRpcClient, op func(c Client) (T, error)) (T, error) {
@@ -310,6 +350,36 @@ func (f *FailoverRpcClient) GetNetwork(ctx context.Context) (protocol.GetNetwork
 		}
 		return protocol.GetNetworkResponse{}, errors.New("network client not supported")
 	})
+}
+
+// GetVersionInfo implements VersionInfoClient.
+func (f *FailoverRpcClient) GetVersionInfo(ctx context.Context) (protocol.GetVersionInfoResponse, error) {
+	return executeFailover(f, func(c Client) (protocol.GetVersionInfoResponse, error) {
+		if vc, ok := c.(VersionInfoClient); ok {
+			return vc.GetVersionInfo(ctx)
+		}
+		return protocol.GetVersionInfoResponse{}, errors.New("version info client not supported")
+	})
+}
+
+// ProbeVersionInfo calls GetVersionInfo once on each configured endpoint that
+// implements VersionInfoClient.
+func (f *FailoverRpcClient) ProbeVersionInfo(ctx context.Context) []EndpointVersionInfo {
+	endpoints := f.Endpoints()
+	results := make([]EndpointVersionInfo, 0, len(endpoints))
+	for _, ep := range endpoints {
+		vc, ok := ep.Client.(VersionInfoClient)
+		if !ok {
+			continue
+		}
+		info, err := vc.GetVersionInfo(ctx)
+		results = append(results, EndpointVersionInfo{
+			Endpoint: ep.URL,
+			Info:     info,
+			Err:      err,
+		})
+	}
+	return results
 }
 
 // ProbeEndpoints triggers an immediate health check of unhealthy endpoints.

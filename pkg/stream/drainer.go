@@ -421,7 +421,7 @@ func (d *Drainer) fetch(ctx context.Context, src Source, cursor string) (Batch, 
 			d.fetches.Add(1)
 			return batch, nil
 		}
-		if IsCancellation(err) {
+		if isCallerCancellation(ctx, err) {
 			return Batch{}, err
 		}
 		if !rpc.IsRetryable(err) {

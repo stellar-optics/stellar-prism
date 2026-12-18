@@ -1280,6 +1280,73 @@ start the next run where the last one stopped.`,
 	return cmd
 }
 
+// versionInfoProber is implemented by multi-endpoint pools so startup version
+// detection calls getVersionInfo once per configured endpoint.
+type versionInfoProber interface {
+	ProbeVersionInfo(ctx context.Context) []rpc.EndpointVersionInfo
+}
+
+// probeStartupVersionInfo queries getVersionInfo once per endpoint at startup,
+// logs the RPC, captive-core, and protocol versions at info level, and warns
+// (or fails under --strict-protocol) when an endpoint reports a protocol newer
+// than rpc.SupportedProtocols.Max.
+func probeStartupVersionInfo(
+	ctx context.Context,
+	client rpc.Client,
+	g *globalFlags,
+	quiet bool,
+	stderr io.Writer,
+) (*stream.RPCVersionInfo, error) {
+	var results []rpc.EndpointVersionInfo
+	switch c := client.(type) {
+	case versionInfoProber:
+		results = c.ProbeVersionInfo(ctx)
+	case rpc.VersionInfoClient:
+		endpoint := rpc.DefaultURL
+		if urls := rpc.ResolveURLs(g.rpcURLs); len(urls) > 0 {
+			endpoint = urls[0]
+		}
+		info, err := c.GetVersionInfo(ctx)
+		results = []rpc.EndpointVersionInfo{{
+			Endpoint: endpoint,
+			Info:     info,
+			Err:      err,
+		}}
+	default:
+		return nil, nil
+	}
+
+	var primary *stream.RPCVersionInfo
+	for _, res := range results {
+		endpoint := RedactURL(res.Endpoint)
+		if res.Err != nil {
+			if !quiet {
+				fmt.Fprintf(stderr, "prism: warn: getVersionInfo failed for %s: %v\n", endpoint, res.Err)
+			}
+			continue
+		}
+		if primary == nil {
+			primary = &stream.RPCVersionInfo{
+				RPCVersion:         res.Info.Version,
+				CaptiveCoreVersion: res.Info.CaptiveCoreVersion,
+				ProtocolVersion:    res.Info.ProtocolVersion,
+			}
+		}
+		if !quiet {
+			fmt.Fprintf(stderr, "prism: info: rpc endpoint=%s version=%s captive_core=%s protocol=%d\n",
+				endpoint, res.Info.Version, res.Info.CaptiveCoreVersion, res.Info.ProtocolVersion)
+		}
+		if res.Info.ProtocolVersion > rpc.SupportedProtocols.Max {
+			if g.strictProtocol {
+				return nil, fmt.Errorf("strict protocol check failed for %s: %w", endpoint, rpc.CheckProtocolVersion(res.Info.ProtocolVersion))
+			}
+			fmt.Fprintf(stderr, "prism: warning: %s: %v; XDR decoding may fail\n",
+				endpoint, rpc.CheckProtocolVersion(res.Info.ProtocolVersion))
+		}
+	}
+	return primary, nil
+}
+
 // sourceFactory builds an independent source positioned at a ledger.
 type sourceFactory = stream.SourceFactory
 
@@ -1313,6 +1380,12 @@ func runStream(
 			err = cause
 		}
 	}()
+	// Diagnostics come from more than one goroutine: the stream reports
+	// retries and gaps, and the background cursor pruner reports what it
+	// compacted. The writer is serialised so those lines cannot interleave
+	// and so a test's stderr buffer cannot race.
+	stderr = newSyncWriter(stderr)
+
 	if !g.skipNetworkCheck {
 		networkClient, ok := client.(rpc.NetworkClient)
 		if ok {
@@ -1322,15 +1395,14 @@ func runStream(
 		}
 	}
 
+	rpcInfo, err := probeStartupVersionInfo(ctx, client, g, sf.quiet, stderr)
+	if err != nil {
+		return err
+	}
+
 	if g.dryRun {
 		return runDryRunCheck(ctx, cmd, client, sf, g, stdout, stderr)
 	}
-
-	// Diagnostics come from more than one goroutine: the stream reports
-	// retries and gaps, and the background cursor pruner reports what it
-	// compacted. The writer is serialised so those lines cannot interleave
-	// and so a test's stderr buffer cannot race.
-	stderr = newSyncWriter(stderr)
 
 	// --stats reports what the run did as the command exits. The reporter
 	// holds no goroutine and no timer: the phases feed it as they finish,
@@ -1559,6 +1631,9 @@ func runStream(
 		}()
 	}
 	if health != nil {
+		if rpcInfo != nil {
+			health.SetRPCVersionInfo(*rpcInfo)
+		}
 		onRetry := opts.OnRetry
 		opts.OnRetry = func(attempt int, delay time.Duration, retryErr error) {
 			// A failed call is proof that the endpoint did not answer.
@@ -1602,6 +1677,9 @@ func runStream(
 		}
 	}
 	if metrics != nil {
+		if rpcInfo != nil {
+			metrics.SetRPCInfo(rpcInfo.RPCVersion, rpcInfo.CaptiveCoreVersion, rpcInfo.ProtocolVersion)
+		}
 		opts.OnFetchLatency = metrics.ObserveRPCLatency
 	}
 

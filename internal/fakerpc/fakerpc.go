@@ -98,6 +98,13 @@ type Server struct {
 	healthCalls int
 	// healthScript stages a sequence of responses for periodic-check tests.
 	healthScript []HealthBehaviour
+
+	// versionInfo is the explicit getVersionInfo response; versionInfoSet
+	// distinguishes it from an unconfigured zero value.
+	versionInfo      protocol.GetVersionInfoResponse
+	versionInfoSet   bool
+	versionInfoErr   error
+	versionInfoCalls int
 }
 
 // HealthBehaviour scripts one getHealth response. A non-nil Err takes
@@ -167,6 +174,26 @@ func WithHealthError(err error) Option {
 		s.healthErr = err
 		s.healthSet = false
 		s.healthScript = nil
+	}
+}
+
+// WithVersionInfo makes GetVersionInfo return resp.
+func WithVersionInfo(resp protocol.GetVersionInfoResponse) Option {
+	return func(s *Server) {
+		s.versionInfo = resp
+		s.versionInfoSet = true
+		s.versionInfoErr = nil
+	}
+}
+
+// WithVersionInfoError makes GetVersionInfo return err.
+func WithVersionInfoError(err error) Option {
+	return func(s *Server) {
+		if err == nil {
+			return
+		}
+		s.versionInfoErr = err
+		s.versionInfoSet = false
 	}
 }
 
@@ -891,6 +918,44 @@ func (s *Server) GetLatestLedger(ctx context.Context) (protocol.GetLatestLedgerR
 		return protocol.GetLatestLedgerResponse{}, err
 	}
 	return protocol.GetLatestLedgerResponse{Sequence: s.latest}, nil
+}
+
+// SetVersionInfo makes subsequent GetVersionInfo calls return resp.
+func (s *Server) SetVersionInfo(resp protocol.GetVersionInfoResponse) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.versionInfo = resp
+	s.versionInfoSet = true
+	s.versionInfoErr = nil
+}
+
+// VersionInfoCalls returns how many times GetVersionInfo was invoked.
+func (s *Server) VersionInfoCalls() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.versionInfoCalls
+}
+
+// GetVersionInfo implements rpc.VersionInfoClient.
+func (s *Server) GetVersionInfo(ctx context.Context) (protocol.GetVersionInfoResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return protocol.GetVersionInfoResponse{}, err
+	}
+	s.versionInfoCalls++
+	if s.versionInfoErr != nil {
+		return protocol.GetVersionInfoResponse{}, s.versionInfoErr
+	}
+	if s.versionInfoSet {
+		return s.versionInfo, nil
+	}
+	return protocol.GetVersionInfoResponse{
+		Version:            "fakerpc",
+		CaptiveCoreVersion: "fakerpc-core",
+		ProtocolVersion:    22,
+	}, nil
 }
 
 // SimulateTransaction implements rpc.Client.

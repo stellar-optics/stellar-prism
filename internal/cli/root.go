@@ -215,6 +215,7 @@ type globalFlags struct {
 	onAuthReject     func()
 	network          string
 	skipNetworkCheck bool
+	strictProtocol   bool
 	// color is one of "auto", "always" or "never", matching lens.
 	color string
 	// rpcURLs overrides the endpoints; empty falls back to the environment.
@@ -391,6 +392,8 @@ redacted before anything is written.`,
 		"expected Stellar network: testnet, mainnet, futurenet, or standalone")
 	root.PersistentFlags().BoolVar(&g.skipNetworkCheck, "insecure-skip-network-check", false,
 		"skip RPC network passphrase validation")
+	root.PersistentFlags().BoolVar(&g.strictProtocol, "strict-protocol", false,
+		"exit with an error before streaming if the RPC reports a protocol version newer than the supported range")
 	registerFlagCompletion(root, "network", "testnet", "mainnet", "futurenet", "standalone")
 	registerFlagCompletion(root, "color", string(colorAuto), string(colorAlways), string(colorNever))
 

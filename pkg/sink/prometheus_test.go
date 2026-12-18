@@ -302,4 +302,11 @@ func TestPrometheusOperationalMetricFamilies(t *testing.T) {
 			t.Errorf("metrics body does not contain %q:\n%s", want, body)
 		}
 	}
+
+	p.SetRPCInfo("22.1.0", "v22.0.0", 22)
+	body = gatherMetrics(t, p)
+	wantRPCInfo := `prism_rpc_info{rpc_version="22.1.0",captive_core_version="v22.0.0",protocol_version="22"} 1`
+	if !strings.Contains(body, wantRPCInfo) {
+		t.Errorf("metrics body does not contain %q:\n%s", wantRPCInfo, body)
+	}
 }

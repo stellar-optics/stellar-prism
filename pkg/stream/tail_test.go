@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"net/url"
 	"testing"
 	"time"
 
@@ -889,5 +890,69 @@ func TestTailAdaptiveSchedulesPollsAtLedgerCloses(t *testing.T) {
 	}
 	if frac := float64(src.empty) / float64(src.fetches); frac > 0.25 {
 		t.Fatalf("%d of %d polls found no new ledger (%.0f%%), want at most 25%%", src.empty, src.fetches, 100*frac)
+	}
+}
+
+// TestTailRetriesHTTPClientTimeoutWhenContextLive verifies that a per-request
+// http.Client timeout (*url.Error wrapping context.DeadlineExceeded) is retried
+// when the stream context is still live, and surfaces an error if retries are
+// exhausted rather than being mistaken for a clean shutdown.
+func TestTailRetriesHTTPClientTimeoutWhenContextLive(t *testing.T) {
+	t.Parallel()
+
+	timeoutErr := &url.Error{
+		Op:  "Post",
+		URL: "https://rpc.example",
+		Err: context.DeadlineExceeded,
+	}
+
+	events := fakerpc.MakeEvents(100, 5)
+	srv := fakerpc.NewServer(
+		events,
+		fakerpc.WithScript(map[int]fakerpc.Behaviour{
+			0: {Err: timeoutErr},
+		}),
+	)
+
+	src, err := stream.NewEventSource(srv, stream.EventQuery{StartLedger: 100})
+	if err != nil {
+		t.Fatalf("NewEventSource() error = %v", err)
+	}
+	var got collector
+	tailer := stream.NewTailer(
+		src,
+		&got,
+		stream.Options{Clock: newFakeClock(), MaxRetries: 3},
+	)
+
+	if err := tailer.Run(t.Context()); err != nil {
+		t.Fatalf("Run() error = %v, want retry to recover from per-request timeout", err)
+	}
+	assertStreamInvariants(t, got.ids, idsOf(events))
+	if tailer.Stats().Retries != 1 {
+		t.Errorf("Retries = %d, want 1", tailer.Stats().Retries)
+	}
+
+	// Exhausting retries on a per-request timeout with a live parent context
+	// must return an error rather than being treated as a clean cancellation.
+	alwaysTimeout := fakerpc.NewServer(
+		events,
+		fakerpc.WithScript(map[int]fakerpc.Behaviour{
+			0: {Err: timeoutErr},
+			1: {Err: timeoutErr},
+			2: {Err: timeoutErr},
+		}),
+	)
+	src2, err := stream.NewEventSource(alwaysTimeout, stream.EventQuery{StartLedger: 100})
+	if err != nil {
+		t.Fatalf("NewEventSource() error = %v", err)
+	}
+	tailer2 := stream.NewTailer(
+		src2,
+		&collector{},
+		stream.Options{Clock: newFakeClock(), MaxRetries: 1},
+	)
+	if err := tailer2.Run(t.Context()); err == nil {
+		t.Fatal("Run() error = nil after exhausting timeout retries with live context, want error")
 	}
 }
