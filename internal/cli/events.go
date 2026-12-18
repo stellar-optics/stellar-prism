@@ -101,6 +101,9 @@ type streamFlags struct {
 	pruneInterval time.Duration
 	pruneKeep     int
 	pruneMaxAge   time.Duration
+	// checkpointInterval bounds how long emitted progress waits for a
+	// flush-aligned checkpoint.
+	checkpointInterval time.Duration
 
 	// statePassphraseEnv names the environment variable holding the
 	// passphrase that encrypts the state file.
@@ -523,6 +526,9 @@ func (s *streamFlags) validateState(cmd *cobra.Command) error {
 	if s.pruneMaxAge < 0 {
 		return fmt.Errorf("--prune-max-age must not be negative")
 	}
+	if s.checkpointInterval < 0 {
+		return fmt.Errorf("--checkpoint-interval must not be negative")
+	}
 	if err := s.validateStateEncryption(cmd); err != nil {
 		return err
 	}
@@ -859,10 +865,11 @@ func (s *streamFlags) options(stderr io.Writer, quiet bool) (stream.Options, err
 		// Adaptive switches the follow loop to the adaptive poller. Its bounds
 		// stay zero so the tailer fills the documented defaults in; the CLI
 		// keeps its flag surface to one switch.
-		Adaptive:         s.adaptive,
-		GapStrategy:      strategy,
-		MaxGapRecoveries: s.maxGapRecoveries,
-		CheckpointMode:   s.state.checkpointMode,
+		Adaptive:           s.adaptive,
+		GapStrategy:        strategy,
+		MaxGapRecoveries:   s.maxGapRecoveries,
+		CheckpointMode:     s.state.checkpointMode,
+		CheckpointInterval: s.checkpointInterval,
 		OnRetry: func(attempt int, delay time.Duration, err error) {
 			if s.sinks.metrics != nil {
 				s.sinks.metrics.RecordError("rpc")
@@ -1532,6 +1539,9 @@ func runStream(
 	// or a footer refresh must show the lag of the newest poll even when that
 	// poll emitted nothing.
 	metrics := sf.sinks.metrics
+	if metrics != nil {
+		metrics.SetBuildInfo(currentBuildInfo())
+	}
 	onProgress := opts.OnProgress
 	opts.OnProgress = func(progress stream.Progress) {
 		if onProgress != nil {

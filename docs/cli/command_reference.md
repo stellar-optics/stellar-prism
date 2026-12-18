@@ -204,6 +204,7 @@ prism ledgers --follow --json --output-file /var/log/prism/ledgers.ndjson \
 |---|---|---|---|
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
 | `--resume` | bool | — | resume from the last cursor recorded in --state-file |
+| `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--prune-interval` | duration | `5m0s` | how often to compact the cursor metadata file in the background (0 compacts once) |
 | `--prune-keep` | int | `100` | keep at most this many cursor metadata entries per stream (0 keeps all) |
 | `--prune-max-age` | duration | — | drop cursor metadata entries older than this (0 keeps entries regardless of age) |

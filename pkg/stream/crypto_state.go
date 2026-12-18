@@ -546,6 +546,9 @@ func (s *EncryptedStateStore) rewrite(entries [][]byte) error {
 	if err := os.Rename(tmpName, s.path); err != nil {
 		return fmt.Errorf("replacing encrypted state file %s: %w", s.path, err)
 	}
+	if err := syncDirForRename(filepath.Dir(s.path)); err != nil {
+		return fmt.Errorf("syncing encrypted state directory for %s: %w", s.path, err)
+	}
 	return nil
 }
 
