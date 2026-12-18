@@ -432,6 +432,7 @@ redacted before anything is written.`,
 		newBenchmarkCmd(g, stdout, stderr),
 		newRewindCmd(stdout),
 		newReplayCmd(g, stdout, stderr),
+		newDLQReplayCmd(g, stdout, stderr),
 		newVersionCmd(stdout),
 		newCompletionCmd(stdout),
 	)
