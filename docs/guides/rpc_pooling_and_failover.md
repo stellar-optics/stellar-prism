@@ -3,8 +3,8 @@
 A single Soroban RPC endpoint is a single point of failure: rate limits (HTTP
 429), maintenance windows, and latency spikes all interrupt a stream. When more
 than one `--rpc-url` is configured, `prism` replaces the single RPC client with
-[`stream.Pool`](../../pkg/stream/pool.go), an `rpc.Client` that spreads calls
-over the endpoints and fails over automatically.
+[`rpc.Pool`](../../pkg/rpc/pool.go), an `rpc.Client` that provides ledger-aware
+sticky routing and automatic failover across endpoints.
 
 The pool is described briefly in
 [`docs/architecture.md`](../architecture.md#multi-endpoint-failover-pkgstreampoolgo).
@@ -29,6 +29,7 @@ also in
 | `SOROBAN_RPC_URL` | `http://rpc1:8000,http://rpc2:8000,http://rpc3:8000` | Comma-separated fallback when no flag is set |
 | Config file | `rpc-url: [...]` | YAML list applied by the generic config loader |
 | `--rpc-timeout <duration>` | `--rpc-timeout 30s` | Timeout for one RPC call |
+| `--rpc-max-lag <ledgers>` | `--rpc-max-lag 10` | Maximum ledgers a pooled endpoint may lag behind the best known head before being excluded from routing |
 | `--header "Key: Value"` | `--header "Authorization: Bearer ..."` | Outbound RPC header; repeatable |
 | `--network <name>` | `--network mainnet` | Passphrase checked through the pooled `GetNetwork` |
 
@@ -68,11 +69,19 @@ The pool keeps one SDK client per endpoint and implements the full `rpc.Client`
 interface (`GetEvents`, `GetEventsBatch`, `GetLedgers`, `GetTransaction`,
 `GetTransactions`, `SimulateTransaction`, `GetLatestLedger`).
 
-- **Round-robin selection.** `pick` starts at a rotating `next` index and
-  advances after each attempt. This is the only strategy available in the CLI
-  and in `stream.Pool`; there is no `priority-failover` mode or strategy flag.
-  Listing a preferred endpoint first does not make it sticky — subsequent
-  calls still rotate.
+- **Ledger-aware sticky routing for streams.** `rpc.Pool` tracks each
+  endpoint's observed `latestLedger` and `oldestLedger` from every RPC response
+  and health probe. Cursor-bearing stream calls stick to the same healthy,
+  current endpoint whose retention covers the cursor ledger, avoiding false
+  retention gaps and backwards head jumps. If an endpoint's `oldestLedger` is
+  newer than the cursor ledger, the pool automatically fails over to another
+  healthy endpoint that retains it.
+- **Lag exclusion and reinstatement.** Any endpoint more than `--rpc-max-lag`
+  (default 10) ledgers behind the pool's best known head is marked `lagging`
+  and excluded from routing until `HealthCheck` observes that it has caught up.
+- **Round-robin selection for stateless calls.** Calls without a stream cursor
+  (such as `GetLatestLedger`) rotate round-robin across healthy, non-lagging
+  endpoints.
 - **Failover on retryable errors.** If an endpoint returns a retryable error,
   the same call is retried on the next endpoint, up to one attempt per
   endpoint. Batch calls are retried whole, preserving record order.
@@ -109,11 +118,11 @@ Recovery delay uses exponential backoff with jitter:
 | Jitter | On; actual delay is `[d/2, d]` after each doubling |
 
 > [!NOTE]
-> The Go API exposes `WithHealthInterval` (zero disables the probe),
-> `WithHealthTimeout`, `WithBackoff`, `WithFailureCooldown`, and
-> `WithClientFactory`, but the CLI exposes **none** of them. Endpoint selection
-> currently uses the exponential backoff delay; do not rely on
-> `WithFailureCooldown` for a fixed cool-down period.
+> The Go API exposes `WithPoolHealthInterval` (zero disables the probe),
+> `WithPoolHealthTimeout`, `WithPoolBackoff`, `WithPoolFailureCooldown`,
+> `WithPoolMaxLag`, and `WithPoolClientFactory`. The CLI exposes
+> `--rpc-max-lag` for lag exclusion; probe interval, timeout, and backoff use
+> their defaults.
 
 `GetHealth` is implemented by the pool for the separate `prism health` command.
 That command uses `rpc.HealthChecker`, which evaluates `getHealth` status and
@@ -168,9 +177,11 @@ The wire log redacts `Authorization` and other credential headers.
 
 ## Observability and runbook
 
-Go callers can inspect `Pool.Healthy()`, `Pool.URLs()`, and call
-`Pool.HealthCheck(ctx)` manually. The CLI reports health separately through
-`prism health` and emits the aggregated endpoint errors on failure.
+Go callers can inspect `Pool.Healthy()`, `Pool.URLs()`, `Pool.Status()`, and
+call `Pool.HealthCheck(ctx)` manually. `prism doctor` reports per-endpoint
+state (`healthy`, `lagging`, `unhealthy`), head ledger, and lag, and the
+Prometheus metrics endpoint exports `prism_rpc_endpoint_latest_ledger`,
+`prism_rpc_endpoint_lag_ledgers`, and `prism_rpc_endpoint_state`.
 
 A practical runbook:
 
@@ -207,6 +218,6 @@ this version:
 - Dedicated 429 handling, `Retry-After` parsing, or per-endpoint rate-limit
   metrics.
 
-See [`pkg/stream/pool.go`](../../pkg/stream/pool.go) for the authoritative
+See [`pkg/rpc/pool.go`](../../pkg/rpc/pool.go) for the authoritative
 implementation and [`pkg/rpc/client.go`](../../pkg/rpc/client.go) for retryable
 error classification.

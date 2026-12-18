@@ -8,7 +8,9 @@
 package rpc
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -137,7 +139,9 @@ func ResolveSRV(domain string) ([]string, error) {
 
 // SDKClient adapts the Stellar SDK's RPC client to the Client interface.
 type SDKClient struct {
-	inner *rpcclient.Client
+	url        string
+	httpClient *http.Client
+	inner      *rpcclient.Client
 }
 
 // New returns a Client backed by the Stellar SDK, talking to url.
@@ -148,9 +152,15 @@ func New(url string, timeout time.Duration) *SDKClient {
 	return NewWithTransport(url, timeout, nil)
 }
 
-// NewMulti initializes a FailoverRpcClient managing a pool across multiple endpoints.
-func NewMulti(urls []string, timeout time.Duration, opts ...FailoverOption) (*FailoverRpcClient, error) {
-	return NewFailoverRpcClient(urls, timeout, opts...)
+// NewMulti returns a Pool managing failover across multiple RPC endpoints with
+// the given per-request timeout.
+func NewMulti(urls []string, timeout time.Duration, opts ...PoolOption) (*Pool, error) {
+	allOpts := make([]PoolOption, 0, len(opts)+1)
+	allOpts = append(allOpts, WithPoolClientFactory(func(u string) Client {
+		return New(u, timeout)
+	}))
+	allOpts = append(allOpts, opts...)
+	return NewPool(urls, allOpts...)
 }
 
 // NewWithTransport returns a Client backed by the Stellar SDK that sends every
@@ -169,7 +179,9 @@ func NewWithTransport(url string, timeout time.Duration, transport http.RoundTri
 		httpClient.Transport = transport
 	}
 	return &SDKClient{
-		inner: rpcclient.NewClient(url, httpClient),
+		url:        url,
+		httpClient: httpClient,
+		inner:      rpcclient.NewClient(url, httpClient),
 	}
 }
 
@@ -200,11 +212,122 @@ func (c *SDKClient) GetEvents(ctx context.Context, req protocol.GetEventsRequest
 	return resp, nil
 }
 
-// GetEventsBatch implements Client.
+type jsonRPCBatchRequest struct {
+	JSONRPC string `json:"jsonrpc"`
+	ID      int    `json:"id"`
+	Method  string `json:"method"`
+	Params  any    `json:"params"`
+}
+
+type jsonRPCBatchError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type jsonRPCBatchResponse struct {
+	JSONRPC string             `json:"jsonrpc"`
+	ID      int                `json:"id"`
+	Result  json.RawMessage    `json:"result"`
+	Error   *jsonRPCBatchError `json:"error"`
+}
+
+// GetEventsBatch implements Client by sending a single JSON-RPC 2.0 batch POST
+// containing all getEvents requests. If the server rejects batch payloads
+// (e.g. HTTP 400/405/415 or a non-array response), it transparently falls back
+// to sequential GetEvents calls while preserving partial-failure semantics.
 func (c *SDKClient) GetEventsBatch(ctx context.Context, reqs []protocol.GetEventsRequest) ([]protocol.GetEventsResponse, error) {
 	if len(reqs) == 0 {
 		return nil, nil
 	}
+	if len(reqs) == 1 {
+		resp, err := c.inner.GetEvents(ctx, reqs[0])
+		if err != nil {
+			return nil, fmt.Errorf("rpc getEventsBatch: %w", err)
+		}
+		return []protocol.GetEventsResponse{resp}, nil
+	}
+
+	batch := make([]jsonRPCBatchRequest, len(reqs))
+	for i, req := range reqs {
+		batch[i] = jsonRPCBatchRequest{
+			JSONRPC: "2.0",
+			ID:      i + 1,
+			Method:  "getEvents",
+			Params:  req,
+		}
+	}
+
+	payload, err := json.Marshal(batch)
+	if err != nil {
+		return nil, fmt.Errorf("rpc getEventsBatch: encoding batch: %w", err)
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(payload))
+	if err != nil {
+		return nil, fmt.Errorf("rpc getEventsBatch: building request: %w", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	httpResp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("rpc getEventsBatch: %w", err)
+	}
+	body, readErr := io.ReadAll(httpResp.Body)
+	closeErr := httpResp.Body.Close()
+	if readErr != nil {
+		return nil, fmt.Errorf("rpc getEventsBatch: reading response: %w", errors.Join(readErr, closeErr))
+	}
+	if closeErr != nil {
+		return nil, fmt.Errorf("rpc getEventsBatch: closing response: %w", closeErr)
+	}
+
+	// Servers that do not implement JSON-RPC 2.0 batching commonly respond
+	// with HTTP 400, 405, or 415. Fall back to sequential calls in those cases.
+	if httpResp.StatusCode == http.StatusBadRequest ||
+		httpResp.StatusCode == http.StatusMethodNotAllowed ||
+		httpResp.StatusCode == http.StatusUnsupportedMediaType {
+		return c.getEventsSequential(ctx, reqs)
+	}
+	if httpResp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("rpc getEventsBatch: HTTP %d %s", httpResp.StatusCode, http.StatusText(httpResp.StatusCode))
+	}
+
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 || trimmed[0] != '[' {
+		// Non-array response (such as a single JSON-RPC error object rejecting
+		// batch arrays): fall back to sequential requests.
+		return c.getEventsSequential(ctx, reqs)
+	}
+
+	var batchResps []jsonRPCBatchResponse
+	if err := json.Unmarshal(trimmed, &batchResps); err != nil {
+		return nil, fmt.Errorf("rpc getEventsBatch: decoding response: %w", err)
+	}
+
+	byID := make(map[int]jsonRPCBatchResponse, len(batchResps))
+	for _, r := range batchResps {
+		byID[r.ID] = r
+	}
+
+	responses := make([]protocol.GetEventsResponse, 0, len(reqs))
+	for i := range reqs {
+		entry, ok := byID[i+1]
+		if !ok {
+			return responses, fmt.Errorf("rpc getEventsBatch: missing response for batch item %d", i)
+		}
+		if entry.Error != nil {
+			return responses, fmt.Errorf("rpc getEventsBatch: %s (code %d)", entry.Error.Message, entry.Error.Code)
+		}
+		var parsed protocol.GetEventsResponse
+		if err := json.Unmarshal(entry.Result, &parsed); err != nil {
+			return responses, fmt.Errorf("rpc getEventsBatch: decoding item %d: %w", i, err)
+		}
+		responses = append(responses, parsed)
+	}
+	return responses, nil
+}
+
+func (c *SDKClient) getEventsSequential(ctx context.Context, reqs []protocol.GetEventsRequest) ([]protocol.GetEventsResponse, error) {
 	responses := make([]protocol.GetEventsResponse, 0, len(reqs))
 	for _, req := range reqs {
 		resp, err := c.inner.GetEvents(ctx, req)

@@ -1058,6 +1058,13 @@ func (t *Tailer) fetchWithRetry(ctx context.Context) (Batch, error) {
 	}
 }
 
+// retentionChecker is optionally implemented by sources backed by a multi-endpoint
+// pool so checkGap only reports a retention gap when no healthy endpoint in the
+// pool retains the cursor's ledger.
+type retentionChecker interface {
+	RetainsLedger(ledger uint32) bool
+}
+
 // checkGap reports whether the stream has fallen behind the server's
 // retention window, which is the only circumstance under which records are
 // irrecoverably lost.
@@ -1074,6 +1081,9 @@ func (t *Tailer) checkGap(b Batch) *GapError {
 		return nil
 	}
 	if at < b.Oldest {
+		if rc, ok := t.src.(retentionChecker); ok && rc.RetainsLedger(at) {
+			return nil
+		}
 		return &GapError{Source: t.src.Name(), From: at, Oldest: b.Oldest}
 	}
 	return nil

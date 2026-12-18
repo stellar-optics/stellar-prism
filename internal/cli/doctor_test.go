@@ -212,3 +212,59 @@ timescale-dsn: postgres://fake:fake@127.0.0.1:5432/nonexistent?sslmode=disable
 		t.Errorf("expected PostgreSQL sink to be tested from config file:\n%s", stdout)
 	}
 }
+
+func TestDoctorReportsPerEndpointHeadLagAndState(t *testing.T) {
+	stateDir := t.TempDir()
+	orig := newClient
+	t.Cleanup(func() { newClient = orig })
+	newClient = func(urls []string, _ time.Duration) (rpc.Client, error) {
+		switch urls[0] {
+		case "https://current.example":
+			return &doctorFakeClient{
+				healthResp: protocol.GetHealthResponse{
+					Status:       rpc.HealthStatusHealthy,
+					LatestLedger: 500,
+					OldestLedger: 400,
+				},
+				netResp: protocol.GetNetworkResponse{
+					Passphrase:      network.TestNetworkPassphrase,
+					ProtocolVersion: 22,
+				},
+			}, nil
+		case "https://lagging.example":
+			return &doctorFakeClient{
+				healthResp: protocol.GetHealthResponse{
+					Status:       rpc.HealthStatusHealthy,
+					LatestLedger: 470,
+					OldestLedger: 400,
+				},
+				netResp: protocol.GetNetworkResponse{
+					Passphrase:      network.TestNetworkPassphrase,
+					ProtocolVersion: 22,
+				},
+			}, nil
+		default:
+			return nil, fmt.Errorf("unexpected endpoint %q", urls[0])
+		}
+	}
+
+	stdout, _, err := run(t, "doctor",
+		"--rpc-url", "https://current.example",
+		"--rpc-url", "https://lagging.example",
+		"--rpc-max-lag", "10",
+		"--network", "testnet",
+		"--state-file", stateDir,
+		"--color", "never",
+	)
+	if err != nil {
+		t.Fatalf("run(doctor) error = %v\nstdout:\n%s", err, stdout)
+	}
+	for _, want := range []string{
+		"[✓] RPC Node ([REDACTED]): state: healthy, latest ledger: 500, oldest ledger: 400, lag: 0",
+		"[!] RPC Node ([REDACTED]): state: lagging, latest ledger: 470, oldest ledger: 400, lag: 30",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("doctor output missing %q:\n%s", want, stdout)
+		}
+	}
+}
