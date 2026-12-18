@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 )
@@ -127,6 +128,10 @@ type LeaderElection struct {
 
 	cancel context.CancelFunc
 	done   chan struct{}
+
+	// recordFS is an injectable seam for testing atomic lease record writes
+	// under injected write/sync/rename faults. Production code uses osLeaseRecordFS.
+	recordFS leaseRecordFS
 }
 
 // NewLeaderElection returns an election configured by opts.
@@ -170,9 +175,10 @@ func NewLeaderElection(opts LeaderElectionOptions) (*LeaderElection, error) {
 		opts.Clock = RealClock{}
 	}
 	return &LeaderElection{
-		opts:    opts,
-		clock:   opts.Clock,
-		changed: make(chan struct{}),
+		opts:     opts,
+		clock:    opts.Clock,
+		changed:  make(chan struct{}),
+		recordFS: osLeaseRecordFS{},
 	}, nil
 }
 
@@ -306,7 +312,11 @@ func (e *LeaderElection) Epoch() uint64 {
 // The second result is false when no lease has been taken yet.
 func (e *LeaderElection) Record() (LeaseRecord, bool) {
 	record, err := e.withRecordLock(func() (LeaseRecord, error) {
-		return e.readRecordLocked()
+		rec, unknown, err := e.readRecordLocked()
+		if err != nil || unknown {
+			return LeaseRecord{}, err
+		}
+		return rec, nil
 	})
 	if err != nil {
 		return LeaseRecord{}, false
@@ -370,6 +380,9 @@ func (e *LeaderElection) Acquire(ctx context.Context) (bool, error) {
 		unlockErr := unlockFile(term)
 		closeErr := term.Close()
 		e.mu.Unlock()
+		if errors.Is(err, ErrLeaseHeld) {
+			return false, errors.Join(unlockErr, closeErr)
+		}
 		return false, errors.Join(err, unlockErr, closeErr)
 	}
 	e.term = term
@@ -403,7 +416,7 @@ func (e *LeaderElection) Renew(ctx context.Context) (bool, error) {
 
 	now := e.clock.Now()
 	_, err := e.withRecordLock(func() (LeaseRecord, error) {
-		current, err := e.readRecordLocked()
+		current, _, err := e.readRecordLocked()
 		if err != nil {
 			return LeaseRecord{}, err
 		}
@@ -466,7 +479,7 @@ func (e *LeaderElection) demoteLocked() error {
 		// Marking the lease expired tells the next candidate that the
 		// term is over, so it does not have to wait out the TTL.
 		_, err := e.withRecordLock(func() (LeaseRecord, error) {
-			current, err := e.readRecordLocked()
+			current, _, err := e.readRecordLocked()
 			if err != nil {
 				return LeaseRecord{}, err
 			}
@@ -583,7 +596,7 @@ func (e *LeaderElection) claimExpiredLease() (bool, error) {
 	now := e.clock.Now()
 	claimed := false
 	_, err := e.withRecordLock(func() (LeaseRecord, error) {
-		current, err := e.readRecordLocked()
+		current, _, err := e.readRecordLocked()
 		if err != nil {
 			return LeaseRecord{}, err
 		}
@@ -610,12 +623,17 @@ func (e *LeaderElection) claimExpiredLease() (bool, error) {
 }
 
 // publishRecord writes the lease record for a new term and returns it.
+// If an existing record on disk is unparseable (e.g. truncated mid-write),
+// takeover is withheld until one full TTL has elapsed since its mtime.
 func (e *LeaderElection) publishRecord() (LeaseRecord, error) {
 	now := e.clock.Now()
 	return e.withRecordLock(func() (LeaseRecord, error) {
-		current, err := e.readRecordLocked()
+		current, unknown, err := e.readRecordLocked()
 		if err != nil {
 			return LeaseRecord{}, err
+		}
+		if unknown && !current.Expired(now) {
+			return LeaseRecord{}, ErrLeaseHeld
 		}
 		next := LeaseRecord{
 			Holder:     e.opts.Holder,
@@ -635,6 +653,12 @@ func (e *LeaderElection) publishRecord() (LeaseRecord, error) {
 // file.
 func leaseRecordPath(path string) string { return path + ".lease" }
 
+// leaseRecordLockPath returns the path of the advisory lock file that
+// serializes reads and atomic renames of the lease record. Keeping the lock on
+// a separate file ensures atomic renames over leaseRecordPath never unlink the
+// locked inode and never create a zero-length record file before the first write.
+func leaseRecordLockPath(path string) string { return path + ".lease.lock" }
+
 // openLeaseFile opens the file the advisory lock is taken on.
 func openLeaseFile(path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
@@ -649,10 +673,10 @@ func openLeaseFile(path string) (*os.File, error) {
 // The record is a separate file from the lock, so a standby can read the
 // holder and its expiry while the leader holds the term.
 func (e *LeaderElection) withRecordLock(fn func() (LeaseRecord, error)) (record LeaseRecord, err error) {
-	path := leaseRecordPath(e.opts.Path)
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	lockPath := leaseRecordLockPath(e.opts.Path)
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return LeaseRecord{}, fmt.Errorf("opening lease record %s: %w", path, err)
+		return LeaseRecord{}, fmt.Errorf("opening lease record lock %s: %w", lockPath, err)
 	}
 	defer func() {
 		err = errors.Join(err, unlockFile(f), f.Close())
@@ -665,29 +689,88 @@ func (e *LeaderElection) withRecordLock(fn func() (LeaseRecord, error)) (record 
 }
 
 // readRecordLocked reads the lease record. The caller holds the record lock.
-func (e *LeaderElection) readRecordLocked() (LeaseRecord, error) {
+//
+// When the record file exists but is empty or cannot be parsed as JSON, it is
+// treated as "unknown" (second return value true) with an expiry of file mtime
+// plus one full TTL, rather than immediately expired. This prevents a standby
+// from taking over during a crash/corruption window while an existing leader
+// may still believe it holds the lease.
+func (e *LeaderElection) readRecordLocked() (LeaseRecord, bool, error) {
 	path := leaseRecordPath(e.opts.Path)
 	b, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return LeaseRecord{}, nil
+			return LeaseRecord{}, false, nil
 		}
-		return LeaseRecord{}, fmt.Errorf("reading lease record %s: %w", path, err)
+		return LeaseRecord{}, false, fmt.Errorf("reading lease record %s: %w", path, err)
 	}
-	if len(b) == 0 {
-		return LeaseRecord{}, nil
+	if len(b) > 0 {
+		var record LeaseRecord
+		if err := json.Unmarshal(b, &record); err == nil {
+			return record, false, nil
+		}
 	}
-	var record LeaseRecord
-	if err := json.Unmarshal(b, &record); err != nil {
-		// A record that cannot be read is treated as no record at all: the
-		// lease is then expired, which is the safe direction.
-		return LeaseRecord{}, nil //nolint:nilerr // an unreadable record is treated as no record
+	info, statErr := os.Stat(path)
+	if statErr != nil {
+		if errors.Is(statErr, os.ErrNotExist) {
+			return LeaseRecord{}, false, nil
+		}
+		return LeaseRecord{}, false, fmt.Errorf("stat lease record %s: %w", path, statErr)
 	}
-	return record, nil
+	return LeaseRecord{ExpiresAt: info.ModTime().Add(e.opts.TTL)}, true, nil
 }
 
-// writeRecordLocked writes the lease record. The caller holds the record
-// lock.
+// leaseRecordFile is the minimal file interface needed by atomic lease record
+// writes so tests can inject write/sync/close faults.
+type leaseRecordFile interface {
+	Name() string
+	Write(p []byte) (int, error)
+	Sync() error
+	Close() error
+}
+
+// leaseRecordFS abstracts the filesystem operations used to atomically replace
+// a lease record file.
+type leaseRecordFS interface {
+	CreateTemp(dir, pattern string) (leaseRecordFile, error)
+	Rename(oldpath, newpath string) error
+	Remove(name string) error
+	SyncDir(dir string) error
+}
+
+type osLeaseRecordFS struct{}
+
+func (osLeaseRecordFS) CreateTemp(dir, pattern string) (leaseRecordFile, error) {
+	return os.CreateTemp(dir, pattern)
+}
+
+func (osLeaseRecordFS) Rename(oldpath, newpath string) error {
+	if runtime.GOOS == "windows" {
+		_ = os.Remove(newpath)
+	}
+	return os.Rename(oldpath, newpath)
+}
+
+func (osLeaseRecordFS) Remove(name string) error {
+	return os.Remove(name)
+}
+
+func (osLeaseRecordFS) SyncDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("opening lease directory %s: %w", dir, err)
+	}
+	syncErr := d.Sync()
+	closeErr := d.Close()
+	return errors.Join(syncErr, closeErr)
+}
+
+// writeRecordLocked atomically writes the lease record via a synced temporary
+// file in the same directory, rename, and directory fsync. The caller holds
+// the record lock.
 func (e *LeaderElection) writeRecordLocked(record LeaseRecord) error {
 	path := leaseRecordPath(e.opts.Path)
 	b, err := json.Marshal(record)
@@ -696,16 +779,40 @@ func (e *LeaderElection) writeRecordLocked(record LeaseRecord) error {
 	}
 	b = append(b, '\n')
 
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	fs := e.recordFS
+	if fs == nil {
+		fs = osLeaseRecordFS{}
+	}
+
+	dir := filepath.Dir(path)
+	tmp, err := fs.CreateTemp(dir, filepath.Base(path)+".tmp-*")
 	if err != nil {
-		return fmt.Errorf("writing lease record %s: %w", path, err)
+		return fmt.Errorf("creating temp lease record %s: %w", path, err)
 	}
-	if _, err := f.Write(b); err != nil {
-		closeErr := f.Close()
-		return errors.Join(fmt.Errorf("writing lease record %s: %w", path, err), closeErr)
+	tmpName := tmp.Name()
+	defer func() {
+		if tmpName != "" {
+			_ = fs.Remove(tmpName)
+		}
+	}()
+
+	if _, err := tmp.Write(b); err != nil {
+		closeErr := tmp.Close()
+		return errors.Join(fmt.Errorf("writing lease record %s: %w", tmpName, err), closeErr)
 	}
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("closing lease record %s: %w", path, err)
+	if err := tmp.Sync(); err != nil {
+		closeErr := tmp.Close()
+		return errors.Join(fmt.Errorf("syncing lease record %s: %w", tmpName, err), closeErr)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("closing lease record %s: %w", tmpName, err)
+	}
+	if err := fs.Rename(tmpName, path); err != nil {
+		return fmt.Errorf("renaming lease record %s: %w", path, err)
+	}
+	tmpName = ""
+	if err := fs.SyncDir(dir); err != nil {
+		return fmt.Errorf("syncing lease directory %s: %w", dir, err)
 	}
 	return nil
 }
