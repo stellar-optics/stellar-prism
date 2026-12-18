@@ -94,11 +94,20 @@ func (h *broadcastHub) subscribe(last string, match func(stream.Record) bool) (*
 	}
 	c := &broadcastClient{queue: make(chan broadcastMessage, len(h.history)-start+64), match: match}
 	for _, m := range h.history[start:] {
+		if match != nil && !match(m.record) {
+			continue
+		}
 		c.queue <- m
 	}
 	h.clients[c] = struct{}{}
 	return c, nil
 }
+func (h *broadcastHub) clientCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.clients)
+}
+
 func (h *broadcastHub) remove(c *broadcastClient) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
