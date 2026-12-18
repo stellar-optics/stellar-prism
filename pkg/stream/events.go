@@ -961,7 +961,7 @@ func (a *EventPageArena) EncodeScValBase64(val xdr.EncoderTo) (string, error) {
 	}
 	a.buf = a.buf[:start+encLen]
 	base64.StdEncoding.Encode(a.buf[start:], raw)
-// Return a copy of the string data that is not tied to the arena buffer
+	// Return a copy of the string data that is not tied to the arena buffer.
 	s := string(a.buf[start : start+encLen])
 	return s, nil
 }
@@ -978,7 +978,7 @@ func (a *EventPageArena) FormatID(seq uint32, txIdx, evtIdx int) string {
 	}
 	formatted := fmt.Sprintf("%010d-%06d-%06d", seq, txIdx, evtIdx)
 	a.buf = append(a.buf, formatted...)
-// Return a copy of the string data that is not tied to the arena buffer
+	// Return a copy of the string data that is not tied to the arena buffer.
 	s := string(a.buf[start : start+len(formatted)])
 	return s
 }
@@ -996,7 +996,7 @@ func (a *EventPageArena) FormatTxHash(h xdr.Hash) string {
 	curLen := len(a.buf)
 	a.buf = a.buf[:curLen+needed]
 	hex.Encode(a.buf[curLen:], h[:])
-// Return a copy of the string data that is not tied to the arena buffer
+	// Return a copy of the string data that is not tied to the arena buffer.
 	s := string(a.buf[start : start+needed])
 	return s
 }
