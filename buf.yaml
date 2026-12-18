@@ -1,6 +1,6 @@
 version: v1
 
-name: stellar-prism
+name: github.com/stellar-optics/stellar-prism
 
 lint:
 
