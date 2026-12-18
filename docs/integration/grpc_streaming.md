@@ -39,10 +39,25 @@ across multiple `--rpc-url`s, `--dedup-window`, `--health-port`, and panic
 restarts with `--max-restarts`. The gRPC listener is bound before streaming
 starts, so a bad or occupied address fails straight away.
 
-**Transport security.** The server is started with `grpc.NewServer()` and no
-transport credentials, so it speaks **plaintext HTTP/2 (h2c)**. Bind it to
-loopback or a private network. For TLS or mTLS, put it behind a proxy that
-terminates TLS for gRPC (Envoy, NGINX `grpc_pass`, a service-mesh sidecar).
+**Transport security.** With no TLS flags the server speaks plaintext HTTP/2
+(h2c); bind it to loopback or a private network, or configure TLS:
+
+```sh
+prism serve --serve-grpc 127.0.0.1:50051 \
+  --tls-cert /etc/prism/server.crt --tls-key /etc/prism/server.key \
+  --tls-client-ca /etc/prism/client-ca.pem \
+  --serve-auth-token "$PRISM_SERVE_AUTH_TOKEN" --contract CBGSB...
+```
+
+- `--serve-auth-token` (or `PRISM_SERVE_AUTH_TOKEN`) requires gRPC metadata
+  `authorization: Bearer <token>`. Missing or wrong tokens receive
+  `codes.Unauthenticated`, are counted in `prism_auth_rejections_total`, and the
+  token is never logged.
+- `--tls-client-ca` enables mTLS: clients must present a certificate signed by
+  that CA.
+- A startup warning is printed when a gRPC listener is bound to a non-loopback
+  address without TLS or token auth.
+
 Server reflection is not enabled. Clients need the `.proto` file.
 
 ---
@@ -61,11 +76,31 @@ service PrismStream {
   rpc StreamLedgers(LedgerRequest) returns (stream LedgerResponse);
 }
 
-message EventRequest   { string contract_id = 1; }
+message EventRequest {
+  string contract_id = 1;          // legacy single contract selector
+  repeated string contract_ids = 2;
+  repeated string topic_patterns = 3;
+  string filter_expr = 4;
+  repeated string event_types = 5; // contract, system, diagnostic
+  string after_id = 6;
+}
 message LedgerRequest  { uint32 from_ledger = 1; }
-message EventResponse  { string id = 1; uint32 ledger = 2; int64 closed_at_unix_ms = 3; bytes record_json = 4; }
+message EventResponse  {
+  string id = 1; uint32 ledger = 2; int64 closed_at_unix_ms = 3;
+  bytes record_json = 4; string tx_hash = 5; string contract_id = 6;
+  repeated string topics_xdr = 7; string value_xdr = 8;
+}
 message LedgerResponse { string id = 1; uint32 ledger = 2; int64 closed_at_unix_ms = 3; bytes record_json = 4; }
 ```
+
+### Compatibility rules (`prism.v1`)
+
+- Field numbers and wire types are never changed or reused.
+- New request fields are optional and keep the previous behaviour when unset.
+- `contract_id` (field 1) stays supported for old clients. It is combined with
+  `contract_ids` (the two are ORed).
+- New response fields are additive; clients must ignore unknown fields.
+- Breaking changes require a new package version (`prism.v2`).
 
 ### `PrismStream` service
 
@@ -85,7 +120,12 @@ message LedgerResponse { string id = 1; uint32 ledger = 2; int64 closed_at_unix_
 
 | Message | Field | Type | Behaviour |
 |---|---|---|---|
-| `EventRequest` | `contract_id` | `string` | Empty: every event the server streams. Otherwise: only events whose contract is exactly this strkey (`C...`) |
+| `EventRequest` | `contract_id` | `string` | Legacy single contract selector. Empty: every event. Combined (ORed) with `contract_ids` |
+| `EventRequest` | `contract_ids` | `repeated string` | Transitively watch several contracts in one stream |
+| `EventRequest` | `topic_patterns` | `repeated string` | Decoded topic patterns such as `transfer,*`; any match passes. Invalid patterns fail with `InvalidArgument` |
+| `EventRequest` | `filter_expr` | `string` | Expression over `value`, `topics`, `contract`, `type`, `tx`, `ledger`; compiled before streaming, invalid expressions return `InvalidArgument` |
+| `EventRequest` | `event_types` | `repeated string` | `contract`, `system` or `diagnostic`; empty means all |
+| `EventRequest` | `after_id` | `string` | Replay events after this record ID from the bounded 1,024-record replay history, then continue live. An ID no longer in history fails with `FailedPrecondition` |
 | `LedgerRequest` | `from_ledger` | `uint32` | Reserved. Subscriptions are live-only (see [Delivery semantics](#delivery-semantics)) and this field is ignored for now |
 
 ### Response messages
@@ -94,10 +134,14 @@ message LedgerResponse { string id = 1; uint32 ledger = 2; int64 closed_at_unix_
 
 | Field | Type | Meaning |
 |---|---|---|
-| `id` | `string` | prism's stable record ID (for events, the RPC event ID, e.g. `0000512340-0000000001`). Sorts in stream order. Use it for deduplication |
+| `id` | `string` | prism's stable record ID (for events, the RPC event ID, e.g. `0000512340-0000000001`). Sorts in stream order. Use it for deduplication and `after_id` |
 | `ledger` | `uint32` | Ledger sequence |
 | `closed_at_unix_ms` | `int64` | Ledger close time, Unix milliseconds |
 | `record_json` | `bytes` | The complete record, encoded **exactly** like a `prism events --json --raw` NDJSON line (UTF-8 JSON, no trailing newline) |
+| `tx_hash` | `string` | Typed event field: emitting transaction hash (empty for non-event records) |
+| `contract_id` | `string` | Typed event field: emitting contract strkey |
+| `topics_xdr` | `repeated string` | Typed event field: base64 ScVal topics in order |
+| `value_xdr` | `string` | Typed event field: base64 ScVal payload |
 
 The typed fields cover what you need for routing and ordering without
 parsing JSON. `record_json` carries the full payload. For an event:
@@ -138,52 +182,62 @@ what you need:
 | Level | Where | What it can match | Cost |
 |---|---|---|---|
 | 1. RPC filters | `prism serve` flags | `--contract` (≤ 5 per RPC call; more are split across calls), `--topic` segment patterns, `--type`, `--topic-regex`, `--filter-expr` | Records that don't match never leave the RPC or the prism process |
-| 2. Per-subscriber | `EventRequest.contract_id` | One exact contract ID | Filtered per client in `GRPCSink.StreamEvents`, after fan-out |
+| 2. Per-subscriber | `EventRequest` | `contract_id`/`contract_ids`, `topic_patterns`, `event_types`, `filter_expr` | Compiled per subscription in `GRPCSink.StreamEvents`; invalid patterns/expressions return `InvalidArgument` before any record is sent |
 | 3. Client-side | your code | Anything in `record_json` (topics, values, tx hash) | Every record crosses the wire |
 
-### Contract ID filter
+### Per-subscriber filters
 
 Run one `prism serve` that watches every contract any client might need, and
-let each client narrow to its own contract:
+let each client narrow to its own contracts, topics, event types or expression:
 
 ```sh
 prism serve --serve-grpc 127.0.0.1:50051 \
   --contract CAAAA... --contract CBBBB... --contract CCCCC...
 ```
 
-A client sending `EventRequest{contract_id: "CBBBB..."}` gets only `CBBBB...`
-events. A client sending an empty request gets all three.
+A client sending `EventRequest{contract_ids: ["CBBBB...", "CCCCC..."]}` gets
+those two contracts. A client sending `EventRequest{contract_id: "CBBBB..."}`
+still works and gets `CBBBB...`. An empty request gets all three.
 
-### Topic selectors
+`topic_patterns` uses prism's decoded topic pattern engine (`transfer`, `*`,
+`transfer,*`, `prefix:TEXT`, `re:REGEX`). `filter_expr` uses the same
+expression engine as `prism events --filter-expr` (`value > 100`,
+`topics[0].symbol == "transfer"`). `event_types` accepts `contract`, `system`
+and `diagnostic`.
 
-`prism.v1` requests have no topic field. To filter by topic:
+```go
+stream, err := client.StreamEvents(ctx, &prismpb.EventRequest{
+    ContractIds:   []string{"CAAAA...", "CBBBB..."},
+    TopicPatterns: []string{"transfer,*"},
+    FilterExpr:    `value > 100`,
+    EventTypes:    []string{"contract"},
+})
+```
 
-- **Server-wide**, with `prism serve --topic`. It uses the same semantics as
-  `stellar events --topic`: comma-separated segments, each a base64 `ScVal` or
-  `*`, up to 4 segments per pattern, and the flag can be repeated. For example,
-  to match `transfer` events with any second and third topic:
+```python
+request = prism_pb2.EventRequest(
+    contract_ids=["CAAAA...", "CBBBB..."],
+    topic_patterns=["transfer,*"],
+    filter_expr="value > 100",
+    event_types=["contract"],
+)
+```
 
-  ```sh
-  prism serve --serve-grpc 127.0.0.1:50051 --contract CDLZF... \
-    --topic 'AAAADwAAAAh0cmFuc2Zlcg==,*,*'
-  ```
-
-  `--topic-regex '0:^transfer$'` matches the decoded symbol instead of XDR.
-- **Per client**: compare `topicsXdr[0]` in `record_json` with the base64
-  of the symbol you want (the client examples below do this). The base64
-  encoding of an ScVal is deterministic, so a plain string comparison is
-  enough.
-
-To serve different topic sets to different clients with filtering on the
-server side, run one `prism serve` per set on different ports.
+Server-wide filters still work on `prism serve`: `--contract`, `--topic`,
+`--type`, `--topic-regex` and `--filter-expr`. Records rejected by those never
+leave the RPC or the prism process.
 
 ---
 
 ## Delivery semantics
 
-- **Live only.** A subscriber gets records emitted *after* it subscribed.
-  There is no replay. For history, backfill with `prism events --from <ledger>
-  --json`, then switch to gRPC and drop duplicates by `id`.
+- **Live by default, bounded replay with `after_id`.** A subscriber with no
+  `after_id` gets records emitted *after* it subscribed. Set
+  `EventRequest{after_id: "<last id>"}` to replay the records after that ID
+  from the server's in-memory 1,024-record event replay window and then
+  continue live; if the ID has aged out the server returns
+  `codes.FailedPrecondition`. For longer history, backfill with
+  `prism events --from <ledger> --json` and drop duplicates by `id`.
 - **Bounded per-subscriber queue.** Each subscriber has a 128-record buffer.
   If a client falls that far behind, **new records for that client are
   dropped** rather than blocking the stream. A slow consumer can never stall
@@ -237,6 +291,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 
 	prismpb "github.com/stellar-optics/stellar-prism/proto"
 )
@@ -285,7 +340,19 @@ func main() {
 }
 
 func subscribe(ctx context.Context, client prismpb.PrismStreamClient, contract, topic string) error {
-	stream, err := client.StreamEvents(ctx, &prismpb.EventRequest{ContractId: contract})
+	req := &prismpb.EventRequest{ContractIds: []string{contract}}
+	if contract == "" {
+		req.ContractIds = nil
+	}
+	if topic != "" {
+		req.TopicPatterns = []string{topic}
+	}
+	if md, ok := metadata.FromOutgoingContext(ctx); ok && len(md.Get("authorization")) > 0 {
+		// Authentication metadata is attached by the caller.
+	} else if token := os.Getenv("PRISM_SERVE_AUTH_TOKEN"); token != "" {
+		ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
+	}
+	stream, err := client.StreamEvents(ctx, req)
 	if err != nil {
 		return err
 	}
@@ -365,6 +432,7 @@ touch proto/__init__.py
 """
 import argparse
 import json
+import os
 import signal
 import sys
 import time
@@ -376,8 +444,12 @@ from proto import prism_pb2, prism_pb2_grpc
 
 
 def subscribe(stub, contract: str, topic: str) -> None:
-    request = prism_pb2.EventRequest(contract_id=contract)
-    for msg in stub.StreamEvents(request):
+    request = prism_pb2.EventRequest(contract_ids=[contract] if contract else [])
+    if topic:
+        request.topic_patterns.append(topic)
+    # Optional authentication:
+    # metadata = [("authorization", f"Bearer {token}")]
+    for msg in stub.StreamEvents(request, metadata=metadata):
         record = json.loads(msg.record_json)
         topics = record.get("topicsXdr", [])
         if topic and (not topics or topics[0] != topic):
@@ -396,7 +468,11 @@ def main() -> int:
     parser.add_argument("--addr", default="127.0.0.1:50051")
     parser.add_argument("--contract", default="", help="only this contract (empty: all)")
     parser.add_argument("--topic", default="", help="first-topic base64 ScVal (empty: all)")
+    parser.add_argument("--token", default=os.environ.get("PRISM_SERVE_AUTH_TOKEN", ""))
     args = parser.parse_args()
+    global metadata, token
+    token = args.token
+    metadata = [("authorization", f"Bearer {token}")] if token else []
 
     signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
 

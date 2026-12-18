@@ -80,7 +80,7 @@ func startHealthServer(ctx context.Context, sf *streamFlags, stderr io.Writer) (
 	}
 	monitor := stream.NewHealthMonitor(stream.HealthMonitorOptions{MaxLag: sf.maxLag})
 	server, err := stream.NewHealthServer(stream.HealthServerOptions{
-		Addr:    fmt.Sprintf(":%d", sf.healthPort),
+		Addr:    fmt.Sprintf("127.0.0.1:%d", sf.healthPort),
 		Monitor: monitor,
 	})
 	if err != nil {
@@ -89,7 +89,7 @@ func startHealthServer(ctx context.Context, sf *streamFlags, stderr io.Writer) (
 	if err := server.Start(ctx); err != nil {
 		return nil, nil, err
 	}
-	fmt.Fprintf(stderr, "prism: serving health probes on http://localhost:%d/healthz and /readyz\n",
+	fmt.Fprintf(stderr, "prism: serving health probes on http://127.0.0.1:%d/healthz and /readyz\n",
 		sf.healthPort)
 	return server, monitor, nil
 }

@@ -1356,8 +1356,11 @@ func runStream(
 	}
 	if g.metricsPort > 0 && sf.sinks.metricsAddr == "" {
 		// --metrics-addr is the more specific flag, so it wins if both are
-		// given; --metrics-port exists for the common case.
-		sf.sinks.metricsAddr = fmt.Sprintf(":%d", g.metricsPort)
+		// given; --metrics-port exists for the common case. Like --pprof-port
+		// and the health server, it binds loopback only: exposing metrics to
+		// another host requires an explicit --metrics-addr such as
+		// 0.0.0.0:9090.
+		sf.sinks.metricsAddr = fmt.Sprintf("127.0.0.1:%d", g.metricsPort)
 	}
 
 	var out stream.Sink
@@ -1409,6 +1412,11 @@ func runStream(
 		}
 	}
 	localOut := out
+	g.onAuthReject = func() {
+		if sf.sinks.metrics != nil {
+			sf.sinks.metrics.RecordAuthRejection()
+		}
+	}
 	// The output is closed exactly once, whether the run ends normally, is
 	// interrupted or fails: the drain closes it, and the deferred teardown
 	// closes it when the drain never ran. A second close would report a

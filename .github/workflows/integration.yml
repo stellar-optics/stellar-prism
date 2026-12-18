@@ -1,0 +1,187 @@
+name: Integration tests
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 2 * * *"
+  pull_request:
+    paths:
+      - "pkg/sink/**"
+      - "pkg/state/**"
+      - "pkg/stream/pg_cursor.go"
+      - "pkg/stream/pg_cursor_integration_test.go"
+      - "internal/cli/broker_integration_test.go"
+      - ".github/workflows/integration.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: "1.26"
+
+jobs:
+  integration:
+    name: Postgres, Timescale, Redis, Kafka and RabbitMQ
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: prism_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d prism_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+      timescale:
+        image: timescale/timescaledb:latest-pg16
+        env:
+          POSTGRES_USER: prism
+          POSTGRES_PASSWORD: prism
+          POSTGRES_DB: prism
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U prism -d prism"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+      kafka:
+        image: apache/kafka:3.9.0
+        env:
+          KAFKA_NODE_ID: "1"
+          KAFKA_PROCESS_ROLES: "broker,controller"
+          KAFKA_LISTENERS: "PLAINTEXT://:9092,CONTROLLER://:9093"
+          KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://localhost:9092"
+          KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT"
+          KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+          KAFKA_CONTROLLER_QUORUM_VOTERS: "1@localhost:9093"
+          KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+          KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+          KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+          KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+          KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+        ports:
+          - 9092:9092
+        options: >-
+          --health-cmd "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+
+      rabbitmq:
+        image: rabbitmq:3-alpine
+        env:
+          RABBITMQ_DEFAULT_USER: guest
+          RABBITMQ_DEFAULT_PASS: guest
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+
+    env:
+      PRISM_TEST_PG_DSN: "postgres://postgres:postgres@127.0.0.1:5432/prism_test?sslmode=disable"
+      PRISM_TEST_TIMESCALE_DSN: "postgres://prism:prism@127.0.0.1:55432/prism?sslmode=disable"
+      PRISM_TEST_REDIS_URL: "redis://127.0.0.1:6379/0"
+      PRISM_KAFKA_BROKERS: "127.0.0.1:9092"
+      PRISM_KAFKA_TOPIC: "prism-test"
+      PRISM_AMQP_URL: "amqp://guest:guest@127.0.0.1:5672/"
+      PRISM_AMQP_QUEUE: "prism-test"
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Wait for service ports
+        run: |
+          for port in 5432 55432 6379 9092 5672; do
+            timeout 120 bash -c "until (echo > /dev/tcp/127.0.0.1/$port) 2>/dev/null; do sleep 1; done" \
+              || { echo "::error::service on port $port did not become ready"; exit 1; }
+          done
+
+      - name: Wait for services to accept commands
+        run: |
+          wait_cmd() {
+            name="$1"; shift
+            for _ in $(seq 1 60); do
+              if "$@" >/dev/null 2>&1; then echo "$name ready"; return 0; fi
+              sleep 2
+            done
+            echo "::error::$name did not become ready"; return 1
+          }
+          wait_cmd postgres docker exec ${{ job.services.postgres.id }} pg_isready -U postgres -d prism_test
+          wait_cmd timescale docker exec ${{ job.services.timescale.id }} pg_isready -U prism -d prism
+          wait_cmd redis docker exec ${{ job.services.redis.id }} redis-cli ping
+          wait_cmd kafka docker exec ${{ job.services.kafka.id }} /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list
+          wait_cmd rabbitmq docker exec ${{ job.services.rabbitmq.id }} rabbitmq-diagnostics -q ping
+
+      - name: Run integration suites
+        shell: bash
+        run: |
+          set -o pipefail
+          go test -race -v -count=1 -covermode=atomic \
+            -coverprofile=coverage-integration.out \
+            -coverpkg=./pkg/...,./internal/cli \
+            -run 'TestPGCursorStoreAgainstRealPostgreSQL|TestTimescaleIntegration|TestRedisIntegration|TestKafkaIntegration|TestAMQPIntegration' \
+            ./pkg/stream ./pkg/sink ./pkg/state ./internal/cli \
+            | tee integration-test.log
+
+      - name: Fail on skipped integration tests
+        shell: bash
+        run: |
+          if grep -E -- '--- SKIP: Test.*([Ii]ntegration|AgainstReal)' integration-test.log; then
+            echo "::error::an integration test was skipped even though its service is configured"
+            exit 1
+          fi
+
+      - name: Coverage summary
+        if: always()
+        run: |
+          if [ -f coverage-integration.out ]; then
+            go tool cover -func=coverage-integration.out | tail -1
+            {
+              echo "### Integration coverage"
+              echo '```'
+              go tool cover -func=coverage-integration.out | tail -1
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload integration coverage profile
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-integration
+          path: coverage-integration.out
+          if-no-files-found: warn

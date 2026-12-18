@@ -210,6 +210,9 @@ type globalFlags struct {
 	tlsCert          string
 	tlsKey           string
 	tlsAutoReload    bool
+	tlsClientCA      string
+	serveAuthToken   string
+	onAuthReject     func()
 	network          string
 	skipNetworkCheck bool
 	// color is one of "auto", "always" or "never", matching lens.
@@ -377,7 +380,7 @@ redacted before anything is written.`,
 	root.PersistentFlags().Int64Var(&g.wireLogMaxBody, "wire-log-max-body", 0,
 		"maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture)")
 	root.PersistentFlags().IntVar(&g.metricsPort, "metrics-port", 0,
-		"serve Prometheus metrics at /metrics on this port, e.g. 9090 (0 disables; --metrics-addr takes precedence)")
+		"serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence)")
 	root.PersistentFlags().IntVar(&g.pprofPort, "pprof-port", 0,
 		"serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables)")
 	root.PersistentFlags().StringVar(&g.otelEndpoint, "otel-endpoint", "",
@@ -399,6 +402,8 @@ redacted before anything is written.`,
 	root.PersistentFlags().StringVar(&g.tlsCert, "tls-cert", "", "path to TLS certificate file (PEM)")
 	root.PersistentFlags().StringVar(&g.tlsKey, "tls-key", "", "path to TLS private key file (PEM)")
 	root.PersistentFlags().BoolVar(&g.tlsAutoReload, "tls-auto-reload", false, "dynamically reload TLS certificate on file change")
+	root.PersistentFlags().StringVar(&g.tlsClientCA, "tls-client-ca", "", "require and verify client certificates signed by this CA (PEM); enables mTLS")
+	root.PersistentFlags().StringVar(&g.serveAuthToken, "serve-auth-token", "", "require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN)")
 
 	abiCmd := newABICmd(g, stdout, stderr)
 	abiCmd.AddCommand(newABIInspectCmd(g, stdout, stderr))

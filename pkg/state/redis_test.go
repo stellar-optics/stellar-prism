@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -190,5 +191,99 @@ func TestRedisLeaseAndClientURL(t *testing.T) {
 	}
 	if err := c.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
+	}
+}
+
+// TestRedisIntegrationAgainstLiveServer exercises the cursor, state, metadata
+// and lease stores against a real Redis server. It is skipped unless
+// PRISM_TEST_REDIS_URL is set, so the default suite stays offline.
+func TestRedisIntegrationAgainstLiveServer(t *testing.T) {
+	rawURL := os.Getenv("PRISM_TEST_REDIS_URL")
+	if rawURL == "" {
+		t.Skip("PRISM_TEST_REDIS_URL is not set; the Redis integration test needs a live server")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	client, err := NewRedisClient(rawURL)
+	if err != nil {
+		t.Fatalf("NewRedisClient() error = %v", err)
+	}
+	defer func() { _ = client.Close() }()
+
+	prefix := fmt.Sprintf("prism:it:%d:", time.Now().UnixNano())
+	cursorKey := prefix + "cursor"
+	stateKey := prefix + "state"
+	metadataKey := prefix + "metadata"
+	leaseKey := prefix + "lease"
+	t.Cleanup(func() {
+		for _, key := range []string{cursorKey, stateKey, metadataKey, leaseKey} {
+			_ = client.Del(context.Background(), key)
+		}
+	})
+
+	cursorStore, err := NewRedisCursorStore(client, cursorKey)
+	if err != nil {
+		t.Fatalf("NewRedisCursorStore() error = %v", err)
+	}
+	if _, err := cursorStore.Load(ctx, "events/live"); !errors.Is(err, stream.ErrNoCursor) {
+		t.Fatalf("Load() before any save = %v, want ErrNoCursor", err)
+	}
+	wantCursor := stream.CursorState{Cursor: "3966812-0000000000", LastID: "0017037362169118720-0000000000"}
+	if err := cursorStore.Save(ctx, "events/live", wantCursor); err != nil {
+		t.Fatalf("Save() error = %v", err)
+	}
+	gotCursor, err := cursorStore.Load(ctx, "events/live")
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if gotCursor.Cursor != wantCursor.Cursor || gotCursor.LastID != wantCursor.LastID {
+		t.Errorf("Load() = %+v, want %+v", gotCursor, wantCursor)
+	}
+
+	stateStore, err := NewRedisStateStore(client, stateKey)
+	if err != nil {
+		t.Fatalf("NewRedisStateStore() error = %v", err)
+	}
+	wantState := stream.State{Source: "events", Ledger: 42, PagingToken: "tok-42"}
+	if err := stateStore.SaveContext(ctx, wantState); err != nil {
+		t.Fatalf("SaveContext() error = %v", err)
+	}
+	gotState, err := stateStore.LoadContext(ctx)
+	if err != nil {
+		t.Fatalf("LoadContext() error = %v", err)
+	}
+	if gotState.Source != wantState.Source || gotState.Ledger != wantState.Ledger || gotState.PagingToken != wantState.PagingToken {
+		t.Errorf("LoadContext() = %+v, want %+v", gotState, wantState)
+	}
+
+	metadataStore, err := NewRedisMetadataStore(client, metadataKey)
+	if err != nil {
+		t.Fatalf("NewRedisMetadataStore() error = %v", err)
+	}
+	if err := metadataStore.Append(ctx, stream.CursorMetadata{Key: "events", Cursor: "c-1", Ledger: 10}); err != nil {
+		t.Fatalf("Append() error = %v", err)
+	}
+	meta, found, err := metadataStore.Latest(ctx, "events")
+	if err != nil || !found || meta.Cursor != "c-1" {
+		t.Errorf("Latest() = (%+v, %v, %v), want c-1", meta, found, err)
+	}
+
+	lease, err := NewRedisLeaseWithTTL(client, leaseKey, 5*time.Second, "node-1")
+	if err != nil {
+		t.Fatalf("NewRedisLeaseWithTTL() error = %v", err)
+	}
+	acquired, err := lease.Acquire(ctx)
+	if err != nil || !acquired {
+		t.Fatalf("Acquire() = (%v, %v), want (true, nil)", acquired, err)
+	}
+	if again, err := lease.Acquire(ctx); err != nil || again {
+		t.Errorf("second Acquire() = (%v, %v), want (false, nil)", again, err)
+	}
+	if renewed, err := lease.Renew(ctx); err != nil || !renewed {
+		t.Errorf("Renew() = (%v, %v), want (true, nil)", renewed, err)
+	}
+	if err := lease.Release(ctx); err != nil {
+		t.Fatalf("Release() error = %v", err)
 	}
 }
