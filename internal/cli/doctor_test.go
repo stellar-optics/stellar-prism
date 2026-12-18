@@ -18,10 +18,12 @@ import (
 
 type doctorFakeClient struct {
 	fakerpc.Server
-	healthResp protocol.GetHealthResponse
-	healthErr  error
-	netResp    protocol.GetNetworkResponse
-	netErr     error
+	healthResp  protocol.GetHealthResponse
+	healthErr   error
+	netResp     protocol.GetNetworkResponse
+	netErr      error
+	versionResp protocol.GetVersionInfoResponse
+	versionErr  error
 }
 
 func (c *doctorFakeClient) GetHealth(ctx context.Context) (protocol.GetHealthResponse, error) {
@@ -36,6 +38,13 @@ func (c *doctorFakeClient) GetNetwork(ctx context.Context) (protocol.GetNetworkR
 		return protocol.GetNetworkResponse{}, c.netErr
 	}
 	return c.netResp, nil
+}
+
+func (c *doctorFakeClient) GetVersionInfo(ctx context.Context) (protocol.GetVersionInfoResponse, error) {
+	if c.versionErr != nil {
+		return protocol.GetVersionInfoResponse{}, c.versionErr
+	}
+	return c.versionResp, nil
 }
 
 func (c *doctorFakeClient) GetLatestLedger(ctx context.Context) (protocol.GetLatestLedgerResponse, error) {
@@ -68,6 +77,11 @@ func TestDoctorCommandAllHealthy(t *testing.T) {
 			Passphrase:      network.TestNetworkPassphrase,
 			ProtocolVersion: 22,
 		},
+		versionResp: protocol.GetVersionInfoResponse{
+			Version:            "22.1.0",
+			CaptiveCoreVersion: "v22.0.0",
+			ProtocolVersion:    22,
+		},
 	}
 	withDoctorFake(t, client)
 
@@ -84,6 +98,8 @@ func TestDoctorCommandAllHealthy(t *testing.T) {
 		"[✓] RPC Node",
 		"healthy",
 		"latest ledger: 500",
+		"rpc: 22.1.0",
+		"captive-core: v22.0.0",
 		"protocol: 22",
 		"network: testnet",
 		"[!] Sinks: no external sinks configured",

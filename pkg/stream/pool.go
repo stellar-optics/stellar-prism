@@ -415,6 +415,41 @@ func (p *Pool) GetNetwork(ctx context.Context) (protocol.GetNetworkResponse, err
 	})
 }
 
+// GetVersionInfo implements rpc.VersionInfoClient for a failover pool.
+func (p *Pool) GetVersionInfo(ctx context.Context) (protocol.GetVersionInfoResponse, error) {
+	return poolCall(p, ctx, "getVersionInfo", func(c rpc.Client) (protocol.GetVersionInfoResponse, error) {
+		vc, ok := c.(rpc.VersionInfoClient)
+		if !ok {
+			return protocol.GetVersionInfoResponse{}, rpc.Permanent(fmt.Errorf("pooled endpoint does not implement VersionInfoClient"))
+		}
+		return vc.GetVersionInfo(ctx)
+	})
+}
+
+// ProbeVersionInfo calls GetVersionInfo once on each configured endpoint in
+// the pool that implements rpc.VersionInfoClient.
+func (p *Pool) ProbeVersionInfo(ctx context.Context) []rpc.EndpointVersionInfo {
+	p.mu.Lock()
+	endpoints := make([]*endpoint, len(p.endpoints))
+	copy(endpoints, p.endpoints)
+	p.mu.Unlock()
+
+	results := make([]rpc.EndpointVersionInfo, 0, len(endpoints))
+	for _, ep := range endpoints {
+		vc, ok := ep.client.(rpc.VersionInfoClient)
+		if !ok {
+			continue
+		}
+		info, err := vc.GetVersionInfo(ctx)
+		results = append(results, rpc.EndpointVersionInfo{
+			Endpoint: ep.url,
+			Info:     info,
+			Err:      err,
+		})
+	}
+	return results
+}
+
 // GetHealth implements rpc.HealthClient, so the health command works when
 // --rpc-url is repeated. Failover, cooldowns and permanent-error handling are
 // the same as for every other pooled call.
@@ -530,7 +565,7 @@ func poolCall[T any](p *Pool, ctx context.Context, op string, fn func(rpc.Client
 			p.markSuccess(ep)
 			return result, nil
 		}
-		if rpc.IsPermanent(err) || IsCancellation(err) {
+		if rpc.IsPermanent(err) || isCallerCancellation(ctx, err) {
 			return zero, err
 		}
 

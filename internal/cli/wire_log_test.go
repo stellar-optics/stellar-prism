@@ -61,6 +61,21 @@ func newWireRPCServer(t *testing.T, capture *wireCapture) *httptest.Server {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
+		if request.Method == "getVersionInfo" {
+			w.Header().Set("Content-Type", "application/json")
+			if err := json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      request.ID,
+				"result": map[string]any{
+					"version":            "22.1.0",
+					"captiveCoreVersion": "v22.0.0",
+					"protocolVersion":    22,
+				},
+			}); err != nil {
+				t.Errorf("server writing getVersionInfo response: %v", err)
+			}
+			return
+		}
 		if request.Method != "getEvents" {
 			t.Errorf("server got method %q, want getEvents", request.Method)
 			http.Error(w, "unexpected method", http.StatusBadRequest)
@@ -143,10 +158,10 @@ func TestEventsCommandWireLogMasksAuthorization(t *testing.T) {
 	}
 
 	entries := readWireLog(t, path)
-	if len(entries) != 2 {
-		t.Fatalf("got %d wire log entries, want a request and a response\n%+v", len(entries), entries)
+	if len(entries) != 4 {
+		t.Fatalf("got %d wire log entries, want getVersionInfo and getEvents request/response pairs\n%+v", len(entries), entries)
 	}
-	request, response := entries[0], entries[1]
+	request, response := entries[2], entries[3]
 	if request.Direction != "request" || response.Direction != "response" {
 		t.Fatalf("directions = %q, %q; want request, response", request.Direction, response.Direction)
 	}
@@ -344,10 +359,10 @@ func TestEventsCommandCustomHeadersAndWireLogRedaction(t *testing.T) {
 	}
 
 	entries := readWireLog(t, path)
-	if len(entries) != 2 {
-		t.Fatalf("got %d wire log entries, want 2", len(entries))
+	if len(entries) != 4 {
+		t.Fatalf("got %d wire log entries, want 4", len(entries))
 	}
-	reqEntry := entries[0]
+	reqEntry := entries[2]
 	if got := reqEntry.Headers["X-Api-Key"]; len(got) != 1 || got[0] != "[REDACTED]" {
 		t.Errorf("logged X-Api-Key = %v, want [REDACTED]", got)
 	}
