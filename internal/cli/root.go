@@ -35,15 +35,28 @@ import (
 //	go build -ldflags "-X github.com/stellar-optics/stellar-prism/internal/cli.Version=v0.1.0"
 var Version = "dev"
 
+// Commit is the git commit hash embedded at release time via ldflags.
+var Commit = ""
+
+// Date is the UTC build timestamp embedded at release time via ldflags.
+var Date = ""
+
 // readBuildInfo is the seam tests use to substitute a synthetic build info
 // record, so the version command can be checked without a real binary build.
 var readBuildInfo = debug.ReadBuildInfo
 
 // currentBuildInfo returns the build metadata of the running binary. The
-// Version variable set through -ldflags takes precedence.
+// Version, Commit, and Date variables set through -ldflags take precedence.
 func currentBuildInfo() buildinfo.Info {
 	bi, ok := readBuildInfo()
-	return buildinfo.FromDebug(bi, ok, Version)
+	info := buildinfo.FromDebug(bi, ok, Version)
+	if Commit != "" {
+		info.Commit = Commit
+	}
+	if Date != "" {
+		info.CommitTime = Date
+	}
+	return info
 }
 
 // newClient constructs the RPC client used by every command.
