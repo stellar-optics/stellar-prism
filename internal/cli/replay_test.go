@@ -74,7 +74,7 @@ func createArchiveFixture(t *testing.T, archiveDir string, chk uint32, ledgers [
 		})
 	}
 	write("ledger", headers)
-	write("history", histories)
+	write("transactions", histories)
 	write("results", results)
 }
 

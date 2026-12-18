@@ -47,7 +47,7 @@ func newReplayCmd(g *globalFlags, stdout, stderr io.Writer) *cobra.Command {
 contacting live RPC nodes.
 
 History archives do not contain ledger close metadata. Each checkpoint's
-ledger-*.xdr.gz (LedgerHeaderHistoryEntry), history-*.xdr.gz
+ledger-*.xdr.gz (LedgerHeaderHistoryEntry), transactions-*.xdr.gz
 (TransactionHistoryEntry) and results-*.xdr.gz
 (TransactionHistoryResultEntry) files are decoded as the types they
 actually contain and emitted as ledger and transaction records. For
@@ -216,7 +216,7 @@ func runReplay(ctx context.Context, g *globalFlags, rf *replayFlags, stdout, std
 // checkpointFile is one file of a history-archive checkpoint and the XDR
 // type it actually contains.
 type checkpointFile struct {
-	kind string // "ledger", "history" or "results"
+	kind string // "ledger", "transactions" or "results"
 	rel  string
 }
 
@@ -224,7 +224,7 @@ func checkpointFiles(chk uint32) []checkpointFile {
 	dir := fmt.Sprintf("%02x/%02x/%02x", uint8(chk>>24), uint8(chk>>16), uint8(chk>>8))
 	return []checkpointFile{
 		{kind: "ledger", rel: fmt.Sprintf("ledger/%s/ledger-%08x.xdr.gz", dir, chk)},
-		{kind: "history", rel: fmt.Sprintf("history/%s/history-%08x.xdr.gz", dir, chk)},
+		{kind: "transactions", rel: fmt.Sprintf("transactions/%s/transactions-%08x.xdr.gz", dir, chk)},
 		{kind: "results", rel: fmt.Sprintf("results/%s/results-%08x.xdr.gz", dir, chk)},
 	}
 }
@@ -251,16 +251,26 @@ func fetchAndParseCheckpoint(ctx context.Context, client *http.Client, baseURL s
 			case "ledger":
 				return decodeArchiveStream(r, file.rel, "LedgerHeaderHistoryEntry",
 					func() xdr.DecoderFrom { return &xdr.LedgerHeaderHistoryEntry{} },
-					func(entry xdr.DecoderFrom) { headers = append(headers, *entry.(*xdr.LedgerHeaderHistoryEntry)) })
-			case "history":
+					func(entry xdr.DecoderFrom) {
+						if e, ok := entry.(*xdr.LedgerHeaderHistoryEntry); ok {
+							headers = append(headers, *e)
+						}
+					})
+			case "transactions":
 				return decodeArchiveStream(r, file.rel, "TransactionHistoryEntry",
 					func() xdr.DecoderFrom { return &xdr.TransactionHistoryEntry{} },
-					func(entry xdr.DecoderFrom) { txEntries = append(txEntries, *entry.(*xdr.TransactionHistoryEntry)) })
+					func(entry xdr.DecoderFrom) {
+						if e, ok := entry.(*xdr.TransactionHistoryEntry); ok {
+							txEntries = append(txEntries, *e)
+						}
+					})
 			default:
 				return decodeArchiveStream(r, file.rel, "TransactionHistoryResultEntry",
 					func() xdr.DecoderFrom { return &xdr.TransactionHistoryResultEntry{} },
 					func(entry xdr.DecoderFrom) {
-						resultEntries = append(resultEntries, *entry.(*xdr.TransactionHistoryResultEntry))
+						if e, ok := entry.(*xdr.TransactionHistoryResultEntry); ok {
+							resultEntries = append(resultEntries, *e)
+						}
 					})
 			}
 		}()

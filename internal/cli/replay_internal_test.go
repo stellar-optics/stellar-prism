@@ -74,9 +74,9 @@ func TestFetchCheckpointClosesEveryBody(t *testing.T) {
 
 	_, err := fetchAndParseCheckpoint(context.Background(), client, "https://archive.example.com", 63, 0, 63)
 	if err == nil {
-		t.Fatal("expected error for missing history file")
+		t.Fatal("expected error for missing transactions file")
 	}
-	if !strings.Contains(err.Error(), "history-0000003f.xdr.gz") {
+	if !strings.Contains(err.Error(), "transactions-0000003f.xdr.gz") {
 		t.Fatalf("error does not name the missing file: %v", err)
 	}
 	if transport.opened.Load() != transport.closed.Load() {
@@ -133,7 +133,9 @@ func TestDecodeArchiveStreamIsIncremental(t *testing.T) {
 	err := decodeArchiveStream(reader, "ledger.xdr.gz", "LedgerHeaderHistoryEntry",
 		func() xdr.DecoderFrom { return &xdr.LedgerHeaderHistoryEntry{} },
 		func(entry xdr.DecoderFrom) {
-			collected = append(collected, uint32(entry.(*xdr.LedgerHeaderHistoryEntry).Header.LedgerSeq))
+			if e, ok := entry.(*xdr.LedgerHeaderHistoryEntry); ok {
+				collected = append(collected, uint32(e.Header.LedgerSeq))
+			}
 		})
 	if err == nil || errors.Is(err, io.EOF) {
 		t.Fatalf("truncated stream error = %v, want a decode error", err)
