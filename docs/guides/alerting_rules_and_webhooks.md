@@ -25,6 +25,7 @@ The rule engine inspects each contract event or ledger close record against conf
 export PRISM_ALERT_TELEGRAM_TOKEN_FILE=/run/secrets/telegram-token
 prism events \
   --contract CBGSB... \
+  --alert-rule 'name=LargeTransfer,severity=critical,expr=ledger > 0' \
   --alert-telegram-token "@$PRISM_ALERT_TELEGRAM_TOKEN_FILE" \
   --alert-telegram-chat-id "-1001234567890" \
   --follow
@@ -32,7 +33,9 @@ prism events \
 
 The token stays in a file (or in the `PRISM_ALERT_TELEGRAM_TOKEN`
 environment variable) instead of appearing in shell history and process
-listings.
+listings. Repeat `--alert-rule` to register multiple rules; each rule accepts
+`name`, `severity` (`info`, `warning`, `error`, or `critical`), `expr` (a
+`--filter-expr` expression), and an optional `description`.
 
 #### Configuration File (`.prism.yaml`)
 ```yaml
@@ -68,6 +71,7 @@ Transfer exceeded threshold of 100,000 tokens
 export PRISM_ALERT_PAGERDUTY_ROUTING_KEY_FILE=/run/secrets/pagerduty-routing-key
 prism events \
   --contract CBGSB... \
+  --alert-rule 'name=LargeTransfer,severity=critical,expr=ledger > 0' \
   --alert-pagerduty-routing-key "@$PRISM_ALERT_PAGERDUTY_ROUTING_KEY_FILE" \
   --follow
 ```

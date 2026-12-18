@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stellar-optics/stellar-prism/internal/fakerpc"
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
 )
 
@@ -302,5 +303,70 @@ func TestHealthServerIncludesRPCVersionInfo(t *testing.T) {
 	wantMetric := `prism_rpc_info{rpc_version="22.1.0",captive_core_version="v22.0.0",protocol_version="22"} 1`
 	if !strings.Contains(metricsBody, wantMetric) {
 		t.Errorf("/metrics missing %q\n%s", wantMetric, metricsBody)
+	}
+}
+
+// TestHealthServerReadinessQuietContractStaysReady verifies that /readyz
+// stays ready with --max-lag configured when watching a quiet contract that
+// emits zero matching events over 100 ledgers.
+func TestHealthServerReadinessQuietContractStaysReady(t *testing.T) {
+	t.Parallel()
+
+	script := make(map[int]fakerpc.Behaviour, 105)
+	for i := 0; i <= 100; i++ {
+		script[i] = fakerpc.Behaviour{
+			Empty:        true,
+			OldestLedger: 100,
+			LatestLedger: uint32(100 + i),
+		}
+	}
+	srv := fakerpc.NewServer(nil, fakerpc.WithScript(script), fakerpc.WithRetention(100))
+
+	clock := newFakeClock()
+	monitor := stream.NewHealthMonitor(stream.HealthMonitorOptions{
+		MaxLag: 20,
+		Clock:  clock,
+	})
+	server, err := stream.NewHealthServer(stream.HealthServerOptions{
+		Addr:    "127.0.0.1:0",
+		Monitor: monitor,
+	})
+	if err != nil {
+		t.Fatalf("NewHealthServer() error = %v", err)
+	}
+	handler := server.Handler()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	clock.maxSleeps = 101
+	clock.onBudget = cancel
+
+	src, err := stream.NewEventSource(srv, stream.EventQuery{StartLedger: 100})
+	if err != nil {
+		t.Fatalf("NewEventSource() error = %v", err)
+	}
+	tailer := stream.NewTailer(src, &collector{}, stream.Options{
+		Follow:       true,
+		PollInterval: time.Second,
+		Clock:        clock,
+		OnProgress: func(p stream.Progress) {
+			monitor.RecordProgress(p)
+			status, body := get(t, handler, "/readyz")
+			if status != http.StatusOK {
+				t.Errorf("at ledger %d: /readyz status = %d, want %d (%s)", p.LatestLedger, status, http.StatusOK, body)
+			}
+		},
+	})
+
+	if err := tailer.Run(ctx); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	snap := monitor.Snapshot()
+	if !snap.Ready {
+		t.Fatalf("final snapshot not ready: %+v", snap)
+	}
+	if snap.Lag != 0 {
+		t.Fatalf("final lag = %d, want 0", snap.Lag)
 	}
 }

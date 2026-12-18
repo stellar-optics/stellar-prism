@@ -317,6 +317,26 @@ or is interrupted. Coalescing reduces the cost from one small fsync per
 record to one per page/flush/checkpoint interval, which is what keeps a busy
 contract or backfill from being limited by the state file.
 
+### Write-ahead log (`--wal-dir`)
+
+When `--wal-dir <dir>` is set, `pkg/stream/wal.go` places an append-only
+write-ahead log (`pending.jsonl`) between the tailer and the sink to make
+in-flight pages durable across crashes:
+
+1. **Append a page, once.** For each ready page of records, `WAL.AppendBatch`
+   writes all records in the page to the open journal handle and performs a
+   single `fsync` per page (never per record).
+2. **Deliver, flush, commit.** After journaling, the tailer emits the page to
+   the sink, flushes the sink, and calls `WAL.Commit` (truncate + `fsync`) so
+   committed records cannot reappear after a subsequent crash.
+3. **Crash recovery and torn writes.** On restart, `Tailer.Run` calls
+   `WAL.Replay` before fetching new pages. Any uncommitted page is delivered
+   to the sink, flushed, and committed, advancing `lastID` so subsequent RPC
+   fetches suppress already-delivered records. If the process was killed
+   mid-write leaving a truncated final line, `Replay` logs a warning,
+   truncates the partial tail, and replays all preceding complete records;
+   corruption in the middle of the journal still fails fast.
+
 ### Backpressure
 
 `Sink.Emit` is synchronous. A slow consumer (`prism … | jq | something-slow`)
