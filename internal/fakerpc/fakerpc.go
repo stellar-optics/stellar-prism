@@ -62,6 +62,10 @@ type Server struct {
 	// pageLimit caps how many records a single call returns, mimicking the
 	// server-side limit independently of what the client asks for.
 	pageLimit int
+	// maxTransactionsLimit, when positive, rejects getTransactions requests
+	// whose Pagination.Limit exceeds it, matching stellar-rpc's
+	// max-transactions-limit (default 200).
+	maxTransactionsLimit int
 	// oldest and latest are the reported retention bounds.
 	oldest, latest uint32
 
@@ -108,9 +112,29 @@ type HealthBehaviour struct {
 // Option configures a Server.
 type Option func(*Server)
 
+// DefaultMaxTransactionsLimit matches stellar-rpc's default
+// max-transactions-limit for getTransactions.
+const DefaultMaxTransactionsLimit = 200
+
 // WithPageLimit caps the number of records returned per call.
 func WithPageLimit(n int) Option {
 	return func(s *Server) { s.pageLimit = n }
+}
+
+// WithMaxTransactionsLimit configures GetTransactions to reject requests whose
+// Pagination.Limit exceeds n, mirroring stellar-rpc's max-transactions-limit.
+func WithMaxTransactionsLimit(n int) Option {
+	return func(s *Server) {
+		s.maxTransactionsLimit = n
+		if n > s.pageLimit {
+			s.pageLimit = n
+		}
+	}
+}
+
+// WithTransactions installs a paginated transaction universe on the server.
+func WithTransactions(txs []protocol.TransactionInfo) Option {
+	return func(s *Server) { s.transactions = txs }
 }
 
 // WithScript installs per-call behaviours, keyed by zero-based call index.
@@ -233,6 +257,13 @@ func (s *Server) SetTransactions(resp protocol.GetTransactionsResponse) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.txs = resp
+}
+
+// SetTransactionList installs a paginated transaction universe for GetTransactions.
+func (s *Server) SetTransactionList(txs []protocol.TransactionInfo) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.transactions = txs
 }
 
 // SetSimulations installs responses returned in order by simulateTransaction.
@@ -687,6 +718,9 @@ func (s *Server) GetTransactions(ctx context.Context, req protocol.GetTransactio
 
 	if err := ctx.Err(); err != nil {
 		return protocol.GetTransactionsResponse{}, err
+	}
+	if s.maxTransactionsLimit > 0 && req.Pagination != nil && int(req.Pagination.Limit) > s.maxTransactionsLimit {
+		return protocol.GetTransactionsResponse{}, fmt.Errorf("pagination limit %d exceeds max-transactions-limit %d", req.Pagination.Limit, s.maxTransactionsLimit)
 	}
 	if len(s.transactions) == 0 {
 		return s.txs, nil

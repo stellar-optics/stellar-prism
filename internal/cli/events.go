@@ -914,15 +914,17 @@ func (s *streamFlags) resolveSince(cmd *cobra.Command, client rpc.Client, stderr
 
 func newEventsCmd(g *globalFlags, stdout, stderr io.Writer) *cobra.Command {
 	var (
-		sf            streamFlags
-		contractIDs   []string
-		topics        []string
-		eventTypes    []string
-		filterExpr    string
-		topicRegex    []string
-		contractsFile string
-		specPath      string
-		watchlistFile string
+		sf               streamFlags
+		contractIDs      []string
+		assets           []string
+		includeFeeEvents bool
+		topics           []string
+		eventTypes       []string
+		filterExpr       string
+		topicRegex       []string
+		contractsFile    string
+		specPath         string
+		watchlistFile    string
 	)
 
 	cmd := &cobra.Command{
@@ -988,6 +990,26 @@ start the next run where the last one stopped.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := sf.validate(cmd); err != nil {
 				return err
+			}
+			if len(assets) > 0 {
+				passphrase, err := rpc.ExpectedPassphrase(g.network)
+				if err != nil {
+					return err
+				}
+				seenContracts := make(map[string]struct{}, len(contractIDs))
+				for _, id := range contractIDs {
+					seenContracts[id] = struct{}{}
+				}
+				for _, assetSpec := range assets {
+					sacID, err := stream.AssetContractID(assetSpec, passphrase)
+					if err != nil {
+						return fmt.Errorf("--asset %q: %w", assetSpec, err)
+					}
+					if _, exists := seenContracts[sacID]; !exists {
+						seenContracts[sacID] = struct{}{}
+						contractIDs = append(contractIDs, sacID)
+					}
+				}
 			}
 			filters := stream.FilterSet{}
 			if filterExpr != "" {
@@ -1078,15 +1100,22 @@ start the next run where the last one stopped.`,
 
 			sf.stateKey = eventsStateKey(contractIDs, topics, eventTypes,
 				filterPart("exclude-contract", sf.excludeContracts),
-				filterPart("exclude-topic", sf.excludeTopics))
+				filterPart("exclude-topic", sf.excludeTopics),
+				filterPart("include-fee-events", func() []string {
+					if includeFeeEvents {
+						return []string{"true"}
+					}
+					return nil
+				}()))
 
 			newSource := func(startLedger uint32) (stream.Source, error) {
 				query := stream.EventQuery{
-					ContractIDs: contractIDs,
-					Topics:      topics,
-					EventTypes:  eventTypes,
-					StartLedger: startLedger,
-					PageLimit:   sf.pageSize,
+					ContractIDs:      contractIDs,
+					Topics:           topics,
+					EventTypes:       eventTypes,
+					StartLedger:      startLedger,
+					PageLimit:        sf.pageSize,
+					IncludeFeeEvents: includeFeeEvents,
 				}
 				if watchlist != nil {
 					query.Watchlist = watchlist
@@ -1123,6 +1152,9 @@ start the next run where the last one stopped.`,
 			for _, et := range eventTypes {
 				parts = append(parts, "type="+et)
 			}
+			if includeFeeEvents {
+				parts = append(parts, "include-fee-events=true")
+			}
 			sf.derivedKey = cursorKey(cmd.Name(), parts...)
 
 			return runStream(cmd, client, newSource, sf.from, &sf, g, stdout, stderr)
@@ -1131,6 +1163,10 @@ start the next run where the last one stopped.`,
 
 	cmd.Flags().StringSliceVar(&contractIDs, "contract", nil,
 		"contract ID to watch; repeatable, up to 5")
+	cmd.Flags().StringSliceVar(&assets, "asset", nil,
+		"Stellar asset to watch as CODE:ISSUER or native; resolves the SAC contract ID offline and filters on it")
+	cmd.Flags().BoolVar(&includeFeeEvents, "include-fee-events", false,
+		"include CAP-67 transaction-level fee events (off by default)")
 	// StringArray, not StringSlice: a comma separates segments *within* one
 	// topic filter, so comma-splitting the flag would turn a single
 	// two-segment filter into two unrelated single-segment ones.

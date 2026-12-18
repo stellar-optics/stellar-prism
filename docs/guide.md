@@ -198,6 +198,36 @@ Notes:
 - If the failing contract was called by another contract, the error code belongs to the **contract that raised it**. ⚠ Verify that the resolver uses the right contract's spec in cross-contract calls.
 - Specs are cached by WASM hash, so repeated failures don't refetch bytecode. ⚠ Verify.
 
+---
+
+## 6. CAP-67 unified asset events and fee events
+
+Starting in Protocol 23 (CAP-67), classic Stellar operations (payments, path payments, claimable balance claims, clawbacks, liquidity pool operations) emit Stellar Asset Contract (SAC) `transfer`, `mint`, `burn`, and `clawback` events, and every transaction emits native XLM `fee` events at transaction lifecycle stages.
+
+### Filtering by asset and opting into fee events
+
+```bash
+# Stream all XLM transfers (classic and Soroban) by deriving the native SAC contract ID offline
+prism events --asset native --follow --json
+
+# Stream a classic credit asset by CODE:ISSUER
+prism events --asset USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN --network mainnet --follow --json
+
+# Include CAP-67 transaction-level fee events (excluded by default)
+prism events --asset native --include-fee-events --follow --json
+```
+
+### Event record schema additions
+
+Event records (`kind: "event"`) include two optional CAP-67 metadata fields in NDJSON output (`MarshalRecord` / `--json`):
+
+| Field | Values | Description |
+|---|---|---|
+| `stage` | `"before_all_txs"`, `"after_tx"`, `"after_all_txs"` | Transaction lifecycle stage for CAP-67 transaction-level events (for example, fee charges and refunds). Omitted for operation-level events. |
+| `source` | `"contract"`, `"classic"` | Origin of the event when determinable from transaction metadata (`TransactionMetaV3`/`TransactionMetaV4`). Omitted when not reported by RPC. |
+
+`DecodeSAC` decodes CAP-67 `transfer`, `mint`, `burn`, `clawback`, `set_authorized`, and `fee` events, including the map-shaped data payload containing `amount` and `to_muxed_id` (`u64` muxed IDs / `MEMO_ID`, `string` for `MEMO_TEXT`, and `bytes` for `MEMO_HASH` / `MEMO_RETURN`).
+
 > ⚠ Verify which stream command shows decoded errors (e.g. `prism tx --follow`, `prism events`) and the exact JSON keys.
 
 ### jq recipe: count failures by error name

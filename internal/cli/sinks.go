@@ -95,6 +95,7 @@ type sinkFlags struct {
 	awsBatchSize        int
 	awsFlushInterval    time.Duration
 	pubsubTopic         string
+	pubsubOrdering      string
 	metrics             *sink.Prometheus
 	constructedSinks    []io.Closer
 }
@@ -214,10 +215,12 @@ func (s *sinkFlags) register(cmd *cobra.Command) {
 	flags.IntVar(&s.awsBatchSize, "sink-aws-batch-size", sink.AWSBatchLimit, "records per SNS/SQS batch API call (1-10)")
 	flags.DurationVar(&s.awsFlushInterval, "sink-aws-flush-interval", 250*time.Millisecond, "flush a partial SNS/SQS batch after this interval (0 disables the timer)")
 	flags.StringVar(&s.pubsubTopic, "sink-pubsub-topic", "", "Google Pub/Sub topic as projects/PROJECT/topics/TOPIC")
+	flags.StringVar(&s.pubsubOrdering, "pubsub-ordering", string(sink.PubSubOrderingContract), "Pub/Sub message ordering key mode: contract or none")
 
 	registerSecretFlags(cmd)
 	registerFlagCompletion(cmd, "cloud-provider", "s3", "gcs")
 	registerFlagCompletion(cmd, "parquet-codec", "snappy", "zstd", "gzip", "uncompressed")
+	registerFlagCompletion(cmd, "pubsub-ordering", string(sink.PubSubOrderingContract), string(sink.PubSubOrderingNone))
 	registerFlagCompletion(cmd, "syslog-format", string(sink.SyslogRFC5424), string(sink.SyslogJournald))
 	registerFlagCompletion(cmd, "syslog-facility",
 		"local0", "local1", "local2", "local3", "local4", "local5", "local6", "local7",
@@ -349,6 +352,13 @@ func (s *sinkFlags) validate(cmd *cobra.Command) error {
 	}
 	if s.clickhouseAddr != "" && s.clickhouseBatchSize <= 0 {
 		return fmt.Errorf("--clickhouse-batch-size must be greater than zero")
+	}
+	if s.pubsubOrdering != "" {
+		switch sink.PubSubOrdering(strings.ToLower(strings.TrimSpace(s.pubsubOrdering))) {
+		case sink.PubSubOrderingContract, sink.PubSubOrderingNone:
+		default:
+			return fmt.Errorf(`invalid --pubsub-ordering %q: want "contract" or "none"`, s.pubsubOrdering)
+		}
 	}
 	if s.fileRotatePath == "" {
 		if s.fileRotateMaxMB < 0 || s.fileRotateBackups < 0 {
@@ -657,7 +667,18 @@ func (s *sinkFlags) addTo(base stream.Sink, decode bool, onAsyncError func(error
 			_ = client.Close()
 			return nil, fmt.Errorf("--sink-pubsub-topic must be projects/PROJECT/topics/TOPIC")
 		}
-		p, e := sink.NewPubSubSink(sink.AdaptPubSubPublisher(client.Publisher(s.pubsubTopic)), decode)
+		publisher := client.Publisher(s.pubsubTopic)
+		ordering := sink.PubSubOrdering(strings.ToLower(strings.TrimSpace(s.pubsubOrdering)))
+		if ordering == "" {
+			ordering = sink.PubSubOrderingContract
+		}
+		if ordering == sink.PubSubOrderingContract {
+			publisher.EnableMessageOrdering = true
+		}
+		p, e := sink.NewPubSubSinkWithOptions(sink.AdaptPubSubPublisher(publisher), sink.PubSubOptions{
+			Decode:   decode,
+			Ordering: ordering,
+		})
 		if e != nil {
 			_ = client.Close()
 			return nil, e

@@ -55,6 +55,10 @@ type EventQuery struct {
 	StartLedger uint32
 	// PageLimit is the page size to request.
 	PageLimit uint
+	// IncludeFeeEvents enables CAP-67 transaction-level fee events. They are
+	// filtered out by default so asset streams focus on value transfers unless
+	// explicitly requested.
+	IncludeFeeEvents bool
 
 	// topics holds the parsed form of Topics, built once by NewEventSource so
 	// that a malformed filter fails at construction rather than on every poll.
@@ -275,9 +279,71 @@ func (s *EventSource) fetchGroup(ctx context.Context, cursor string, contractIDs
 		Full:            uint(len(resp.Events)) >= s.query.PageLimit,
 	}
 	for _, e := range resp.Events {
-		batch.Records = append(batch.Records, eventRecord(e))
+		rec := eventRecord(e)
+		if !s.query.IncludeFeeEvents && IsFeeEvent(rec.Event) {
+			continue
+		}
+		batch.Records = append(batch.Records, rec)
 	}
 	return batch, nil
+}
+
+// AssetContractID resolves a Stellar asset specification ("native" or
+// "CODE:ISSUER") offline to its Stellar Asset Contract (SAC) strkey address
+// (C...) for the given network passphrase.
+func AssetContractID(assetSpec, networkPassphrase string) (string, error) {
+	spec := strings.TrimSpace(assetSpec)
+	if spec == "" {
+		return "", fmt.Errorf("asset specification is required (expected CODE:ISSUER or native)")
+	}
+	if networkPassphrase == "" {
+		networkPassphrase = DefaultNetworkPassphrase
+	}
+	var asset xdr.Asset
+	if strings.EqualFold(spec, "native") {
+		asset = xdr.MustNewNativeAsset()
+	} else {
+		code, issuer, ok := strings.Cut(spec, ":")
+		if !ok || code == "" || issuer == "" {
+			return "", fmt.Errorf("invalid asset %q: expected CODE:ISSUER or native", assetSpec)
+		}
+		if _, err := strkey.Decode(strkey.VersionByteAccountID, issuer); err != nil {
+			return "", fmt.Errorf("invalid asset issuer %q: %w", issuer, err)
+		}
+		var err error
+		asset, err = xdr.NewCreditAsset(code, issuer)
+		if err != nil {
+			return "", fmt.Errorf("invalid asset %q: %w", assetSpec, err)
+		}
+	}
+	raw, err := asset.ContractID(networkPassphrase)
+	if err != nil {
+		return "", fmt.Errorf("deriving SAC contract ID for %q: %w", assetSpec, err)
+	}
+	id, err := strkey.Encode(strkey.VersionByteContract, raw[:])
+	if err != nil {
+		return "", fmt.Errorf("encoding SAC contract ID for %q: %w", assetSpec, err)
+	}
+	return id, nil
+}
+
+// IsFeeEvent reports whether e is a CAP-67 transaction-level fee event.
+func IsFeeEvent(e *Event) bool {
+	if e == nil {
+		return false
+	}
+	if e.SAC != nil && e.SAC.Action == SACFee {
+		return true
+	}
+	if len(e.TopicXDR) == 0 {
+		return false
+	}
+	var first xdr.ScVal
+	if err := xdr.SafeUnmarshalBase64(e.TopicXDR[0], &first); err != nil {
+		return false
+	}
+	name, ok := scValName(first)
+	return ok && name == string(SACFee)
 }
 
 // eventRecord converts an RPC event into a neutral Record.
@@ -344,6 +410,10 @@ const SACBurn SACAction = "burn"
 // SACSetAuthorized changes whether an address may use its balance.
 const SACSetAuthorized SACAction = "set_authorized"
 
+// SACFee is a CAP-67 transaction-level fee charge or refund emitted on the
+// native XLM Stellar Asset Contract.
+const SACFee SACAction = "fee"
+
 // SACEvent is a decoded built-in Stellar Asset Contract token event. Amount is
 // the raw integer in stroops; use AmountString to render it as a token amount.
 // Asset is the SEP-11 label from the trailing topic ("native" becomes "XLM")
@@ -367,8 +437,12 @@ type SACEvent struct {
 	Amount *big.Int
 	// Authorized is the new authorization flag for set_authorized events.
 	Authorized *bool
-	// MuxedID is the to_muxed_id carried in newer map-shaped payloads.
+	// MuxedID is the numeric to_muxed_id carried in CAP-67 map-shaped payloads
+	// (muxed account ID or classic MEMO_ID).
 	MuxedID *uint64
+	// MuxedMemo is the non-numeric to_muxed_id carried in CAP-67 map-shaped
+	// payloads (text for MEMO_TEXT, hex-encoded bytes for MEMO_HASH/MEMO_RETURN).
+	MuxedMemo string
 }
 
 // DecodeSAC decodes base64 ScVal topics and value into a SACEvent. It returns
@@ -395,7 +469,7 @@ func DecodeSAC(topics []string, valueXDR string) *SACEvent {
 	}
 	action := SACAction(name)
 	switch action {
-	case SACTransfer, SACMint, SACClawback, SACBurn, SACSetAuthorized:
+	case SACTransfer, SACMint, SACClawback, SACBurn, SACSetAuthorized, SACFee:
 	default:
 		return nil
 	}
@@ -466,6 +540,15 @@ func DecodeSAC(topics []string, valueXDR string) *SACEvent {
 		}
 		sac.From = addresses[0]
 		sac.Account = sac.From
+	case SACFee:
+		if len(addresses) != 1 {
+			return nil
+		}
+		sac.From = addresses[0]
+		sac.Account = sac.From
+		if sac.Asset == "" {
+			sac.Asset = "XLM"
+		}
 	case SACSetAuthorized:
 		if len(addresses) < 1 || len(addresses) > 2 {
 			return nil
@@ -490,12 +573,13 @@ func DecodeSAC(topics []string, valueXDR string) *SACEvent {
 		return sac
 	}
 
-	amount, muxedID, ok := sacAmount(value)
+	amount, muxedID, muxedMemo, ok := sacAmount(value)
 	if !ok {
 		return nil
 	}
 	sac.Amount = amount
 	sac.MuxedID = muxedID
+	sac.MuxedMemo = muxedMemo
 	return sac
 }
 
@@ -515,13 +599,14 @@ func sacAssetLabel(value xdr.ScVal) (string, bool) {
 	return s[:separator], true
 }
 
-func sacAmount(value xdr.ScVal) (*big.Int, *uint64, bool) {
+func sacAmount(value xdr.ScVal) (*big.Int, *uint64, string, bool) {
 	if entries, ok := value.GetMap(); ok {
 		if entries == nil {
-			return nil, nil, false
+			return nil, nil, "", false
 		}
 		var amount *big.Int
 		var muxedID *uint64
+		var muxedMemo string
 		for _, entry := range *entries {
 			key, ok := scValName(entry.Key)
 			if !ok {
@@ -531,25 +616,42 @@ func sacAmount(value xdr.ScVal) (*big.Int, *uint64, bool) {
 			case "amount":
 				parsed, ok := scValInteger(entry.Val)
 				if !ok {
-					return nil, nil, false
+					return nil, nil, "", false
 				}
 				amount = parsed
 			case "to_muxed_id":
-				id, ok := entry.Val.GetU64()
-				if !ok {
-					return nil, nil, false
+				switch entry.Val.Type {
+				case xdr.ScValTypeScvU64:
+					id, ok := entry.Val.GetU64()
+					if !ok {
+						return nil, nil, "", false
+					}
+					v := uint64(id)
+					muxedID = &v
+				case xdr.ScValTypeScvString:
+					str, ok := entry.Val.GetStr()
+					if !ok {
+						return nil, nil, "", false
+					}
+					muxedMemo = string(str)
+				case xdr.ScValTypeScvBytes:
+					raw, ok := entry.Val.GetBytes()
+					if !ok {
+						return nil, nil, "", false
+					}
+					muxedMemo = hex.EncodeToString(raw)
+				default:
+					return nil, nil, "", false
 				}
-				value := uint64(id)
-				muxedID = &value
 			}
 		}
-		return amount, muxedID, amount != nil
+		return amount, muxedID, muxedMemo, amount != nil
 	}
 	amount, ok := scValInteger(value)
 	if !ok {
-		return nil, nil, false
+		return nil, nil, "", false
 	}
-	return amount, nil, true
+	return amount, nil, "", true
 }
 
 // FormatSACAmount renders a raw stroop amount as fixed-point decimal text with
@@ -606,7 +708,7 @@ func (s *SACEvent) Summary() string {
 		b.WriteString(s.Account)
 	case SACMint:
 		b.WriteString(s.Account)
-	case SACBurn, SACClawback:
+	case SACBurn, SACClawback, SACFee:
 		b.WriteString(s.Account)
 	}
 	if s.Amount != nil {
@@ -771,12 +873,15 @@ func PutEvent(e *Event) {
 		e.TopicXDR = e.TopicXDR[:0]
 	}
 	e.Type = ""
+	e.Stage = ""
+	e.Source = ""
 	e.ContractID = ""
 	e.TxHash = ""
 	e.TxIndex = 0
 	e.OpIndex = 0
 	e.EventIndex = 0
 	e.ValueXDR = ""
+	e.SAC = nil
 	e.CallDepth = 0
 	e.ParentContractID = ""
 	e.InvocationPath = nil
@@ -901,8 +1006,65 @@ func EncodeScValBase64ZeroCopy(val *xdr.ScVal) (string, error) {
 	return arena.EncodeScValBase64(val)
 }
 
-// ExtractEventsFromLedgerCloseMeta extracts Soroban events from LedgerCloseMeta
-// using zero-copy byte slicing and sync.Pool optimizations.
+type extractedMetaEvent struct {
+	event   xdr.ContractEvent
+	opIndex uint32
+	stage   string
+	source  string
+}
+
+func transactionEventStageName(stage xdr.TransactionEventStage) string {
+	switch stage {
+	case xdr.TransactionEventStageTransactionEventStageBeforeAllTxs:
+		return EventStageBeforeAllTxs
+	case xdr.TransactionEventStageTransactionEventStageAfterTx:
+		return EventStageAfterTx
+	case xdr.TransactionEventStageTransactionEventStageAfterAllTxs:
+		return EventStageAfterAllTxs
+	default:
+		return ""
+	}
+}
+
+func collectMetaEvents(meta xdr.TransactionMeta) []extractedMetaEvent {
+	var out []extractedMetaEvent
+	if meta.V == 3 && meta.V3 != nil && meta.V3.SorobanMeta != nil {
+		out = make([]extractedMetaEvent, 0, len(meta.V3.SorobanMeta.Events))
+		for _, ce := range meta.V3.SorobanMeta.Events {
+			out = append(out, extractedMetaEvent{
+				event:  ce,
+				source: EventSourceContract,
+			})
+		}
+		return out
+	}
+	if meta.V == 4 && meta.V4 != nil {
+		txSource := EventSourceClassic
+		if meta.V4.SorobanMeta != nil {
+			txSource = EventSourceContract
+		}
+		for opIdx, op := range meta.V4.Operations {
+			for _, ce := range op.Events {
+				out = append(out, extractedMetaEvent{
+					event:   ce,
+					opIndex: uint32(opIdx),
+					source:  txSource,
+				})
+			}
+		}
+		for _, te := range meta.V4.Events {
+			out = append(out, extractedMetaEvent{
+				event:  te.Event,
+				stage:  transactionEventStageName(te.Stage),
+				source: txSource,
+			})
+		}
+	}
+	return out
+}
+
+// ExtractEventsFromLedgerCloseMeta extracts Soroban and CAP-67 unified asset
+// events from LedgerCloseMeta using zero-copy byte slicing and sync.Pool optimizations.
 func ExtractEventsFromLedgerCloseMeta(lcm *xdr.LedgerCloseMeta) []Record {
 	if lcm == nil {
 		return nil
@@ -924,17 +1086,10 @@ func ExtractEventsFromLedgerCloseMeta(lcm *xdr.LedgerCloseMeta) []Record {
 	for txIdx := 0; txIdx < txCount; txIdx++ {
 		txHash := arena.FormatTxHash(lcm.TransactionHash(txIdx))
 		meta := lcm.TxApplyProcessing(txIdx)
+		events := collectMetaEvents(meta)
 
-		var events []xdr.ContractEvent
-		if meta.V == 3 && meta.V3 != nil && meta.V3.SorobanMeta != nil {
-			events = meta.V3.SorobanMeta.Events
-		} else if meta.V == 4 && meta.V4 != nil {
-			for _, ce := range meta.V4.Events {
-				events = append(events, ce.Event)
-			}
-		}
-
-		for evtIdx, evt := range events {
+		for evtIdx, item := range events {
+			evt := item.event
 			var contractID string
 			if evt.ContractId != nil {
 				if id, err := strkey.Encode(strkey.VersionByteContract, evt.ContractId[:]); err == nil {
@@ -984,13 +1139,16 @@ func ExtractEventsFromLedgerCloseMeta(lcm *xdr.LedgerCloseMeta) []Record {
 				Kind:     KindEvent,
 				Event: &Event{
 					Type:       eventType,
+					Stage:      item.stage,
+					Source:     item.source,
 					ContractID: contractID,
 					TxHash:     txHash,
 					TxIndex:    uint32(txIdx),
-					OpIndex:    0,
+					OpIndex:    item.opIndex,
 					EventIndex: uint32(evtIdx),
 					TopicXDR:   topics,
 					ValueXDR:   valueStr,
+					SAC:        DecodeSAC(topics, valueStr),
 				},
 			}
 			records = append(records, r)
@@ -1022,17 +1180,10 @@ func ExtractEventsFromLedgerCloseMetaPooled(lcm *xdr.LedgerCloseMeta) []*Record 
 	for txIdx := 0; txIdx < txCount; txIdx++ {
 		txHash := arena.FormatTxHash(lcm.TransactionHash(txIdx))
 		meta := lcm.TxApplyProcessing(txIdx)
+		events := collectMetaEvents(meta)
 
-		var events []xdr.ContractEvent
-		if meta.V == 3 && meta.V3 != nil && meta.V3.SorobanMeta != nil {
-			events = meta.V3.SorobanMeta.Events
-		} else if meta.V == 4 && meta.V4 != nil {
-			for _, ce := range meta.V4.Events {
-				events = append(events, ce.Event)
-			}
-		}
-
-		for evtIdx, evt := range events {
+		for evtIdx, item := range events {
+			evt := item.event
 			var contractID string
 			if evt.ContractId != nil {
 				if id, err := strkey.Encode(strkey.VersionByteContract, evt.ContractId[:]); err == nil {
@@ -1080,13 +1231,16 @@ func ExtractEventsFromLedgerCloseMetaPooled(lcm *xdr.LedgerCloseMeta) []*Record 
 			r.Time = closeTime
 			r.Kind = KindEvent
 			r.Event.Type = eventType
+			r.Event.Stage = item.stage
+			r.Event.Source = item.source
 			r.Event.ContractID = contractID
 			r.Event.TxHash = txHash
 			r.Event.TxIndex = uint32(txIdx)
-			r.Event.OpIndex = 0
+			r.Event.OpIndex = item.opIndex
 			r.Event.EventIndex = uint32(evtIdx)
 			r.Event.TopicXDR = topics
 			r.Event.ValueXDR = valueStr
+			r.Event.SAC = DecodeSAC(topics, valueStr)
 
 			records = append(records, r)
 		}
@@ -1126,17 +1280,10 @@ func ExtractEventsFromLedgerCloseMetaStandard(lcm *xdr.LedgerCloseMeta) []Record
 		txHashBytes := lcm.TransactionHash(txIdx)
 		txHash := hex.EncodeToString(txHashBytes[:])
 		meta := lcm.TxApplyProcessing(txIdx)
+		events := collectMetaEvents(meta)
 
-		var events []xdr.ContractEvent
-		if meta.V == 3 && meta.V3 != nil && meta.V3.SorobanMeta != nil {
-			events = meta.V3.SorobanMeta.Events
-		} else if meta.V == 4 && meta.V4 != nil {
-			for _, ce := range meta.V4.Events {
-				events = append(events, ce.Event)
-			}
-		}
-
-		for evtIdx, evt := range events {
+		for evtIdx, item := range events {
+			evt := item.event
 			var contractID string
 			if evt.ContractId != nil {
 				if id, err := strkey.Encode(strkey.VersionByteContract, evt.ContractId[:]); err == nil {
@@ -1180,13 +1327,16 @@ func ExtractEventsFromLedgerCloseMetaStandard(lcm *xdr.LedgerCloseMeta) []Record
 				Kind:     KindEvent,
 				Event: &Event{
 					Type:       eventType,
+					Stage:      item.stage,
+					Source:     item.source,
 					ContractID: contractID,
 					TxHash:     txHash,
 					TxIndex:    uint32(txIdx),
-					OpIndex:    0,
+					OpIndex:    item.opIndex,
 					EventIndex: uint32(evtIdx),
 					TopicXDR:   topics,
 					ValueXDR:   valueStr,
+					SAC:        DecodeSAC(topics, valueStr),
 				},
 			}
 			records = append(records, r)
