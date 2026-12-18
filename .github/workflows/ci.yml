@@ -88,7 +88,7 @@ jobs:
   test:
     name: Test
     runs-on: ubuntu-latest
-    timeout-hours: 4
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v7
 
@@ -165,8 +165,8 @@ jobs:
             echo "::error::prism version printed only dev; build metadata is missing"
             exit 1
           fi
-          echo "$version_out" | grep -q '"commit"' \
-            || { echo "::error::prism version --json is missing the commit key"; exit 1; }
+          echo "$version_out" | grep -q 'go-stellar-sdk' \
+            || { echo "::error::prism version did not report the go-stellar-sdk version"; exit 1; }
           ./prism version --json | grep -q '"commit"' \
             || { echo "::error::prism version --json is missing the commit key"; exit 1; }
 

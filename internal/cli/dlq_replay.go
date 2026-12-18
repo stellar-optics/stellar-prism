@@ -20,16 +20,16 @@ import (
 
 // dlqReplayFlags holds options specific to the `prism dlq replay` command.
 type dlqReplayFlags struct {
-	file        string
-	dir         string
-	asJSON      bool
-	raw         bool
-	dryRun      bool
-	delete      bool
-	stage       string
-	since       string
-	recordID    string
-	sinks       sinkFlags
+	file     string
+	dir      string
+	asJSON   bool
+	raw      bool
+	dryRun   bool
+	delete   bool
+	stage    string
+	since    string
+	recordID string
+	sinks    sinkFlags
 }
 
 // newDLQReplayCmd builds the `prism dlq replay` command.
