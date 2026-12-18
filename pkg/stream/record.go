@@ -376,6 +376,10 @@ type StorageChange struct {
 	LiveUntilLedger uint32
 	RemainingTTL    uint32
 	TTLWarning      bool
+	// TTLWarningThreshold is the remaining-ledger threshold that was
+	// applied to this TTL record. It is 0 for non-TTL records and for TTL
+	// records without an entry.
+	TTLWarningThreshold uint32
 }
 
 // WASMEvent is a WASM upload or contract deployment derived from a successful

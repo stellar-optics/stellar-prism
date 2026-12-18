@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- `prism storage` and `prism contracts` accept `--ttl-warning-ledgers`, which
+  takes a ledger count or a duration such as `7d` (converted at 5 seconds per
+  ledger). `--ttl-warning-persistent-ledgers` and
+  `--ttl-warning-temporary-ledgers` set separate thresholds for persistent and
+  temporary entries. The default stays 1000 ledgers. TTL records now include
+  `ttlWarningThreshold` so consumers can see which threshold flagged them.
+
 ### Security
 
 - `--metrics-port` now binds `127.0.0.1` by default, matching `--pprof-port`

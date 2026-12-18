@@ -613,6 +613,9 @@ Default `--page-size`: **100**.
 | `--change` | strings | — | change type to include: created, updated, removed or restored (default: all) |
 | `--contract` | strings | — | contract ID to watch; repeatable |
 | `--entry` | strings | — | entry type to include: contract_data, contract_code or ttl (default: all) |
+| `--ttl-warning-ledgers` | string | `1000` | remaining TTL threshold for warnings: ledger count or duration such as `7d` (5s per ledger; `0` disables) |
+| `--ttl-warning-persistent-ledgers` | string | — | remaining TTL threshold for persistent entries; overrides `--ttl-warning-ledgers` |
+| `--ttl-warning-temporary-ledgers` | string | — | remaining TTL threshold for temporary entries; overrides `--ttl-warning-ledgers` |
 
 ```console
 prism storage --follow
@@ -635,6 +638,9 @@ Default `--page-size`: **100**.
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--network-passphrase` | string | `"Test SDF Network ; September 2015"` | network passphrase for contract ID derivation |
+| `--ttl-warning-ledgers` | string | `1000` | remaining TTL threshold for warnings: ledger count or duration such as `7d` (5s per ledger; `0` disables) |
+| `--ttl-warning-persistent-ledgers` | string | — | remaining TTL threshold for persistent entries; overrides `--ttl-warning-ledgers` |
+| `--ttl-warning-temporary-ledgers` | string | — | remaining TTL threshold for temporary entries; overrides `--ttl-warning-ledgers` |
 | `--watch` | strings | — | contract ID to watch; repeatable |
 
 ```console
