@@ -442,6 +442,7 @@ Accepted by `events`, `serve`, `transactions`, `ledgers`, `operations`,
 | `sink-nats-file` | `PRISM_SINK_NATS_FILE` | all streaming commands |
 | `sink-parquet-dir` | `PRISM_SINK_PARQUET_DIR` | all streaming commands |
 | `sink-pubsub-topic` | `PRISM_SINK_PUBSUB_TOPIC` | all streaming commands |
+| `pubsub-ordering` | `PRISM_PUBSUB_ORDERING` | all streaming commands |
 | `sink-region` | `PRISM_SINK_REGION` | all streaming commands |
 | `sink-sns-topic` | `PRISM_SINK_SNS_TOPIC` | all streaming commands |
 | `sink-sqs-queue` | `PRISM_SINK_SQS_QUEUE` | all streaming commands |

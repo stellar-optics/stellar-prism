@@ -378,6 +378,7 @@ sink failure stops the stream rather than dropping records.
 | `--sink-zmq` | string | — | ZeroMQ PUB endpoint |
 | `--zmq-topic` | string | `"stellar.events.{{.ContractID}}"` | ZeroMQ topic template using .ContractID, .Topic0, .ID or .Ledger |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--pubsub-ordering` | string | `"contract"` | Pub/Sub message ordering key mode: `"contract"` (order event records by contract ID; leave non-event records unordered) or `"none"` (disable ordering keys) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |

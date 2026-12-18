@@ -118,12 +118,34 @@ type Record struct {
 	Simulation *Simulation
 }
 
+// EventStage constants identify the CAP-67 transaction lifecycle stage of a
+// transaction-level event.
+const (
+	EventStageBeforeAllTxs = "before_all_txs"
+	EventStageAfterTx      = "after_tx"
+	EventStageAfterAllTxs  = "after_all_txs"
+)
+
+// EventSource constants identify whether an event originated from a Soroban
+// contract invocation or a classic Stellar operation.
+const (
+	EventSourceContract = "contract"
+	EventSourceClassic  = "classic"
+)
+
 // Event is a Soroban event as delivered by RPC. The XDR fields are kept in
 // their base64 form so sinks can re-decode them; SAC holds a decoded view when
 // the event matches a built-in Stellar Asset Contract token event.
 type Event struct {
 	// Type is "contract", "system" or "diagnostic".
 	Type string
+	// Stage is the CAP-67 transaction event stage ("before_all_txs",
+	// "after_tx" or "after_all_txs") for transaction-level events such as fee
+	// charges and refunds, or empty for operation-level events.
+	Stage string
+	// Source is "contract" or "classic" when the event's origin can be
+	// determined, or empty otherwise.
+	Source string
 	// ContractID is the strkey contract address that emitted the event.
 	ContractID string `json:"id"`
 	// TxHash is the hex hash of the emitting transaction.
@@ -274,6 +296,10 @@ type FeeStats struct {
 	// SurgeReason names the trigger: SurgeReasonCapacity,
 	// SurgeReasonFee, or both joined with "+". Empty when not surging.
 	SurgeReason string `json:"surgeReason,omitempty"`
+	// Truncated is true when transaction pagination for the ledger stopped
+	// before all transactions could be read, so the derived statistics cover
+	// only a prefix of the ledger.
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 // Surge pricing triggers reported in FeeStats.SurgeReason.

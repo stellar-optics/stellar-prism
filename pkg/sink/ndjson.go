@@ -64,6 +64,8 @@ type eventLine struct {
 	Time             string            `json:"time,omitempty"`
 	Schema           string            `json:"schema,omitempty"`
 	Type             string            `json:"type,omitempty"`
+	Stage            string            `json:"stage,omitempty"`
+	Source           string            `json:"source,omitempty"`
 	ContractID       string            `json:"contract,omitempty"`
 	TxHash           string            `json:"tx,omitempty"`
 	TxIndex          uint32            `json:"txIndex"`
@@ -315,6 +317,8 @@ func (n *NDJSON) document(r stream.Record) (any, error) {
 			line.TxIndex = r.Event.TxIndex
 			line.OpIndex = r.Event.OpIndex
 			line.Type = r.Event.Type
+			line.Stage = r.Event.Stage
+			line.Source = r.Event.Source
 			line.ContractID = r.Event.ContractID
 			line.TxHash = r.Event.TxHash
 			line.CallDepth = r.Event.CallDepth
