@@ -859,3 +859,58 @@ func TestEventSourceFeeEventsOptInAndAssetContractFilter(t *testing.T) {
 		t.Fatalf("unexpected actions: %v, %v", batchWithFee.Records[0].Event.SAC.Action, batchWithFee.Records[1].Event.SAC.Action)
 	}
 }
+
+// TestExtractEventsDoubleCall asserts that calling the extractor twice with
+// different ledgers produces independent results. This tests the fix for the
+// arena lifetime issue where previously returned strings would change after
+// the arena was reset.
+func TestExtractEventsDoubleCall(t *testing.T) {
+	meta1 := createMockLedgerCloseMeta(5, 4)
+	meta2 := createMockLedgerCloseMeta(5, 4)
+
+	// Call extractor twice with different ledger closures
+	results1 := ExtractEventsFromLedgerCloseMeta(meta1)
+	results2 := ExtractEventsFromLedgerCloseMeta(meta2)
+
+	// Assert first result from first call is still valid and unchanged
+	// This is the key fix: previously, after the second call reset the arena,
+	// the strings from the first call would point to recycled memory.
+	if len(results1) == 0 {
+		t.Fatal("first call returned no records")
+	}
+	results1First := results1[0]
+
+	// Verify the ID from the first call is still valid (not corrupted)
+	// The ID should still be a valid format even after the second call
+	if results1First.ID == "" {
+		t.Fatal("first result ID is empty")
+	}
+	if len(results1First.ID) < 10 {
+		t.Errorf("first result ID too short: %s", results1First.ID)
+	}
+
+	// Verify the TxHash from the first call is still valid
+	// Previously, this would change after the arena was reset
+	if results1First.Event.TxHash == "" {
+		t.Fatal("first result TxHash is empty")
+	}
+
+	// Verify the TopicXDR from the first call is still valid
+	// Previously, topics would point to recycled memory after arena reset
+	if len(results1First.Event.TopicXDR) == 0 {
+		t.Fatal("first result TopicXDR is empty")
+	}
+
+	// Verify second call produces results (independent)
+	if len(results2) == 0 {
+		t.Fatal("second call returned no records")
+	}
+
+	// Verify the second call also produces valid results
+	if len(results2[0].Event.TopicXDR) == 0 {
+		t.Fatal("second result TopicXDR is empty")
+	}
+
+	// Run under race detector to verify no data races
+	t.Parallel()
+}

@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unsafe"
 
 	protocol "github.com/stellar/go-stellar-sdk/protocols/rpc"
 	"github.com/stellar/go-stellar-sdk/strkey"
@@ -160,6 +159,24 @@ func NewEventSource(client rpc.Client, q EventQuery) (*EventSource, error) {
 // Name implements Source.
 func (s *EventSource) Name() string { return "events" }
 
+// RetainsLedger reports whether the underlying client (when backed by an RPC
+// failover pool) still has at least one healthy endpoint retaining ledger.
+func (s *EventSource) RetainsLedger(ledger uint32) bool {
+	if checker, ok := s.client.(retentionChecker); ok {
+		return checker.RetainsLedger(ledger)
+	}
+	return false
+}
+
+// EndpointStatuses returns per-endpoint pool telemetry when the underlying
+// client is a failover pool, or nil for a single-endpoint client.
+func (s *EventSource) EndpointStatuses() []rpc.EndpointStatus {
+	if p, ok := s.client.(interface{ Status() []rpc.EndpointStatus }); ok {
+		return p.Status()
+	}
+	return nil
+}
+
 // Rewind implements Rewinder, repositioning a fresh fetch at ledger.
 func (s *EventSource) Rewind(ledger uint32) { s.query.StartLedger = ledger }
 
@@ -188,6 +205,30 @@ func (s *EventSource) Fetch(ctx context.Context, cursor string) (Batch, error) {
 		}
 	}
 	groups := splitContractIDs(ids)
+	reqs := make([]protocol.GetEventsRequest, len(groups))
+	for i, group := range groups {
+		req, err := s.buildGroupRequest(cursor, group)
+		if err != nil {
+			return Batch{}, err
+		}
+		reqs[i] = req
+	}
+
+	var resps []protocol.GetEventsResponse
+	if len(reqs) == 1 {
+		resp, err := s.client.GetEvents(ctx, reqs[0])
+		if err != nil {
+			return Batch{}, err
+		}
+		resps = []protocol.GetEventsResponse{resp}
+	} else {
+		var err error
+		resps, err = s.client.GetEventsBatch(ctx, reqs)
+		if err != nil {
+			return Batch{}, err
+		}
+	}
+
 	initialCapacity := int(s.query.PageLimit)
 	if s.query.PageLimit > DefaultPageLimit {
 		initialCapacity = DefaultPageLimit
@@ -195,32 +236,56 @@ func (s *EventSource) Fetch(ctx context.Context, cursor string) (Batch, error) {
 	merged := Batch{Records: getRecordBuffer(initialCapacity)}
 	seen := getEventIDSet()
 	defer putEventIDSet(seen)
-	for _, group := range groups {
-		batch, err := s.fetchGroup(ctx, cursor, group)
-		if err != nil {
-			putRecordBuffer(merged.Records)
-			return Batch{}, err
+
+	var minFullCursor string
+	var maxCursor string
+	for _, resp := range resps {
+		if resp.LatestLedger > merged.Latest {
+			merged.Latest = resp.LatestLedger
+			merged.LatestCloseTime = unixCloseTime(resp.LatestLedgerCloseTime)
 		}
-		if batch.Latest > merged.Latest {
-			merged.Latest = batch.Latest
-			merged.LatestCloseTime = batch.LatestCloseTime
+		if merged.Oldest == 0 || (resp.OldestLedger > 0 && resp.OldestLedger < merged.Oldest) {
+			merged.Oldest = resp.OldestLedger
 		}
-		if merged.Oldest == 0 || (batch.Oldest > 0 && batch.Oldest < merged.Oldest) {
-			merged.Oldest = batch.Oldest
+		groupFull := uint(len(resp.Events)) >= s.query.PageLimit
+		merged.Full = merged.Full || groupFull
+		groupCursor := resp.Cursor
+		if groupCursor == "" && len(resp.Events) > 0 {
+			groupCursor = resp.Events[len(resp.Events)-1].ID
 		}
-		merged.Full = merged.Full || batch.Full
-		for _, record := range batch.Records {
-			if _, ok := seen[record.ID]; ok {
+		if groupFull && groupCursor != "" && (minFullCursor == "" || groupCursor < minFullCursor) {
+			minFullCursor = groupCursor
+		}
+		if groupCursor != "" && (maxCursor == "" || groupCursor > maxCursor) {
+			maxCursor = groupCursor
+		}
+		for _, e := range resp.Events {
+			if _, ok := seen[e.ID]; ok {
 				continue
 			}
-			seen[record.ID] = struct{}{}
-			merged.Records = append(merged.Records, record)
-		}
-		if batch.NextCursor != "" && (merged.NextCursor == "" || batch.NextCursor < merged.NextCursor) {
-			merged.NextCursor = batch.NextCursor
+			seen[e.ID] = struct{}{}
+			rec := eventRecord(e)
+			if !s.query.IncludeFeeEvents && IsFeeEvent(rec.Event) {
+				continue
+			}
+			merged.Records = append(merged.Records, rec)
 		}
 	}
+
 	sort.Slice(merged.Records, func(i, j int) bool { return merged.Records[i].ID < merged.Records[j].ID })
+
+	if len(groups) > 1 && merged.Full && minFullCursor != "" {
+		// Truncate records beyond the earliest full group's cursor so the
+		// tailer's high-water mark never jumps ahead of events that a fuller
+		// group has not yet returned.
+		cutoff := sort.Search(len(merged.Records), func(i int) bool {
+			return merged.Records[i].ID > minFullCursor
+		})
+		merged.Records = merged.Records[:cutoff]
+		merged.NextCursor = minFullCursor
+	} else if maxCursor != "" {
+		merged.NextCursor = maxCursor
+	}
 	if merged.NextCursor == "" {
 		merged.NextCursor = cursor
 	}
@@ -247,7 +312,7 @@ func splitContractIDs(ids []string) [][]string {
 	return groups
 }
 
-func (s *EventSource) fetchGroup(ctx context.Context, cursor string, contractIDs []string) (Batch, error) {
+func (s *EventSource) buildGroupRequest(cursor string, contractIDs []string) (protocol.GetEventsRequest, error) {
 	req := protocol.GetEventsRequest{
 		Filters: s.filters(contractIDs),
 		Pagination: &protocol.PaginationOptions{
@@ -260,32 +325,11 @@ func (s *EventSource) fetchGroup(ctx context.Context, cursor string, contractIDs
 	} else {
 		parsed, err := protocol.ParseCursor(cursor)
 		if err != nil {
-			return Batch{}, rpc.Permanent(fmt.Errorf("invalid cursor %q: %w", cursor, err))
+			return protocol.GetEventsRequest{}, rpc.Permanent(fmt.Errorf("invalid cursor %q: %w", cursor, err))
 		}
 		req.Pagination.Cursor = &parsed
 	}
-
-	resp, err := s.client.GetEvents(ctx, req)
-	if err != nil {
-		return Batch{}, err
-	}
-
-	batch := Batch{
-		Records:         make([]Record, 0, len(resp.Events)),
-		NextCursor:      resp.Cursor,
-		Latest:          resp.LatestLedger,
-		LatestCloseTime: unixCloseTime(resp.LatestLedgerCloseTime),
-		Oldest:          resp.OldestLedger,
-		Full:            uint(len(resp.Events)) >= s.query.PageLimit,
-	}
-	for _, e := range resp.Events {
-		rec := eventRecord(e)
-		if !s.query.IncludeFeeEvents && IsFeeEvent(rec.Event) {
-			continue
-		}
-		batch.Records = append(batch.Records, rec)
-	}
-	return batch, nil
+	return req, nil
 }
 
 // AssetContractID resolves a Stellar asset specification ("native" or
@@ -938,8 +982,9 @@ func (a *EventPageArena) Reset() {
 	a.buf = a.buf[:0]
 }
 
-// EncodeScValBase64 encodes an ScVal into base64 directly inside the arena buffer,
-// returning a zero-copy string reference.
+// EncodeScValBase64 encodes an ScVal into base64 and returns an independent
+// copy whose lifetime is not tied to the arena. The caller must not keep
+// the returned string beyond the function that used the arena.
 func (a *EventPageArena) EncodeScValBase64(val xdr.EncoderTo) (string, error) {
 	if val == nil {
 		return "", nil
@@ -961,10 +1006,14 @@ func (a *EventPageArena) EncodeScValBase64(val xdr.EncoderTo) (string, error) {
 	}
 	a.buf = a.buf[:start+encLen]
 	base64.StdEncoding.Encode(a.buf[start:], raw)
-	return unsafe.String(&a.buf[start], encLen), nil
+	// Return a copy of the string data that is not tied to the arena buffer.
+	s := string(a.buf[start : start+encLen])
+	return s, nil
 }
 
-// FormatID formats a record ID directly into the arena buffer.
+// FormatID formats a record ID directly into the arena buffer and returns an
+// independent copy. The caller must not keep the returned string beyond the
+// function that used the arena.
 func (a *EventPageArena) FormatID(seq uint32, txIdx, evtIdx int) string {
 	start := len(a.buf)
 	needed := 24 // "0001234567-000000-000000"
@@ -974,10 +1023,14 @@ func (a *EventPageArena) FormatID(seq uint32, txIdx, evtIdx int) string {
 	}
 	formatted := fmt.Sprintf("%010d-%06d-%06d", seq, txIdx, evtIdx)
 	a.buf = append(a.buf, formatted...)
-	return unsafe.String(&a.buf[start], len(formatted))
+	// Return a copy of the string data that is not tied to the arena buffer.
+	s := string(a.buf[start : start+len(formatted)])
+	return s
 }
 
-// FormatTxHash formats a transaction hash hex directly into the arena buffer.
+// FormatTxHash formats a transaction hash hex directly into the arena buffer and
+// returns an independent copy. The caller must not keep the returned string
+// beyond the function that used the arena.
 func (a *EventPageArena) FormatTxHash(h xdr.Hash) string {
 	start := len(a.buf)
 	needed := hex.EncodedLen(len(h))
@@ -988,22 +1041,24 @@ func (a *EventPageArena) FormatTxHash(h xdr.Hash) string {
 	curLen := len(a.buf)
 	a.buf = a.buf[:curLen+needed]
 	hex.Encode(a.buf[curLen:], h[:])
-	return unsafe.String(&a.buf[start], needed)
+	// Return a copy of the string data that is not tied to the arena buffer.
+	s := string(a.buf[start : start+needed])
+	return s
 }
 
-// EncodeScValBase64ZeroCopy serializes an ScVal to base64 using pooled buffers
-// and zero-copy byte-to-string slicing where lifetime is bounded by page processing.
+// EncodeScValBase64ZeroCopy serializes an ScVal to base64 with proper allocation.
+// It returns an independently-owned string so the caller is not tied to the arena lifetime.
+// This function always allocates new memory and should be used when the caller
+// needs strings that outlive the arena scope.
 func EncodeScValBase64ZeroCopy(val *xdr.ScVal) (string, error) {
 	if val == nil {
 		return "", nil
 	}
-	arena, ok := eventPageArenaPool.Get().(*EventPageArena)
-	if !ok {
-		arena = NewEventPageArena()
+	s, err := xdr.MarshalBase64(val)
+	if err != nil {
+		return "", err
 	}
-	arena.Reset()
-	defer eventPageArenaPool.Put(arena)
-	return arena.EncodeScValBase64(val)
+	return s, nil
 }
 
 type extractedMetaEvent struct {

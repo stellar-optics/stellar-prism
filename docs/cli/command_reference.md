@@ -1007,7 +1007,9 @@ use the replacement shown.
 
 | Help text says | Use instead |
 |---|---|
-| `prism --timescale-dsn ...` (root examples) | no TimescaleDB flag is registered; use `--pg-dsn` for cursors, or a Kafka/webhook sink into your database |
 | `prism audit --from-line 1 ...` | no such flag; filter the input first, e.g. `tail -n +2 events.ndjson \| prism audit` |
 
 `--parquet-dir` is a real alias for `--sink-parquet-dir`; both are accepted.
+TimescaleDB/PostgreSQL row ingestion is configured via `--timescale-dsn` (or
+`PRISM_TIMESCALE_DSN`), `--timescale-table`, `--timescale-batch-size`, and
+`--timescale-flush-interval` on every streaming command.

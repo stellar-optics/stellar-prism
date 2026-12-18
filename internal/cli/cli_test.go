@@ -360,6 +360,27 @@ func TestVersionCommand(t *testing.T) {
 	}
 }
 
+func TestVersionCommandWithMetadata(t *testing.T) {
+	origVersion, origCommit, origDate := Version, Commit, Date
+	t.Cleanup(func() {
+		Version, Commit, Date = origVersion, origCommit, origDate
+	})
+
+	Version = "v1.2.3"
+	Commit = "abc1234"
+	Date = "2026-01-02T03:04:05Z"
+
+	stdout, _, err := run(t, "version")
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	for _, want := range []string{"prism v1.2.3", "commit: abc1234", "commit time: 2026-01-02T03:04:05Z"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("version output missing %q:\n%s", want, stdout)
+		}
+	}
+}
+
 func TestBareInvocationPrintsHelp(t *testing.T) {
 	stdout, _, err := run(t)
 	if err != nil {

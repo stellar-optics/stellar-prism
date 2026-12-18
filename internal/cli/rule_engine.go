@@ -2,7 +2,9 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -182,4 +184,153 @@ func (e *ruleEngine) Close() error {
 		return fmt.Errorf("closing alert sinks: %s", strings.Join(errs, "; "))
 	}
 	return nil
+}
+
+// ParseAlertRule parses a CLI --alert-rule specification of the form
+// "name=...,severity=...,expr=..." (with optional "description=...") and
+// compiles its filter expression.
+func ParseAlertRule(spec string) (AlertRule, error) {
+	raw := strings.TrimSpace(spec)
+	if raw == "" {
+		return AlertRule{}, errors.New("alert rule must not be empty")
+	}
+
+	parts := splitAlertRuleFields(raw)
+	var rule AlertRule
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(part, "=")
+		if !ok {
+			return AlertRule{}, fmt.Errorf("invalid alert rule segment %q: want key=value", part)
+		}
+		key := strings.ToLower(strings.TrimSpace(k))
+		val := strings.TrimSpace(v)
+		switch key {
+		case "name":
+			rule.Name = val
+		case "severity":
+			if !isValidAlertSeverity(val) {
+				return AlertRule{}, fmt.Errorf("invalid alert rule severity %q: want info, warning, error, or critical", val)
+			}
+			rule.Severity = strings.ToLower(val)
+		case "expr", "expression":
+			rule.Expression = val
+		case "description", "desc":
+			rule.Description = val
+		default:
+			return AlertRule{}, fmt.Errorf("unknown alert rule key %q (want name, severity, expr, description)", key)
+		}
+	}
+
+	if rule.Name == "" {
+		return AlertRule{}, fmt.Errorf("alert rule %q is missing required key \"name\"", spec)
+	}
+	if rule.Expression == "" {
+		return AlertRule{}, fmt.Errorf("alert rule %q is missing required key \"expr\"", spec)
+	}
+	if rule.Severity == "" {
+		rule.Severity = "info"
+	}
+	f, err := stream.CompileExpression(rule.Expression)
+	if err != nil {
+		return AlertRule{}, fmt.Errorf("compiling alert rule %q: %w", rule.Name, err)
+	}
+	rule.Filter = f
+	return rule, nil
+}
+
+func isValidAlertSeverity(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "info", "warn", "warning", "error", "err", "critical", "crit", "fatal":
+		return true
+	default:
+		return false
+	}
+}
+
+// splitAlertRuleFields splits a comma-separated key=value rule specification
+// while preserving commas inside quotes or inside expression arguments that do
+// not begin a new key=value pair.
+func splitAlertRuleFields(s string) []string {
+	var out []string
+	start := 0
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if quote != 0 {
+			if ch == '\\' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			continue
+		}
+		if ch == ',' && startsKeyValuePair(s[i+1:]) {
+			out = append(out, s[start:i])
+			start = i + 1
+		}
+	}
+	out = append(out, s[start:])
+	return out
+}
+
+func startsKeyValuePair(rest string) bool {
+	rest = strings.TrimLeft(rest, " \t")
+	if rest == "" {
+		return false
+	}
+	i := 0
+	for i < len(rest) {
+		c := rest[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (i > 0 && ((c >= '0' && c <= '9') || c == '-')) {
+			i++
+			continue
+		}
+		break
+	}
+	if i == 0 || i >= len(rest) || rest[i] != '=' {
+		return false
+	}
+	// Do not mistake '==' in an expression for a key=value assignment.
+	if i+1 < len(rest) && rest[i+1] == '=' {
+		return false
+	}
+	return true
+}
+
+// alertEvalSink wraps a stream.Sink, evaluating alert rules on every emitted
+// record and draining alert dispatchers when closed.
+type alertEvalSink struct {
+	next   stream.Sink
+	engine *ruleEngine
+}
+
+func (a *alertEvalSink) Emit(r stream.Record) error {
+	if err := a.next.Emit(r); err != nil {
+		return err
+	}
+	a.engine.EvaluateAndAlert(context.Background(), r)
+	return nil
+}
+
+func (a *alertEvalSink) Flush() error {
+	return a.next.Flush()
+}
+
+func (a *alertEvalSink) Close() error {
+	var errs []error
+	if closer, ok := a.next.(io.Closer); ok {
+		errs = append(errs, closer.Close())
+	}
+	errs = append(errs, a.engine.Close())
+	return errors.Join(errs...)
 }

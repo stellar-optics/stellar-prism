@@ -299,40 +299,57 @@ func checkBuildInfo() checkResult {
 
 func checkRPCConnectivity(ctx context.Context, g *globalFlags) []checkResult {
 	urls := rpc.ResolveURLs(g.rpcURLs)
-	var results []checkResult
+	maxLag := g.rpcMaxLag
+	if maxLag == 0 {
+		maxLag = rpc.DefaultPoolMaxLag
+	}
+
+	type probedEndpoint struct {
+		url                string
+		title              string
+		constructErr       error
+		networkMismatch    string
+		healthStatus       string
+		latestLedger       uint32
+		oldestLedger       uint32
+		protocolVersion    int
+		rpcVersion         string
+		captiveCoreVersion string
+		isHealthy          bool
+	}
+
+	probed := make([]probedEndpoint, 0, len(urls))
+	var bestLatest uint32
 
 	for _, endpoint := range urls {
-		title := fmt.Sprintf("RPC Node (%s)", endpoint)
+		pe := probedEndpoint{
+			url:       endpoint,
+			title:     fmt.Sprintf("RPC Node (%s)", endpoint),
+			isHealthy: true,
+		}
 
 		probeCtx, cancel := context.WithTimeout(ctx, g.timeout)
 		client, err := newClient([]string{endpoint}, g.timeout)
 		if err != nil {
 			cancel()
-			results = append(results, checkResult{
-				status:  statusFailure,
-				title:   title,
-				message: fmt.Sprintf("failed to construct client: %v", err),
-			})
+			pe.constructErr = err
+			pe.isHealthy = false
+			probed = append(probed, pe)
 			continue
 		}
-
-		var healthStatus string
-		var latestLedger uint32
-		var protocolVersion int
-		var reportedNetwork string
-		isHealthy := true
 
 		// Probe getHealth
 		if hc, ok := client.(rpc.HealthClient); ok {
 			hResp, hErr := hc.GetHealth(probeCtx)
 			if hErr != nil {
-				isHealthy = false
-				healthStatus = fmt.Sprintf("unhealthy (%v)", hErr)
+				pe.isHealthy = false
+				pe.healthStatus = fmt.Sprintf("unhealthy (%v)", hErr)
 			} else {
-				healthStatus = hResp.Status
-				latestLedger = hResp.LatestLedger
+				pe.healthStatus = hResp.Status
+				pe.latestLedger = hResp.LatestLedger
+				pe.oldestLedger = hResp.OldestLedger
 				if hResp.Status != rpc.HealthStatusHealthy {
-					isHealthy = false
+					pe.isHealthy = false
 				}
 			}
 		}
@@ -341,59 +358,117 @@ func checkRPCConnectivity(ctx context.Context, g *globalFlags) []checkResult {
 		if nc, ok := client.(rpc.NetworkClient); ok {
 			nResp, nErr := nc.GetNetwork(probeCtx)
 			if nErr != nil {
-				if isHealthy {
-					healthStatus += fmt.Sprintf(" (network error: %v)", nErr)
+				if pe.isHealthy {
+					pe.healthStatus += fmt.Sprintf(" (network error: %v)", nErr)
 				}
 			} else {
-				protocolVersion = nResp.ProtocolVersion
-				reportedNetwork = nResp.Passphrase
+				pe.protocolVersion = nResp.ProtocolVersion
 				if !g.skipNetworkCheck {
 					expected, expErr := rpc.ExpectedPassphrase(g.network)
-					if expErr == nil && reportedNetwork != expected {
-						cancel()
-						results = append(results, checkResult{
-							status:  statusFailure,
-							title:   title,
-							message: fmt.Sprintf("network passphrase mismatch: expected %q, got %q", expected, reportedNetwork),
-						})
-						continue
+					if expErr == nil && nResp.Passphrase != expected {
+						pe.networkMismatch = fmt.Sprintf("network passphrase mismatch: expected %q, got %q", expected, nResp.Passphrase)
+						pe.isHealthy = false
 					}
 				}
 			}
 		}
 
-		// If neither HealthClient nor NetworkClient, test GetLatestLedger
-		if latestLedger == 0 {
+		// Probe getVersionInfo
+		if vc, ok := client.(rpc.VersionInfoClient); ok {
+			vResp, vErr := vc.GetVersionInfo(probeCtx)
+			if vErr == nil {
+				pe.rpcVersion = vResp.Version
+				pe.captiveCoreVersion = vResp.CaptiveCoreVersion
+				if pe.protocolVersion == 0 && vResp.ProtocolVersion > 0 {
+					pe.protocolVersion = int(vResp.ProtocolVersion)
+				}
+			}
+		}
+
+		// If neither HealthClient nor NetworkClient populated latestLedger, test GetLatestLedger
+		if pe.latestLedger == 0 && pe.networkMismatch == "" {
 			if lResp, lErr := client.GetLatestLedger(probeCtx); lErr == nil {
-				latestLedger = lResp.Sequence
+				pe.latestLedger = lResp.Sequence
 			}
 		}
 
 		cancel()
 
-		if !isHealthy {
+		if pe.isHealthy && pe.latestLedger > bestLatest {
+			bestLatest = pe.latestLedger
+		}
+		probed = append(probed, pe)
+	}
+
+	results := make([]checkResult, 0, len(probed))
+	for _, pe := range probed {
+		if pe.constructErr != nil {
 			results = append(results, checkResult{
 				status:  statusFailure,
-				title:   title,
-				message: fmt.Sprintf("probe failed: %s", healthStatus),
+				title:   pe.title,
+				message: fmt.Sprintf("failed to construct client: %v", pe.constructErr),
+			})
+			continue
+		}
+		if pe.networkMismatch != "" {
+			results = append(results, checkResult{
+				status:  statusFailure,
+				title:   pe.title,
+				message: pe.networkMismatch,
+			})
+			continue
+		}
+		if !pe.isHealthy {
+			results = append(results, checkResult{
+				status:  statusFailure,
+				title:   pe.title,
+				message: fmt.Sprintf("state: %s, probe failed: %s", rpc.EndpointStateUnhealthy, pe.healthStatus),
 			})
 			continue
 		}
 
-		details := []string{"healthy"}
-		if latestLedger > 0 {
-			details = append(details, fmt.Sprintf("latest ledger: %d", latestLedger))
+		var lag uint32
+		if bestLatest > pe.latestLedger && pe.latestLedger > 0 {
+			lag = bestLatest - pe.latestLedger
 		}
-		if protocolVersion > 0 {
-			details = append(details, fmt.Sprintf("protocol: %d", protocolVersion))
+		state := rpc.EndpointStateHealthy
+		status := statusSuccess
+		if maxLag > 0 && lag > maxLag {
+			state = rpc.EndpointStateLagging
+			status = statusWarning
+		}
+
+		details := []string{fmt.Sprintf("state: %s", state)}
+		if pe.latestLedger > 0 {
+			details = append(details, fmt.Sprintf("latest ledger: %d", pe.latestLedger))
+		}
+		if pe.oldestLedger > 0 {
+			details = append(details, fmt.Sprintf("oldest ledger: %d", pe.oldestLedger))
+		}
+		if len(probed) > 1 || lag > 0 {
+			details = append(details, fmt.Sprintf("lag: %d", lag))
+		}
+		if pe.rpcVersion != "" {
+			details = append(details, fmt.Sprintf("rpc: %s", pe.rpcVersion))
+		}
+		if pe.captiveCoreVersion != "" {
+			details = append(details, fmt.Sprintf("captive-core: %s", pe.captiveCoreVersion))
+		}
+		if pe.protocolVersion > 0 {
+			details = append(details, fmt.Sprintf("protocol: %d", pe.protocolVersion))
 		}
 		if g.network != "" {
 			details = append(details, fmt.Sprintf("network: %s", g.network))
 		}
 
+		if pe.protocolVersion > int(rpc.SupportedProtocols.Max) {
+			status = statusWarning
+			details = append(details, fmt.Sprintf("warning: protocol %d is newer than supported max %d", pe.protocolVersion, rpc.SupportedProtocols.Max))
+		}
+
 		results = append(results, checkResult{
-			status:  statusSuccess,
-			title:   title,
+			status:  status,
+			title:   pe.title,
 			message: strings.Join(details, ", "),
 		})
 	}

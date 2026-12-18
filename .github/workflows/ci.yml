@@ -72,6 +72,29 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+  static-build:
+    name: Static and cross-arch build (CGO_ENABLED=0)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Build all packages without cgo
+        env:
+          CGO_ENABLED: "0"
+        run: go build ./...
+
+      - name: Cross-compile linux/arm64 binary without cgo
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: arm64
+        run: go build -o /dev/null ./cmd/prism
+
   # Cross-compile checks for macOS and Windows
   build-macos:
     name: Build and vet (macOS)
