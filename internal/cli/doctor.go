@@ -178,6 +178,10 @@ It exits 0 if all required checks pass, or 1 if any critical checks fail.`,
 			var results []checkResult
 			hasCriticalFailures := false
 
+			// 0. Build identity: the same metadata `prism version` prints,
+			// so a doctor report says exactly which binary is running.
+			results = append(results, checkBuildInfo())
+
 			// 1. RPC Connectivity Checks
 			rpcResults := checkRPCConnectivity(ctx, g)
 			for _, r := range rpcResults {
@@ -264,6 +268,33 @@ func doctorSecretValues(df doctorFlags, g *globalFlags) []string {
 		add(raw)
 	}
 	return out
+}
+
+// checkBuildInfo reports the running binary's version, commit, Go version and
+// SDK module versions.
+func checkBuildInfo() checkResult {
+	info := currentBuildInfo()
+	details := []string{"version " + info.Version}
+	if info.Commit != "" {
+		details = append(details, "commit "+info.Commit)
+	}
+	if info.Modified {
+		details = append(details, "modified")
+	}
+	if info.GoVersion != "" {
+		details = append(details, "go "+info.GoVersion)
+	}
+	if info.StellarGoSDK != "" {
+		details = append(details, "go-stellar-sdk "+info.StellarGoSDK)
+	}
+	if info.StellarXDRLens != "" {
+		details = append(details, "stellar-xdr-lens "+info.StellarXDRLens)
+	}
+	return checkResult{
+		status:  statusSuccess,
+		title:   "Build",
+		message: strings.Join(details, ", "),
+	}
 }
 
 func checkRPCConnectivity(ctx context.Context, g *globalFlags) []checkResult {

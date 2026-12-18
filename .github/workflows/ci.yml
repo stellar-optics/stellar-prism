@@ -137,7 +137,16 @@ jobs:
       - name: help and version
         run: |
           ./prism --help > /dev/null
-          ./prism version > /dev/null
+          version_out="$(./prism version)"
+          echo "$version_out"
+          if [ "$(echo "$version_out" | tr -d '[:space:]')" = "dev" ]; then
+            echo "::error::prism version printed only dev; build metadata is missing"
+            exit 1
+          fi
+          echo "$version_out" | grep -q 'go-stellar-sdk' \
+            || { echo "::error::prism version did not report the go-stellar-sdk version"; exit 1; }
+          ./prism version --json | grep -q '"commit"' \
+            || { echo "::error::prism version --json is missing the commit key"; exit 1; }
 
       - name: every advertised command exists
         run: |

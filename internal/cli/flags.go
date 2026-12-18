@@ -59,6 +59,8 @@ func (s *streamFlags) registerStateFlags(cmd *cobra.Command, before map[string]b
 		`checkpoint mode: "record" (per record), "page" (per page, default), or "+
 			"ledger" (per ledger). Affects how the state file position is persisted and`+
 			`interpreted on resume`)
+	cmd.Flags().DurationVar(&s.checkpointInterval, "checkpoint-interval", stream.DefaultCheckpointInterval,
+		"flush and checkpoint emitted progress at least this often when no page boundary arrives")
 
 	s.state.operational = map[string]bool{}
 	cmd.Flags().VisitAll(func(f *pflag.Flag) {

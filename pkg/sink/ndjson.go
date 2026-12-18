@@ -263,6 +263,10 @@ func (n *NDJSON) Emit(r stream.Record) error {
 	return n.Flush()
 }
 
+// ImmediateCheckpoint reports that Emit flushes each record before it
+// returns, so the tailer may checkpoint immediately.
+func (n *NDJSON) ImmediateCheckpoint() bool { return true }
+
 // EmitBatch implements stream.BatchSink, writing a whole batch before a
 // single flush.
 func (n *NDJSON) EmitBatch(records []stream.Record) error {

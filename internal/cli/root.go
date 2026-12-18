@@ -15,15 +15,18 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"runtime/debug"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/stellar-optics/stellar-prism/pkg/buildinfo"
 	"github.com/stellar-optics/stellar-prism/pkg/rpc"
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
 )
@@ -32,6 +35,17 @@ import (
 //
 //	go build -ldflags "-X github.com/stellar-optics/stellar-prism/internal/cli.Version=v0.1.0"
 var Version = "dev"
+
+// readBuildInfo is the seam tests use to substitute a synthetic build info
+// record, so the version command can be checked without a real binary build.
+var readBuildInfo = debug.ReadBuildInfo
+
+// currentBuildInfo returns the build metadata of the running binary. The
+// Version variable set through -ldflags takes precedence.
+func currentBuildInfo() buildinfo.Info {
+	bi, ok := readBuildInfo()
+	return buildinfo.FromDebug(bi, ok, Version)
+}
 
 // newClient constructs the RPC client used by every command.
 //
@@ -420,15 +434,44 @@ redacted before anything is written.`,
 }
 
 func newVersionCmd(stdout io.Writer) *cobra.Command {
-	return &cobra.Command{
+	var asJSON bool
+	cmd := &cobra.Command{
 		Use:   "version",
-		Short: "Print the prism version",
+		Short: "Print the prism version and build metadata",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			_, err := fmt.Fprintln(stdout, Version)
-			return err
+			info := currentBuildInfo()
+			if asJSON {
+				enc := json.NewEncoder(stdout)
+				enc.SetEscapeHTML(false)
+				return enc.Encode(info)
+			}
+			fmt.Fprintf(stdout, "prism %s\n", info.Version)
+			commit := info.Commit
+			if commit == "" {
+				commit = "unknown"
+			}
+			fmt.Fprintf(stdout, "commit: %s\n", commit)
+			if info.CommitTime != "" {
+				fmt.Fprintf(stdout, "commit time: %s\n", info.CommitTime)
+			}
+			if info.Modified {
+				fmt.Fprintln(stdout, "modified: true")
+			}
+			if info.GoVersion != "" {
+				fmt.Fprintf(stdout, "go: %s\n", info.GoVersion)
+			}
+			if info.StellarGoSDK != "" {
+				fmt.Fprintf(stdout, "go-stellar-sdk: %s\n", info.StellarGoSDK)
+			}
+			if info.StellarXDRLens != "" {
+				fmt.Fprintf(stdout, "stellar-xdr-lens: %s\n", info.StellarXDRLens)
+			}
+			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print build metadata as JSON")
+	return cmd
 }
 
 // ExitCode maps an error to a process exit code, and reports whether it

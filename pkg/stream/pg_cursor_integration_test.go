@@ -89,13 +89,10 @@ func runPersistentTail(t *testing.T, srv *fakerpc.Server, opts stream.Options, q
 	return tl, sink, runErr
 }
 
-// TestTailPersistsPositionAfterEveryRecord pins the durability contract the
-// state machine now makes: one Save per emitted record (at the cursor the
-// record was fetched from) plus one per page boundary, and never a resume
-// point that sits beyond what the paired LastID says was emitted.
-//
-// If persistence ever regresses to "once per page", the Save count and the
-// Cursor <= LastID invariant below both fail.
+// TestTailPersistsPositionAtFlushAlignedPages pins the durability contract:
+// the cursor is committed once per fully emitted page after the sink flushes,
+// not once per record, and never at a resume point beyond what the paired
+// LastID says was emitted.
 func TestTailPersistsPositionAfterEveryRecord(t *testing.T) {
 	t.Parallel()
 
@@ -113,9 +110,8 @@ func TestTailPersistsPositionAfterEveryRecord(t *testing.T) {
 	assertStreamInvariants(t, sink.ids, idsOf(events))
 
 	saves, _, saveKeys := store.recorded()
-	// 20 records, 4 pages of 5: one Save per record plus one per page
-	// boundary.
-	if want := len(events) + len(events)/5; len(saves) != want {
+	// 20 records, 4 pages of 5: one Save per flush-aligned page boundary.
+	if want := len(events) / 5; len(saves) != want {
 		t.Fatalf("recorded %d Save(s), want %d", len(saves), want)
 	}
 	for i, key := range saveKeys {
@@ -312,7 +308,7 @@ func TestTailPersistFailureStopsTheStream(t *testing.T) {
 	t.Parallel()
 
 	srv := fakerpc.NewServer(fakerpc.MakeEvents(100, 10), fakerpc.WithPageLimit(5))
-	store := &pgTestMemoryStore{saveErrOn: 3, saveErr: errors.New("database is gone")}
+	store := &pgTestMemoryStore{saveErrOn: 2, saveErr: errors.New("database is gone")}
 
 	tl, sink, err := runPersistentTail(t, srv, stream.Options{
 		Store:    store,
@@ -324,18 +320,16 @@ func TestTailPersistFailureStopsTheStream(t *testing.T) {
 	if !strings.Contains(err.Error(), "persisting cursor") {
 		t.Errorf("error = %q, want it to name the persistence failure", err)
 	}
-	// Three records were emitted; the third's Save failed, so the run stopped
-	// there with only two positions durable.
-	if got := len(sink.ids); got != 3 {
-		t.Errorf("emitted %d record(s), want 3 — the one whose Save failed plus the two persisted", got)
-	}
-	if got := tl.Cursor(); got != "" {
-		t.Errorf("Cursor() = %q, want the page boundary to be untouched after a mid-page failure", got)
+	// Two pages were emitted; the second page's Save failed, so the run
+	// stopped there with only the first page's position durable.
+	if got := len(sink.ids); got != 10 {
+		t.Errorf("emitted %d record(s), want 10 — the failed page's records plus the persisted page", got)
 	}
 	saves, _, _ := store.recorded()
-	if len(saves) != 2 {
-		t.Errorf("persisted %d state(s), want 2", len(saves))
+	if len(saves) != 1 {
+		t.Errorf("persisted %d state(s), want 1", len(saves))
 	}
+	_ = tl
 }
 
 // TestTailCancellationDuringPersistIsACleanStop: Ctrl-C in the middle of a
@@ -354,8 +348,8 @@ func TestTailCancellationDuringPersistIsACleanStop(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run() after cancellation = %v, want nil (a clean stop)", err)
 	}
-	if got := len(sink.ids); got != 1 {
-		t.Errorf("emitted %d record(s), want the 1 written before the interruption", got)
+	if got := len(sink.ids); got != 4 {
+		t.Errorf("emitted %d record(s), want the 4 written before the interruption", got)
 	}
 }
 

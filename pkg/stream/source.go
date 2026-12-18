@@ -100,6 +100,21 @@ type ContextSink interface {
 	EmitContext(ctx context.Context, r Record) error
 }
 
+// ContextFlusher is a Sink that accepts the caller's context when flushing.
+// The tailer uses it instead of Flush when available, so a cancellation or
+// drain deadline reaches the sink.
+type ContextFlusher interface {
+	FlushContext(ctx context.Context) error
+}
+
+// ImmediateCheckpointer is implemented by unbuffered sinks whose Emit is
+// already durable when it returns (for example NDJSON written to stdout and
+// flushed per record). Such a sink opts out of waiting for a batch flush
+// before the tailer checkpoints the position.
+type ImmediateCheckpointer interface {
+	ImmediateCheckpoint() bool
+}
+
 // SinkFunc adapts a plain function to the Sink interface, for tests and for
 // trivial sinks with nothing to flush.
 type SinkFunc func(r Record) error

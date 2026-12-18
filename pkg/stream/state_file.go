@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 )
@@ -167,7 +168,13 @@ type StateFile struct {
 	// them across processes.
 	mu          sync.Mutex
 	lastCompact time.Time
+	fsyncs      atomic.Int64
 }
+
+// FsyncCount returns how many fsync operations this store has performed
+// (file syncs plus directory syncs after renames). It is intended for
+// benchmarks and diagnostics.
+func (s *StateFile) FsyncCount() int64 { return s.fsyncs.Load() }
 
 // OpenStateFile prepares path for use as a single-stream position file,
 // creating the parent directory if needed. History is kept for
@@ -733,6 +740,7 @@ func (s *StateFile) writeAtomic(data []byte, pattern string) error {
 		tmp.Close()
 		return fmt.Errorf("syncing state to %q: %w", tmpName, err)
 	}
+	s.fsyncs.Add(1)
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("closing state file %q: %w", tmpName, err)
 	}
@@ -760,5 +768,9 @@ func (s *StateFile) writeAtomic(data []byte, pattern string) error {
 		// defer. The previous state is preserved.
 		return fmt.Errorf("replacing state file %q: %w", s.path, osErr)
 	}
+	if err := syncDirForRename(filepath.Dir(s.path)); err != nil {
+		return fmt.Errorf("syncing state directory for %q: %w", s.path, err)
+	}
+	s.fsyncs.Add(1)
 	return nil
 }

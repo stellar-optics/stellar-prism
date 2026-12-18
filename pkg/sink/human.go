@@ -52,6 +52,10 @@ func (h *Human) Emit(r stream.Record) error {
 	return h.Flush()
 }
 
+// ImmediateCheckpoint reports that Emit flushes each record before it
+// returns, so the tailer may checkpoint immediately.
+func (h *Human) ImmediateCheckpoint() bool { return true }
+
 // EmitBatch implements stream.BatchSink, writing a whole batch before a
 // single flush.
 func (h *Human) EmitBatch(records []stream.Record) error {

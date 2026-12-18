@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/stellar-optics/stellar-prism/pkg/buildinfo"
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
 )
 
@@ -76,6 +77,9 @@ type Prometheus struct {
 	rpcBuckets      []uint64
 
 	server *metricsServer
+	// buildInfo is the build identity reported by prism_build_info. When
+	// nil, the running binary's metadata is read from runtime/debug.
+	buildInfo *buildinfo.Info
 }
 
 // NewPrometheus validates opts and builds the sink, starting the /metrics
@@ -146,6 +150,13 @@ func (p *Prometheus) EmitBatch(records []stream.Record) error {
 	}
 	p.eventsProcessed += uint64(len(records))
 	return nil
+}
+
+// SetBuildInfo sets the build metadata reported by prism_build_info.
+func (p *Prometheus) SetBuildInfo(info buildinfo.Info) {
+	p.mu.Lock()
+	p.buildInfo = &info
+	p.mu.Unlock()
 }
 
 // SetLedgerLag records how many ledgers the stream is behind the chain head.
@@ -358,6 +369,22 @@ func (p *Prometheus) gather() string {
 	fmt.Fprintf(&b, "# HELP %s Records buffered but not yet delivered.\n", queue)
 	fmt.Fprintf(&b, "# TYPE %s gauge\n", queue)
 	fmt.Fprintf(&b, "%s %d\n", queue, p.queueDepth)
+
+	info := buildinfo.Read("")
+	if p.buildInfo != nil {
+		info = *p.buildInfo
+	}
+	build := p.namespace + "_build_info"
+	fmt.Fprintf(&b, "# HELP %s Build identity of the running prism binary.\n", build)
+	fmt.Fprintf(&b, "# TYPE %s gauge\n", build)
+	fmt.Fprintf(&b, "%s{version=%s,commit=%s,modified=%s,go_version=%s,go_stellar_sdk=%s,stellar_xdr_lens=%s} 1\n",
+		build,
+		promQuote(info.Version),
+		promQuote(info.Commit),
+		promQuote(strconv.FormatBool(info.Modified)),
+		promQuote(info.GoVersion),
+		promQuote(info.StellarGoSDK),
+		promQuote(info.StellarXDRLens))
 
 	return b.String()
 }

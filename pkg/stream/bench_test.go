@@ -3,6 +3,7 @@ package stream_test
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"sync/atomic"
@@ -171,6 +172,45 @@ func BenchmarkTailerFiftyThousandEvents(b *testing.B) {
 	b.Run("dedup", func(b *testing.B) {
 		benchmarkTailer(b, records, true)
 	})
+}
+
+// BenchmarkTailerStateFileFiftyThousandEvents runs the full 50k-event corpus
+// through a tailer backed by a real StateFile in a temporary directory. It
+// reports throughput and the number of fsyncs per pass; coalescing must keep
+// fsyncs far below the record count (at most one checkpoint per page/flush).
+func BenchmarkTailerStateFileFiftyThousandEvents(b *testing.B) {
+	records := benchmarkRecords(benchmarkEvents)
+	dir := b.TempDir()
+	b.ReportAllocs()
+
+	var totalFsyncs int64
+	for i := 0; i < b.N; i++ {
+		sf, err := stream.OpenStateFile(filepath.Join(dir, fmt.Sprintf("state-%d.json", i)))
+		if err != nil {
+			b.Fatalf("OpenStateFile() error = %v", err)
+		}
+		raw := &benchmarkSink{}
+		tailer := stream.NewTailer(
+			&benchmarkSource{records: records, pageSize: benchmarkPageSize},
+			raw,
+			stream.Options{State: sf},
+		)
+		start := time.Now()
+		if err := tailer.Run(context.Background()); err != nil {
+			b.Fatalf("Run() error = %v", err)
+		}
+		elapsed := time.Since(start)
+		if got := raw.emitted.Load(); got != int64(len(records)) {
+			b.Fatalf("emitted %d records, want %d", got, len(records))
+		}
+		fsyncs := sf.FsyncCount()
+		totalFsyncs += fsyncs
+		if fsyncs >= int64(len(records))/10 {
+			b.Fatalf("StateFile did %d fsyncs for %d records, want at least an order of magnitude fewer", fsyncs, len(records))
+		}
+		b.ReportMetric(float64(len(records))/elapsed.Seconds(), "records/sec")
+	}
+	b.ReportMetric(float64(totalFsyncs)/float64(b.N), "fsyncs")
 }
 
 func BenchmarkDedupSinkFiftyThousandEvents(b *testing.B) {
