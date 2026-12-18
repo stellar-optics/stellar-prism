@@ -115,7 +115,10 @@ jobs:
           cache: true
 
       - name: Fuzz topic pattern parser and matcher
-        run: go test -fuzz=FuzzTopicPattern -fuzztime=10s ./pkg/stream
+        # Disable input minimization: minimizing large generated patterns can
+        # outlast -fuzztime, and Go then reports "context deadline exceeded" as
+        # a failure even when no bug was found.
+        run: go test -fuzz=FuzzTopicPattern -fuzztime=10s -fuzzminimizetime=0 ./pkg/stream
 
   cli:
     name: CLI smoke test

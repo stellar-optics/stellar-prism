@@ -2,6 +2,7 @@ package sink
 
 import (
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"os"
@@ -170,6 +171,29 @@ func (r *DynamicTLSReloader) TLSConfig() *tls.Config {
 		GetCertificate: r.GetCertificate,
 		MinVersion:     tls.VersionTLS12,
 	}
+}
+
+// ConfigureClientCA enables mutual TLS on cfg by requiring a client certificate
+// signed by a CA in caFile (PEM). Both the HTTP listeners and the gRPC server
+// use the resulting config.
+func ConfigureClientCA(cfg *tls.Config, caFile string) error {
+	if caFile == "" {
+		return nil
+	}
+	if cfg == nil {
+		return errors.New("tls: client CA requires a TLS configuration")
+	}
+	pemBytes, err := os.ReadFile(caFile)
+	if err != nil {
+		return fmt.Errorf("tls: reading client CA file: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pemBytes) {
+		return fmt.Errorf("tls: client CA file %s contains no valid certificates", caFile)
+	}
+	cfg.ClientCAs = pool
+	cfg.ClientAuth = tls.RequireAndVerifyClientCert
+	return nil
 }
 
 // Close stops the watcher and frees resources.

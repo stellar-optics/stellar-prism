@@ -396,6 +396,10 @@ Accepted by `events`, `serve`, `transactions`, `ledgers`, `operations`,
 | `max-record-retries` | `PRISM_MAX_RECORD_RETRIES` | all streaming commands |
 | `max-retries` | `PRISM_MAX_RETRIES` | all streaming commands |
 | `metrics-addr` | `PRISM_METRICS_ADDR` | all streaming commands |
+| `metrics-port` | `PRISM_METRICS_PORT` | all streaming commands |
+| `pprof-port` | `PRISM_PPROF_PORT` | all commands |
+| `serve-auth-token` | `PRISM_SERVE_AUTH_TOKEN` | `serve` |
+| `tls-client-ca` | `PRISM_TLS_CLIENT_CA` | `serve` |
 | `nats-jetstream` | `PRISM_NATS_JETSTREAM` | all streaming commands |
 | `nats-subject` | `PRISM_NATS_SUBJECT` | all streaming commands |
 | `output-file` | `PRISM_OUTPUT_FILE` | all streaming commands |

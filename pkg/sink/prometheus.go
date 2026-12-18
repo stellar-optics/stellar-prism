@@ -53,14 +53,15 @@ type Prometheus struct {
 	buckets   []float64
 	now       func() time.Time
 
-	mu           sync.Mutex
-	records      map[string]uint64
-	events       map[string]uint64
-	errors       map[string]uint64
-	bucketCounts []uint64
-	latencySum   float64
-	latencyCount uint64
-	lastLedger   uint32
+	mu             sync.Mutex
+	records        map[string]uint64
+	events         map[string]uint64
+	errors         map[string]uint64
+	bucketCounts   []uint64
+	latencySum     float64
+	latencyCount   uint64
+	lastLedger     uint32
+	authRejections uint64
 
 	// Events processed counts the records that reached this sink, which is
 	// the throughput an operator watches during ingestion.
@@ -216,6 +217,14 @@ func (p *Prometheus) RecordError(stage string) {
 	p.mu.Unlock()
 }
 
+// RecordAuthRejection counts one rejected unauthenticated subscriber request
+// on a served SSE, WebSocket or gRPC endpoint.
+func (p *Prometheus) RecordAuthRejection() {
+	p.mu.Lock()
+	p.authRejections++
+	p.mu.Unlock()
+}
+
 // Handler returns an http.Handler serving the metrics in the Prometheus text
 // exposition format at any path.
 func (p *Prometheus) Handler() http.Handler {
@@ -324,6 +333,13 @@ func (p *Prometheus) gather() string {
 		for _, stage := range sortedKeys(p.errors) {
 			fmt.Fprintf(&b, "%s{stage=%s} %d\n", name, promQuote(stage), p.errors[stage])
 		}
+	}
+
+	if p.authRejections > 0 {
+		name := p.namespace + "_auth_rejections_total"
+		fmt.Fprintf(&b, "# HELP %s Rejected unauthenticated subscriber requests.\n", name)
+		fmt.Fprintf(&b, "# TYPE %s counter\n", name)
+		fmt.Fprintf(&b, "%s %d\n", name, p.authRejections)
 	}
 
 	latency := p.namespace + "_ledger_latency_seconds"
