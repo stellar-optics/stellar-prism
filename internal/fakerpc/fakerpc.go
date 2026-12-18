@@ -62,6 +62,10 @@ type Server struct {
 	// pageLimit caps how many records a single call returns, mimicking the
 	// server-side limit independently of what the client asks for.
 	pageLimit int
+	// maxTransactionsLimit, when positive, rejects getTransactions requests
+	// whose Pagination.Limit exceeds it, matching stellar-rpc's
+	// max-transactions-limit (default 200).
+	maxTransactionsLimit int
 	// oldest and latest are the reported retention bounds.
 	oldest, latest uint32
 
@@ -94,6 +98,13 @@ type Server struct {
 	healthCalls int
 	// healthScript stages a sequence of responses for periodic-check tests.
 	healthScript []HealthBehaviour
+
+	// versionInfo is the explicit getVersionInfo response; versionInfoSet
+	// distinguishes it from an unconfigured zero value.
+	versionInfo      protocol.GetVersionInfoResponse
+	versionInfoSet   bool
+	versionInfoErr   error
+	versionInfoCalls int
 }
 
 // HealthBehaviour scripts one getHealth response. A non-nil Err takes
@@ -108,9 +119,29 @@ type HealthBehaviour struct {
 // Option configures a Server.
 type Option func(*Server)
 
+// DefaultMaxTransactionsLimit matches stellar-rpc's default
+// max-transactions-limit for getTransactions.
+const DefaultMaxTransactionsLimit = 200
+
 // WithPageLimit caps the number of records returned per call.
 func WithPageLimit(n int) Option {
 	return func(s *Server) { s.pageLimit = n }
+}
+
+// WithMaxTransactionsLimit configures GetTransactions to reject requests whose
+// Pagination.Limit exceeds n, mirroring stellar-rpc's max-transactions-limit.
+func WithMaxTransactionsLimit(n int) Option {
+	return func(s *Server) {
+		s.maxTransactionsLimit = n
+		if n > s.pageLimit {
+			s.pageLimit = n
+		}
+	}
+}
+
+// WithTransactions installs a paginated transaction universe on the server.
+func WithTransactions(txs []protocol.TransactionInfo) Option {
+	return func(s *Server) { s.transactions = txs }
 }
 
 // WithScript installs per-call behaviours, keyed by zero-based call index.
@@ -143,6 +174,26 @@ func WithHealthError(err error) Option {
 		s.healthErr = err
 		s.healthSet = false
 		s.healthScript = nil
+	}
+}
+
+// WithVersionInfo makes GetVersionInfo return resp.
+func WithVersionInfo(resp protocol.GetVersionInfoResponse) Option {
+	return func(s *Server) {
+		s.versionInfo = resp
+		s.versionInfoSet = true
+		s.versionInfoErr = nil
+	}
+}
+
+// WithVersionInfoError makes GetVersionInfo return err.
+func WithVersionInfoError(err error) Option {
+	return func(s *Server) {
+		if err == nil {
+			return
+		}
+		s.versionInfoErr = err
+		s.versionInfoSet = false
 	}
 }
 
@@ -233,6 +284,13 @@ func (s *Server) SetTransactions(resp protocol.GetTransactionsResponse) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.txs = resp
+}
+
+// SetTransactionList installs a paginated transaction universe for GetTransactions.
+func (s *Server) SetTransactionList(txs []protocol.TransactionInfo) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.transactions = txs
 }
 
 // SetSimulations installs responses returned in order by simulateTransaction.
@@ -688,6 +746,9 @@ func (s *Server) GetTransactions(ctx context.Context, req protocol.GetTransactio
 	if err := ctx.Err(); err != nil {
 		return protocol.GetTransactionsResponse{}, err
 	}
+	if s.maxTransactionsLimit > 0 && req.Pagination != nil && int(req.Pagination.Limit) > s.maxTransactionsLimit {
+		return protocol.GetTransactionsResponse{}, fmt.Errorf("pagination limit %d exceeds max-transactions-limit %d", req.Pagination.Limit, s.maxTransactionsLimit)
+	}
 	if len(s.transactions) == 0 {
 		return s.txs, nil
 	}
@@ -857,6 +918,44 @@ func (s *Server) GetLatestLedger(ctx context.Context) (protocol.GetLatestLedgerR
 		return protocol.GetLatestLedgerResponse{}, err
 	}
 	return protocol.GetLatestLedgerResponse{Sequence: s.latest}, nil
+}
+
+// SetVersionInfo makes subsequent GetVersionInfo calls return resp.
+func (s *Server) SetVersionInfo(resp protocol.GetVersionInfoResponse) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.versionInfo = resp
+	s.versionInfoSet = true
+	s.versionInfoErr = nil
+}
+
+// VersionInfoCalls returns how many times GetVersionInfo was invoked.
+func (s *Server) VersionInfoCalls() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.versionInfoCalls
+}
+
+// GetVersionInfo implements rpc.VersionInfoClient.
+func (s *Server) GetVersionInfo(ctx context.Context) (protocol.GetVersionInfoResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return protocol.GetVersionInfoResponse{}, err
+	}
+	s.versionInfoCalls++
+	if s.versionInfoErr != nil {
+		return protocol.GetVersionInfoResponse{}, s.versionInfoErr
+	}
+	if s.versionInfoSet {
+		return s.versionInfo, nil
+	}
+	return protocol.GetVersionInfoResponse{
+		Version:            "fakerpc",
+		CaptiveCoreVersion: "fakerpc-core",
+		ProtocolVersion:    22,
+	}, nil
 }
 
 // SimulateTransaction implements rpc.Client.

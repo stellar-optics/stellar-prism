@@ -19,10 +19,20 @@ import (
 type SSE struct {
 	hub          *broadcastHub
 	pingInterval time.Duration
+	authToken    string
+	onAuthReject func()
 }
 
 // NewSSE constructs an SSE sink with bounded replay and 15-second keepalives.
 func NewSSE() *SSE { return &SSE{hub: newBroadcastHub(1024), pingInterval: 15 * time.Second} }
+
+// SetAuth requires Authorization: Bearer <token> on every request. An empty
+// token disables authentication. onReject, when set, is called for each
+// rejected request so the caller can count it in metrics.
+func (s *SSE) SetAuth(token string, onReject func()) {
+	s.authToken = token
+	s.onAuthReject = onReject
+}
 
 // Emit implements stream.Sink.
 func (s *SSE) Emit(r stream.Record) error {
@@ -47,6 +57,10 @@ func (s *SSE) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", "GET")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !authorizedHTTP(r, s.authToken) {
+		rejectHTTP(w, s.onAuthReject)
 		return
 	}
 	if _, ok := w.(http.Flusher); !ok {

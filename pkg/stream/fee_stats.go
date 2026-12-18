@@ -28,17 +28,35 @@ import (
 // The methodology, the payload schema and client fee recipes are documented
 // in docs/guides/fee_stats_streaming.md; keep that guide in step with any
 // change to the derivation here.
+// MaxFeeStatsTransactionPageLimit is the maximum page size requested from
+// getTransactions per call, matching stellar-rpc's default max-transactions-limit.
+const MaxFeeStatsTransactionPageLimit = 200
+
+const defaultMaxFeeStatsTxPages = 1000
+
 type FeeStatsSource struct {
-	client  rpc.Client
-	ledgers *LedgerSource
-	window  map[uint32][]int64
+	client      rpc.Client
+	ledgers     *LedgerSource
+	window      map[uint32][]int64
+	txPageLimit uint
+	maxTxPages  int
 }
 
 func NewFeeStatsSource(client rpc.Client, q LedgerQuery) (*FeeStatsSource, error) {
 	if client == nil {
 		return nil, fmt.Errorf("fee stats source: rpc client is required")
 	}
-	return &FeeStatsSource{client: client, ledgers: NewLedgerSource(client, q), window: make(map[uint32][]int64)}, nil
+	txPageLimit := uint(MaxFeeStatsTransactionPageLimit)
+	if q.PageLimit > 0 && q.PageLimit < txPageLimit {
+		txPageLimit = q.PageLimit
+	}
+	return &FeeStatsSource{
+		client:      client,
+		ledgers:     NewLedgerSource(client, q),
+		window:      make(map[uint32][]int64),
+		txPageLimit: txPageLimit,
+		maxTxPages:  defaultMaxFeeStatsTxPages,
+	}, nil
 }
 func (s *FeeStatsSource) Name() string { return "fee_stats" }
 func (s *FeeStatsSource) Rewind(ledger uint32) {
@@ -67,17 +85,14 @@ func (s *FeeStatsSource) Fetch(ctx context.Context, cursor string) (Batch, error
 		if err := xdr.SafeUnmarshalBase64(ledger.Close.HeaderXDR, &header); err != nil {
 			return Batch{}, fmt.Errorf("fee stats source: ledger %d header: %w", ledger.Sequence, err)
 		}
-		resp, err := s.client.GetTransactions(ctx, protocol.GetTransactionsRequest{StartLedger: ledger.Sequence, Pagination: &protocol.LedgerPaginationOptions{Limit: 1000}})
+		txs, truncated, err := s.fetchLedgerTransactions(ctx, ledger.Sequence)
 		if err != nil {
 			return Batch{}, fmt.Errorf("fee stats source: ledger %d transactions: %w", ledger.Sequence, err)
 		}
 		var fees []int64
 		var samples []feeSample
 		var resourceFee, feeBid int64
-		for _, tx := range resp.Transactions {
-			if tx.Ledger != ledger.Sequence {
-				continue
-			}
+		for _, tx := range txs {
 			sample := feeSample{charged: -1}
 			var result xdr.TransactionResult
 			if tx.ResultXDR != "" && xdr.SafeUnmarshalBase64(tx.ResultXDR, &result) == nil {
@@ -111,13 +126,69 @@ func (s *FeeStatsSource) Fetch(ctx context.Context, cursor string) (Batch, error
 				delete(s.window, seq)
 			}
 		}
-		stats := &FeeStats{BaseFee: uint32(header.Header.BaseFee), BaseReserve: uint32(header.Header.BaseReserve), FeePool: int64(header.Header.FeePool), CoinsInCirculation: int64(header.Header.TotalCoins), Transactions: uint32(len(fees)), SorobanResourceFee: resourceFee, SorobanFeeBid: feeBid}
+		stats := &FeeStats{BaseFee: uint32(header.Header.BaseFee), BaseReserve: uint32(header.Header.BaseReserve), FeePool: int64(header.Header.FeePool), CoinsInCirculation: int64(header.Header.TotalCoins), Transactions: uint32(len(fees)), SorobanResourceFee: resourceFee, SorobanFeeBid: feeBid, Truncated: truncated}
 		stats.AverageFee10 = averageFees(s.window, 10)
 		stats.AverageFee50 = averageFees(s.window, 50)
 		summarizeFeeMarket(stats, uint32(header.Header.MaxTxSetSize), samples)
 		out.Records = append(out.Records, Record{ID: fmt.Sprintf("%010d", ledger.Sequence), Sequence: ledger.Sequence, Time: ledger.Time, Kind: KindFeeStats, FeeStats: stats})
 	}
 	return out, nil
+}
+
+func (s *FeeStatsSource) fetchLedgerTransactions(ctx context.Context, seq uint32) ([]protocol.TransactionInfo, bool, error) {
+	limit := s.txPageLimit
+	if limit == 0 || limit > MaxFeeStatsTransactionPageLimit {
+		limit = MaxFeeStatsTransactionPageLimit
+	}
+	maxPages := s.maxTxPages
+	if maxPages <= 0 {
+		maxPages = defaultMaxFeeStatsTxPages
+	}
+
+	req := protocol.GetTransactionsRequest{
+		StartLedger: seq,
+		Pagination:  &protocol.LedgerPaginationOptions{Limit: limit},
+	}
+
+	var out []protocol.TransactionInfo
+	var prevCursor string
+	for page := 0; page < maxPages; page++ {
+		resp, err := s.client.GetTransactions(ctx, req)
+		if err != nil {
+			return nil, false, err
+		}
+		if len(resp.Transactions) == 0 {
+			return out, false, nil
+		}
+		sawLater := false
+		for _, tx := range resp.Transactions {
+			if tx.Ledger < seq {
+				continue
+			}
+			if tx.Ledger > seq {
+				sawLater = true
+				break
+			}
+			out = append(out, tx)
+		}
+		if sawLater {
+			return out, false, nil
+		}
+		if uint(len(resp.Transactions)) < limit {
+			return out, false, nil
+		}
+		if resp.Cursor == "" || resp.Cursor == prevCursor {
+			return out, true, nil
+		}
+		prevCursor = resp.Cursor
+		req = protocol.GetTransactionsRequest{
+			Pagination: &protocol.LedgerPaginationOptions{
+				Cursor: resp.Cursor,
+				Limit:  limit,
+			},
+		}
+	}
+	return out, true, nil
 }
 
 func sorobanResourceFee(metaXDR string) int64 {

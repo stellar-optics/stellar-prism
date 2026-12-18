@@ -6,12 +6,14 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"io"
 	"math/big"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -188,6 +190,151 @@ func TestBroadcastOccupiedPortAndCleanup(t *testing.T) {
 		t.Fatalf("listener leaked: %v", err)
 	}
 	_ = rebound.Close()
+}
+
+type testCA struct {
+	cert *x509.Certificate
+	key  *ecdsa.PrivateKey
+	pem  []byte
+}
+
+func newTestCA(t *testing.T, commonName string) *testCA {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(time.Now().UnixNano()),
+		Subject:               pkix.Name{CommonName: commonName},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &testCA{cert: cert, key: key, pem: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})}
+}
+
+func (ca *testCA) issue(t *testing.T, commonName string, usages []x509.ExtKeyUsage) ([]byte, []byte, tls.Certificate) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(time.Now().UnixNano() + 1),
+		Subject:               pkix.Name{CommonName: commonName},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		ExtKeyUsage:           usages,
+		BasicConstraintsValid: true,
+		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1")},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, &key.PublicKey, ca.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+	pair, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return certPEM, keyPEM, pair
+}
+
+func TestServeMTLSWithClientCA(t *testing.T) {
+	tempDir := t.TempDir()
+	ca := newTestCA(t, "prism-test-ca")
+	serverCert, serverKey, _ := ca.issue(t, "prism-server", []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth})
+	clientCert, clientKey, clientPair := ca.issue(t, "prism-client", []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth})
+	caPath := filepath.Join(tempDir, "ca.pem")
+	serverCertPath := filepath.Join(tempDir, "server.crt")
+	serverKeyPath := filepath.Join(tempDir, "server.key")
+	clientCertPath := filepath.Join(tempDir, "client.crt")
+	clientKeyPath := filepath.Join(tempDir, "client.key")
+	for path, data := range map[string][]byte{
+		caPath: ca.pem, serverCertPath: serverCert, serverKeyPath: serverKey,
+		clientCertPath: clientCert, clientKeyPath: clientKey,
+	} {
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, _, err := run(t, "serve", "--sse", "127.0.0.1:0", "--tls-client-ca", caPath); err == nil {
+		t.Fatal("--tls-client-ca without --tls-cert/--tls-key was accepted")
+	}
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := listener.Addr().String()
+	_ = listener.Close()
+
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	out := stream.SinkFunc(func(stream.Record) error { return nil })
+	g := &globalFlags{
+		serveSSE:    addr,
+		tlsCert:     serverCertPath,
+		tlsKey:      serverKeyPath,
+		tlsClientCA: caPath,
+	}
+	_, cleanup, err := startBroadcasts(ctx, g, out, io.Discard, cancel)
+	if err != nil {
+		t.Fatalf("startBroadcasts() error = %v", err)
+	}
+	defer cleanup()
+
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(ca.pem) {
+		t.Fatal("failed to load test CA")
+	}
+	noCertTransport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12}}
+	defer noCertTransport.CloseIdleConnections()
+	noCert := &http.Client{Transport: noCertTransport, Timeout: 3 * time.Second}
+	req, _ := http.NewRequest(http.MethodGet, "https://"+addr+"/events", nil)
+	if resp, err := noCert.Do(req); err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("mTLS endpoint accepted a client without a certificate")
+	}
+
+	_ = clientCertPath
+	_ = clientKeyPath
+	clientTLS := &tls.Config{RootCAs: roots, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{clientPair}}
+	goodTransport := &http.Transport{TLSClientConfig: clientTLS}
+	defer goodTransport.CloseIdleConnections()
+	good := &http.Client{Transport: goodTransport, Timeout: 3 * time.Second}
+	streamCtx, streamCancel := context.WithCancel(context.Background())
+	req, _ = http.NewRequestWithContext(streamCtx, http.MethodGet, "https://"+addr+"/events", nil)
+	resp, err := good.Do(req)
+	if err != nil {
+		streamCancel()
+		t.Fatalf("mTLS endpoint rejected a valid client certificate: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		streamCancel()
+		t.Fatalf("mTLS status = %d, want 200", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+	streamCancel()
 }
 
 func TestServeTLSFlags(t *testing.T) {

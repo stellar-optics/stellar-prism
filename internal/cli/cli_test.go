@@ -360,6 +360,27 @@ func TestVersionCommand(t *testing.T) {
 	}
 }
 
+func TestVersionCommandWithMetadata(t *testing.T) {
+	origVersion, origCommit, origDate := Version, Commit, Date
+	t.Cleanup(func() {
+		Version, Commit, Date = origVersion, origCommit, origDate
+	})
+
+	Version = "v1.2.3"
+	Commit = "abc1234"
+	Date = "2026-01-02T03:04:05Z"
+
+	stdout, _, err := run(t, "version")
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	for _, want := range []string{"prism v1.2.3", "commit: abc1234", "commit time: 2026-01-02T03:04:05Z"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("version output missing %q:\n%s", want, stdout)
+		}
+	}
+}
+
 func TestBareInvocationPrintsHelp(t *testing.T) {
 	stdout, _, err := run(t)
 	if err != nil {
@@ -895,6 +916,7 @@ func waitForOutput(t *testing.T, b *safeBuffer, want string) {
 // SIGTERM stops the fetching, the records still in memory are flushed, the
 // final cursor is committed, and the command exits cleanly.
 func TestEventsCommandShutsDownCleanlyOnSignal(t *testing.T) {
+	skipWithoutUnixSignals(t)
 	// The signal is delivered to this process, so its disposition is
 	// claimed before anything else happens: without a handler the runtime
 	// would terminate the test binary.
@@ -926,7 +948,7 @@ func TestEventsCommandShutsDownCleanlyOnSignal(t *testing.T) {
 	waitForOutput(t, stdout, `"ledger":1000`)
 
 	// Interrupt the run the way an orchestrator does.
-	if err := syscall.Kill(syscall.Getpid(), syscall.SIGTERM); err != nil {
+	if err := sigtermSelf(); err != nil {
 		t.Fatalf("Kill() error = %v", err)
 	}
 

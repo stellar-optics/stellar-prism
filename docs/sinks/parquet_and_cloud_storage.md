@@ -321,3 +321,104 @@ their own external-table definitions.
   conversion.
 - For failures that must not stop a long-running stream, configure the
   [dead letter queue](../operations/dead_letter_queue.md).
+
+---
+
+## ClickHouse sink
+
+`prism` can also bulk-insert events and transactions into ClickHouse over the
+native TCP protocol (`--clickhouse-addr`, `--clickhouse-db`,
+`--clickhouse-user`, `--clickhouse-password`, `--clickhouse-batch-size`).
+
+### Table schemas
+
+Both tables use `ReplacingMergeTree()` with sort keys that uniquely identify
+each record while collapsing exact replays on restart:
+
+```sql
+CREATE TABLE IF NOT EXISTS default.stellar_events (
+  id String,
+  timestamp DateTime64(3, 'UTC'),
+  ledger UInt32,
+  contract_id String,
+  tx_hash String,
+  op_index UInt32,
+  event_index UInt32,
+  topics Array(String),
+  data String
+) ENGINE = ReplacingMergeTree()
+ORDER BY (ledger, id);
+
+CREATE TABLE IF NOT EXISTS default.stellar_transactions (
+  timestamp DateTime64(3, 'UTC'),
+  ledger UInt32,
+  tx_hash String,
+  status String,
+  fee UInt64,
+  ops_count UInt32
+) ENGINE = ReplacingMergeTree()
+ORDER BY (ledger, tx_hash);
+```
+
+`stellar_events` is ordered by `(ledger, id)` (where `id` is the fixed-width
+TOID-based record ID) so multiple events emitted by the same contract in the
+same ledger are never collapsed during background merges, while replayed
+records with the same `id` deduplicate cleanly. `stellar_transactions` uses
+`ReplacingMergeTree()` ordered by `(ledger, tx_hash)` for idempotent replays.
+
+### Migrating from the older schema
+
+ClickHouse does not allow changing a table's `ENGINE` or `ORDER BY` key in
+place. If you have existing `stellar_events` (previously ordered by
+`(ledger, contract_id, timestamp)` without `id`, `tx_hash`, `op_index`,
+`event_index`) or `stellar_transactions` (previously `MergeTree()` ordered by
+`(ledger, tx_hash, timestamp)`) tables, migrate by creating new tables,
+copying rows, and swapping them atomically:
+
+```sql
+CREATE TABLE default.stellar_events_v2 (
+  id String,
+  timestamp DateTime64(3, 'UTC'),
+  ledger UInt32,
+  contract_id String,
+  tx_hash String,
+  op_index UInt32,
+  event_index UInt32,
+  topics Array(String),
+  data String
+) ENGINE = ReplacingMergeTree()
+ORDER BY (ledger, id);
+
+INSERT INTO default.stellar_events_v2
+SELECT
+  concat(toString(ledger), '-', contract_id, '-', toString(rowNumberInAllBlocks())) AS id,
+  timestamp,
+  ledger,
+  contract_id,
+  '' AS tx_hash,
+  0 AS op_index,
+  0 AS event_index,
+  topics,
+  data
+FROM default.stellar_events;
+
+EXCHANGE TABLES default.stellar_events AND default.stellar_events_v2;
+DROP TABLE default.stellar_events_v2;
+
+CREATE TABLE default.stellar_transactions_v2 (
+  timestamp DateTime64(3, 'UTC'),
+  ledger UInt32,
+  tx_hash String,
+  status String,
+  fee UInt64,
+  ops_count UInt32
+) ENGINE = ReplacingMergeTree()
+ORDER BY (ledger, tx_hash);
+
+INSERT INTO default.stellar_transactions_v2
+SELECT timestamp, ledger, tx_hash, status, fee, ops_count
+FROM default.stellar_transactions;
+
+EXCHANGE TABLES default.stellar_transactions AND default.stellar_transactions_v2;
+DROP TABLE default.stellar_transactions_v2;
+```

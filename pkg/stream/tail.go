@@ -114,6 +114,9 @@ type Options struct {
 	// "page" (per page, default), or "ledger" (per ledger). Affects how the
 	// tailer persists the stream position and how resume interprets the position.
 	CheckpointMode string
+	// CheckpointInterval bounds how long emitted progress may wait for a
+	// flush-aligned checkpoint. Zero uses DefaultCheckpointInterval.
+	CheckpointInterval time.Duration
 
 	// GapStrategy selects what to do when the server has pruned records.
 	// The empty value means GapFail.
@@ -186,6 +189,11 @@ type Options struct {
 	Rewind *RewindController
 	// OnRewind, when set, is called after a rewind has been applied.
 	OnRewind func(RewindTarget)
+	// WAL, when set, journals each ready page to disk before sink delivery,
+	// flushes the sink, and durably commits the journal afterwards. On startup
+	// any uncommitted page left behind by a crash is replayed before fetching
+	// new pages.
+	WAL *WAL
 }
 
 // StateStore is the seam durable cursors plug into: it holds the stream's
@@ -232,10 +240,13 @@ type TransactionalSink interface {
 // Progress reports how far a stream has got relative to the server's head.
 //
 // The difference between the two is the stream's lag: how many ledgers have
-// closed that the stream has not emitted yet.
+// closed that the stream has not scanned and delivered yet.
 type Progress struct {
-	// CurrentLedger is the newest ledger the stream has emitted.
+	// CurrentLedger is the newest ledger the stream has scanned and delivered through.
 	CurrentLedger uint32
+	// LastEmittedLedger is the newest ledger from which a record was actually
+	// emitted, for diagnostics. Zero until a record has been emitted.
+	LastEmittedLedger uint32
 	// LatestLedger is the newest ledger the server has.
 	LatestLedger uint32
 }
@@ -338,9 +349,14 @@ type Tailer struct {
 	// latestSeen tracks the head the previous poll reported, so the adaptive
 	// poller can count how many ledgers closed during each wait.
 	latestSeen uint32
-	// currentLedger is the newest ledger the stream has emitted, which is
-	// what the lag reported to the health endpoints is measured from.
+	// scannedLedger is the newest ledger the stream has scanned through.
+	scannedLedger uint32
+	// currentLedger is the newest ledger the stream has scanned and delivered
+	// through (capped below any records still held in the reorder buffer),
+	// which is what the lag reported to the health endpoints is measured from.
 	currentLedger uint32
+	// lastEmittedLedger is the newest ledger from which a record was emitted.
+	lastEmittedLedger uint32
 	// leading records that this instance holds the lease, so a change of
 	// leadership can be told from an ordinary poll.
 	leading bool
@@ -357,7 +373,25 @@ type Tailer struct {
 	// checkpointMode is the mode in which checkpoints are recorded. One of
 	// "record", "page", or "ledger". See the type documentation for details.
 	checkpointMode string
+
+	// checkpointDirty is true when emitted progress has not been written to
+	// the durable stores since the last successful flush. pendingToken and
+	// pendingLedger are the position to save in a StateStore when it is
+	// committed. Positions are held in memory and become durable only after
+	// the buffered sink has flushed (or after an unbuffered sink's Emit).
+	checkpointDirty    bool
+	pendingToken       string
+	pendingLedger      uint32
+	lastCheckpoint     time.Time
+	checkpointInterval time.Duration
+	// immediateCheckpoint is true when the sink opts into emit-time
+	// checkpoints because its Emit is already durable.
+	immediateCheckpoint bool
 }
+
+// DefaultCheckpointInterval is how often a stream flushes and checkpoints
+// emitted progress when no page boundary has been reached.
+const DefaultCheckpointInterval = 5 * time.Second
 
 type pendingPage struct {
 	page   Page
@@ -446,6 +480,15 @@ func NewTailer(src Source, sink Sink, opts Options) (*Tailer, error) {
 		reorder:   NewReorderBuffer(),
 		flushGate: make(chan struct{}, 1),
 	}
+	if opts.CheckpointInterval <= 0 {
+		t.checkpointInterval = DefaultCheckpointInterval
+	} else {
+		t.checkpointInterval = opts.CheckpointInterval
+	}
+	t.lastCheckpoint = opts.Clock.Now()
+	if ic, ok := sink.(ImmediateCheckpointer); ok && ic.ImmediateCheckpoint() {
+		t.immediateCheckpoint = true
+	}
 	t.checkpointMode = opts.CheckpointMode
 	if opts.BackfillWorkers > 1 {
 		t.reseq = NewResequenceBuffer(0, opts.ResequenceWindow)
@@ -521,10 +564,18 @@ func (t *Tailer) Cursor() string { return t.deliveredCursor }
 func (t *Tailer) Run(ctx context.Context) (err error) {
 	defer func() {
 		// The records still in the sink's buffer are flushed on the way
-		// out. A failure there is reported when the run otherwise
+		// out, and only after a successful flush is the pending position
+		// committed. A failure there is reported when the run otherwise
 		// succeeded, and is left out when it did not: the cause of the
 		// failure is the more useful of the two.
-		if flushErr := t.flushOutput(context.WithoutCancel(ctx)); flushErr != nil && err == nil {
+		flushCtx := context.WithoutCancel(ctx)
+		flushErr := t.flushOutput(flushCtx)
+		if flushErr == nil {
+			if cpErr := t.commitCheckpoint(flushCtx); cpErr != nil && err == nil && !IsCancellation(cpErr) {
+				err = cpErr
+			}
+		}
+		if flushErr != nil && err == nil {
 			err = fmt.Errorf("flushing output: %w", flushErr)
 		}
 	}()
@@ -537,6 +588,15 @@ func (t *Tailer) Run(ctx context.Context) (err error) {
 	}
 	if err := t.restoreState(); err != nil {
 		return err
+	}
+	if err := t.replayWAL(ctx); err != nil {
+		if IsCancellation(err) {
+			return t.finish(nil)
+		}
+		return err
+	}
+	if t.opts.Limit > 0 && t.stats.Emitted >= t.opts.Limit {
+		return t.finish(nil)
 	}
 
 	for {
@@ -564,7 +624,7 @@ func (t *Tailer) Run(ctx context.Context) (err error) {
 
 		pollCtx, batch, err := t.pollPage(ctx)
 		if err != nil {
-			if IsCancellation(err) {
+			if isCallerCancellation(ctx, err) {
 				return t.finish(nil)
 			}
 			return err
@@ -624,25 +684,26 @@ func (t *Tailer) Run(ctx context.Context) (err error) {
 		// Advance only after a fully successful emit. If emitting failed we
 		// return above with the cursor untouched, so a caller retrying the
 		// whole run resumes from the same place rather than past the failure.
-		if batch.NextCursor != "" {
-			t.cursor = batch.NextCursor
+		cursorChanged := false
+		if batch.NextCursor != "" && batch.NextCursor != t.cursor {
 			// The page boundary is the first point at which the resume
-			// position may move; writing it here is what lets a later run
-			// fetch from here instead of from the start of the page.
-			if err := t.persist(ctx); err != nil {
+			// position may move; it is committed only after the sink has
+			// flushed the page, so a crash can never resume past records
+			// still sitting in a buffer.
+			t.cursor = batch.NextCursor
+			cursorChanged = true
+			if ledger, ok := t.src.CursorLedger(t.cursor); ok {
+				t.pendingToken = t.cursor
+				t.pendingLedger = ledger
+			}
+			t.checkpointDirty = true
+		}
+		if t.checkpointDirty && (len(batch.Records) > 0 || cursorChanged || batch.Full) {
+			if err := t.flushAndCheckpoint(ctx); err != nil {
 				if IsCancellation(err) {
 					return t.finish(nil)
 				}
 				return err
-			}
-			// Re-persist with the server's own token now that the batch has
-			// fully drained. It is equivalent to the last record's ID but in
-			// the exact form the server issued it, which is the most
-			// conservative position to resume from.
-			if ledger, ok := t.src.CursorLedger(t.cursor); ok {
-				if err := t.persistState(t.cursor, ledger); err != nil {
-					return err
-				}
 			}
 		}
 
@@ -657,8 +718,11 @@ func (t *Tailer) Run(ctx context.Context) (err error) {
 			return t.finish(nil)
 		}
 
-		if err := t.opts.Clock.Sleep(ctx, t.wait(batch)); err != nil {
-			return t.finish(nil)
+		if err := t.waitWithCheckpoint(ctx, t.wait(batch)); err != nil {
+			if IsCancellation(err) {
+				return t.finish(nil)
+			}
+			return err
 		}
 	}
 }
@@ -716,23 +780,78 @@ func (t *Tailer) leadership(ctx context.Context) (bool, error) {
 	if cursor != "" {
 		t.cursor = cursor
 		t.deliveredCursor = cursor
+		// Positions held in memory belonged to the previous term and were
+		// never committed; the new term starts from the committed cursor.
+		t.checkpointDirty = false
+		t.pendingToken = ""
+		t.pendingLedger = 0
 	}
 	return true, nil
 }
 
-// reportProgress tells the caller how far the stream has got.
-func (t *Tailer) reportProgress(b Batch) {
-	for _, r := range b.Records {
-		if r.Sequence > t.currentLedger {
-			t.currentLedger = r.Sequence
+// pendingMinLedger reports the lowest ledger sequence currently held in the
+// reorder or resequence buffer (not yet delivered to the sink).
+func (t *Tailer) pendingMinLedger() (uint32, bool) {
+	if t.reseq != nil {
+		if len(t.reseq.h) == 0 {
+			return 0, false
 		}
+		return t.reseq.h[0].Sequence, true
+	}
+	if t.reorder == nil || len(t.reorder.pending) == 0 {
+		return 0, false
+	}
+	minSeq := t.reorder.pending[0].Sequence
+	for _, r := range t.reorder.pending[1:] {
+		if r.Sequence < minSeq {
+			minSeq = r.Sequence
+		}
+	}
+	return minSeq, true
+}
+
+// reportProgress tells the caller how far the stream has got.
+//
+// Progress is measured from the ledger the stream has scanned through rather
+// than only the last emitted record, so quiet or heavily filtered streams do
+// not accumulate artificial lag while caught up. Records still held in the
+// reorder or resequence buffer are not yet delivered and cap the reported
+// position below their ledger.
+func (t *Tailer) reportProgress(b Batch) {
+	scanned := t.scannedLedger
+	for _, r := range b.Records {
+		if r.Sequence > scanned {
+			scanned = r.Sequence
+		}
+	}
+	if b.NextCursor != "" {
+		if ledger, ok := t.src.CursorLedger(b.NextCursor); ok && ledger > scanned {
+			scanned = ledger
+		}
+	}
+	if !b.Full && b.Latest > scanned {
+		scanned = b.Latest
+	}
+	t.scannedLedger = scanned
+
+	current := scanned
+	if minPending, ok := t.pendingMinLedger(); ok {
+		if minPending == 0 {
+			current = 0
+		} else if current >= minPending {
+			current = minPending - 1
+		}
+	}
+	if current > t.currentLedger {
+		t.currentLedger = current
 	}
 	if t.opts.OnProgress == nil {
 		return
 	}
 	t.opts.OnProgress(Progress{
-		CurrentLedger: t.currentLedger,
-		LatestLedger:  b.Latest,
+		CurrentLedger:     t.currentLedger,
+		LastEmittedLedger: t.lastEmittedLedger,
+		LatestLedger:      b.Latest,
 	})
 }
 
@@ -791,6 +910,9 @@ func (t *Tailer) drain(ctx context.Context) error {
 	if err := t.flushOutput(ctx); err != nil {
 		return fmt.Errorf("flushing output: %w", err)
 	}
+	if err := t.commitCheckpoint(ctx); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -839,6 +961,10 @@ func (t *Tailer) flushOutput(ctx context.Context) error {
 		// abandoned flush keeps it and no second flush starts until it
 		// is done.
 		defer func() { <-t.flushGate }()
+		if cf, ok := t.sink.(ContextFlusher); ok {
+			done <- cf.FlushContext(ctx)
+			return
+		}
 		done <- t.sink.Flush()
 	}()
 
@@ -848,6 +974,61 @@ func (t *Tailer) flushOutput(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// commitCheckpoint writes the pending position to the cursor store and the
+// state store. It must only be called after the sink has durably accepted
+// every pending record (or for an unbuffered sink, after Emit returned nil).
+func (t *Tailer) commitCheckpoint(ctx context.Context) error {
+	if !t.checkpointDirty {
+		return nil
+	}
+	if err := t.persist(ctx); err != nil {
+		return err
+	}
+	if err := t.persistState(t.pendingToken, t.pendingLedger); err != nil {
+		return err
+	}
+	t.checkpointDirty = false
+	t.lastCheckpoint = t.opts.Clock.Now()
+	return nil
+}
+
+// flushAndCheckpoint flushes a buffered sink and then commits the pending
+// position. Positions emitted since the last successful flush stay in memory,
+// so a crash before the flush can never make the state file point past records
+// that were only in a buffer.
+func (t *Tailer) flushAndCheckpoint(ctx context.Context) error {
+	if !t.checkpointDirty {
+		return nil
+	}
+	if !t.immediateCheckpoint {
+		if err := t.flushOutput(ctx); err != nil {
+			return err
+		}
+	}
+	return t.commitCheckpoint(ctx)
+}
+
+// waitWithCheckpoint sleeps for d, flushing and checkpointing if pending
+// progress would otherwise wait longer than the checkpoint interval.
+func (t *Tailer) waitWithCheckpoint(ctx context.Context, d time.Duration) error {
+	interval := t.checkpointInterval
+	if !t.checkpointDirty || interval <= 0 || d <= interval {
+		return t.opts.Clock.Sleep(ctx, d)
+	}
+	deadline := t.opts.Clock.Now().Add(d)
+	if err := t.opts.Clock.Sleep(ctx, interval); err != nil {
+		return err
+	}
+	if err := t.flushAndCheckpoint(ctx); err != nil {
+		return err
+	}
+	remaining := deadline.Sub(t.opts.Clock.Now())
+	if remaining <= 0 {
+		return nil
+	}
+	return t.opts.Clock.Sleep(ctx, remaining)
 }
 
 // pollPage fetches one page inside a poll_page span and returns the span's
@@ -902,7 +1083,7 @@ func (t *Tailer) fetchWithRetry(ctx context.Context) (Batch, error) {
 			return batch, nil
 		}
 
-		if IsCancellation(err) {
+		if isCallerCancellation(ctx, err) {
 			return Batch{}, err
 		}
 		if !rpc.IsRetryable(err) {
@@ -927,6 +1108,13 @@ func (t *Tailer) fetchWithRetry(ctx context.Context) (Batch, error) {
 	}
 }
 
+// retentionChecker is optionally implemented by sources backed by a multi-endpoint
+// pool so checkGap only reports a retention gap when no healthy endpoint in the
+// pool retains the cursor's ledger.
+type retentionChecker interface {
+	RetainsLedger(ledger uint32) bool
+}
+
 // checkGap reports whether the stream has fallen behind the server's
 // retention window, which is the only circumstance under which records are
 // irrecoverably lost.
@@ -943,6 +1131,9 @@ func (t *Tailer) checkGap(b Batch) *GapError {
 		return nil
 	}
 	if at < b.Oldest {
+		if rc, ok := t.src.(retentionChecker); ok && rc.RetainsLedger(at) {
+			return nil
+		}
 		return &GapError{Source: t.src.Name(), From: at, Oldest: b.Oldest}
 	}
 	return nil
@@ -1232,6 +1423,9 @@ func (t *Tailer) emitReady(ctx context.Context, records []Record) (done bool, em
 			return false, 0, err
 		}
 	}
+	if t.opts.WAL != nil {
+		return t.emitReadyWithWAL(ctx, records)
+	}
 	for _, r := range records {
 		// IDs are fixed-width and zero-padded, so this comparison is a
 		// chronological one. Anything at or before the high-water mark is a
@@ -1240,85 +1434,188 @@ func (t *Tailer) emitReady(ctx context.Context, records []Record) (done bool, em
 			t.stats.Duplicates++
 			continue
 		}
-		if t.opts.Filter != nil {
-			_, filterSpan := Tracer().Start(ctx, "filter_event")
-			if filterSpan.IsRecording() {
-				filterSpan.SetAttributes(RecordAttributes(r)...)
-			}
-			matched, err := t.opts.Filter.Match(r)
-			if filterSpan.IsRecording() {
-				filterSpan.SetAttributes(attribute.Bool("filter.matched", matched))
-			}
-			if err != nil {
-				RecordSpanError(filterSpan, err)
-			}
-			filterSpan.End()
-			if err != nil {
-				return false, emitted, fmt.Errorf("filtering record %s: %w", r.ID, err)
-			}
-			if !matched {
-				t.lastID = r.ID
-				t.lastLedger = r.Sequence
-				t.stats.Filtered++
-				for i := range t.pages {
-					if _, ok := t.pages[i].records[r.ID]; ok {
-						t.pages[i].page.Records--
-						delete(t.pages[i].records, r.ID)
-						break
-					}
-				}
-				t.reportReadyPages()
-				continue
-			}
+		matched, err := t.matchFilter(ctx, r)
+		if err != nil {
+			return false, emitted, err
 		}
-
-		// The sink_write span covers the external write. A sink that accepts
-		// the context can nest its own per-destination spans beneath it; one
-		// that does not is still measured, just as a single span.
-		sinkCtx, sinkSpan := Tracer().Start(ctx, "sink_write")
-		if sinkSpan.IsRecording() {
-			sinkSpan.SetAttributes(RecordAttributes(r)...)
-			sinkSpan.SetAttributes(attribute.String("sink.type", fmt.Sprintf("%T", t.sink)))
+		if !matched {
+			continue
 		}
-		var emitErr error
-		if contextSink, ok := t.sink.(ContextSink); ok {
-			emitErr = contextSink.EmitContext(sinkCtx, r)
-		} else {
-			emitErr = t.sink.Emit(r)
+		if err := t.deliverRecord(ctx, r); err != nil {
+			return false, emitted, err
 		}
-		if emitErr != nil {
-			RecordSpanError(sinkSpan, emitErr)
-			sinkSpan.End()
-			return false, emitted, fmt.Errorf("writing record %s: %w", r.ID, emitErr)
-		}
-		sinkSpan.End()
-		t.lastID = r.ID
-		t.lastLedger = r.Sequence
-		t.stats.Emitted++
 		emitted++
-		t.reportReadyPages()
-
-		// Persist at the cursor the record was fetched from: the record is
-		// out, and the next run must both resume at or before it and know
-		// what to suppress.
-		if err := t.persist(ctx); err != nil {
-			return false, emitted, err
-		}
-
-		// The position becomes durable only once the record is out: the
-		// state file is written after the emit, never before, so it can
-		// never run ahead of the stream. A crash in between re-emits this
-		// one record on restart — at-least-once, as documented — and the
-		// restored high-water mark suppresses anything already delivered.
-		if err := t.persistState(r.ID, r.Sequence); err != nil {
-			return false, emitted, err
-		}
-
 		if t.opts.Limit > 0 && t.stats.Emitted >= t.opts.Limit {
 			return true, emitted, nil
 		}
 	}
 	return false, emitted, nil
+}
+
+func (t *Tailer) emitReadyWithWAL(ctx context.Context, records []Record) (done bool, emitted int, err error) {
+	toDeliver := make([]Record, 0, len(records))
+	remaining := -1
+	if t.opts.Limit > 0 {
+		remaining = t.opts.Limit - t.stats.Emitted
+		if remaining <= 0 {
+			return true, 0, nil
+		}
+	}
+	for _, r := range records {
+		if t.lastID != "" && r.ID <= t.lastID {
+			t.stats.Duplicates++
+			continue
+		}
+		matched, err := t.matchFilter(ctx, r)
+		if err != nil {
+			return false, 0, err
+		}
+		if !matched {
+			continue
+		}
+		toDeliver = append(toDeliver, r)
+		if remaining > 0 && len(toDeliver) >= remaining {
+			break
+		}
+	}
+	if len(toDeliver) == 0 {
+		return false, 0, nil
+	}
+	if err := t.opts.WAL.AppendBatch(toDeliver); err != nil {
+		return false, 0, fmt.Errorf("journaling page to wal: %w", err)
+	}
+	for _, r := range toDeliver {
+		if err := t.deliverRecord(ctx, r); err != nil {
+			return false, emitted, err
+		}
+		emitted++
+	}
+	if err := t.flushOutput(ctx); err != nil {
+		return false, emitted, fmt.Errorf("flushing output: %w", err)
+	}
+	if err := t.opts.WAL.Commit(); err != nil {
+		return false, emitted, fmt.Errorf("committing wal: %w", err)
+	}
+	return t.opts.Limit > 0 && t.stats.Emitted >= t.opts.Limit, emitted, nil
+}
+
+func (t *Tailer) replayWAL(ctx context.Context) error {
+	if t.opts.WAL == nil {
+		return nil
+	}
+	replayed, err := t.opts.WAL.Replay()
+	if err != nil {
+		return fmt.Errorf("replaying wal: %w", err)
+	}
+	if len(replayed) == 0 {
+		return nil
+	}
+	for _, r := range replayed {
+		if t.lastID != "" && r.ID <= t.lastID {
+			t.stats.Duplicates++
+			continue
+		}
+		if err := t.deliverRecord(ctx, r); err != nil {
+			return err
+		}
+		if t.opts.Limit > 0 && t.stats.Emitted >= t.opts.Limit {
+			break
+		}
+	}
+	if err := t.flushOutput(ctx); err != nil {
+		return fmt.Errorf("flushing replayed wal records: %w", err)
+	}
+	if err := t.opts.WAL.Commit(); err != nil {
+		return fmt.Errorf("committing replayed wal: %w", err)
+	}
+	return nil
+}
+
+func (t *Tailer) matchFilter(ctx context.Context, r Record) (bool, error) {
+	if t.opts.Filter == nil {
+		return true, nil
+	}
+	_, filterSpan := Tracer().Start(ctx, "filter_event")
+	if filterSpan.IsRecording() {
+		filterSpan.SetAttributes(RecordAttributes(r)...)
+	}
+	matched, err := t.opts.Filter.Match(r)
+	if filterSpan.IsRecording() {
+		filterSpan.SetAttributes(attribute.Bool("filter.matched", matched))
+	}
+	if err != nil {
+		RecordSpanError(filterSpan, err)
+	}
+	filterSpan.End()
+	if err != nil {
+		return false, fmt.Errorf("filtering record %s: %w", r.ID, err)
+	}
+	if !matched {
+		t.lastID = r.ID
+		t.lastLedger = r.Sequence
+		t.pendingToken = r.ID
+		t.pendingLedger = r.Sequence
+		t.checkpointDirty = true
+		t.stats.Filtered++
+		for i := range t.pages {
+			if _, ok := t.pages[i].records[r.ID]; ok {
+				t.pages[i].page.Records--
+				delete(t.pages[i].records, r.ID)
+				break
+			}
+		}
+		t.reportReadyPages()
+		return false, nil
+	}
+	return true, nil
+}
+
+func (t *Tailer) deliverRecord(ctx context.Context, r Record) error {
+	// The sink_write span covers the external write. A sink that accepts
+	// the context can nest its own per-destination spans beneath it; one
+	// that does not is still measured, just as a single span.
+	sinkCtx, sinkSpan := Tracer().Start(ctx, "sink_write")
+	if sinkSpan.IsRecording() {
+		sinkSpan.SetAttributes(RecordAttributes(r)...)
+		sinkSpan.SetAttributes(attribute.String("sink.type", fmt.Sprintf("%T", t.sink)))
+	}
+	var emitErr error
+	if contextSink, ok := t.sink.(ContextSink); ok {
+		emitErr = contextSink.EmitContext(sinkCtx, r)
+	} else {
+		emitErr = t.sink.Emit(r)
+	}
+	if emitErr != nil {
+		RecordSpanError(sinkSpan, emitErr)
+		sinkSpan.End()
+		return fmt.Errorf("writing record %s: %w", r.ID, emitErr)
+	}
+	sinkSpan.End()
+	t.lastID = r.ID
+	t.lastLedger = r.Sequence
+	if r.Sequence > t.lastEmittedLedger {
+		t.lastEmittedLedger = r.Sequence
+	}
+	t.pendingToken = r.ID
+	t.pendingLedger = r.Sequence
+	t.checkpointDirty = true
+	t.stats.Emitted++
+	t.reportReadyPages()
+
+	// The position is held in memory and only committed after the sink
+	// has flushed (or immediately for an unbuffered sink whose Emit is
+	// already durable). A checkpoint on the configured interval bounds
+	// how long progress can wait when no page boundary arrives.
+	if t.immediateCheckpoint {
+		if err := t.commitCheckpoint(ctx); err != nil {
+			return err
+		}
+	} else if t.checkpointInterval > 0 && t.opts.Clock.Now().Sub(t.lastCheckpoint) >= t.checkpointInterval {
+		if err := t.flushAndCheckpoint(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // restoreState resumes the in-memory position from the persisted one.
@@ -1353,6 +1650,7 @@ func (t *Tailer) restoreState() error {
 		t.cursor = st.PagingToken
 	}
 	t.lastID = st.LastID
+	t.lastCheckpoint = t.opts.Clock.Now()
 	return nil
 }
 
@@ -1361,6 +1659,12 @@ func (t *Tailer) restoreState() error {
 // is configured, which keeps the non-durable path free of extra work.
 func (t *Tailer) persistState(pagingToken string, ledger uint32) error {
 	if t.opts.State == nil {
+		return nil
+	}
+	if pagingToken == "" {
+		pagingToken = t.lastID
+	}
+	if pagingToken == "" && t.lastID == "" {
 		return nil
 	}
 	st := State{

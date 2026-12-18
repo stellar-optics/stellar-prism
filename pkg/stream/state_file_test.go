@@ -585,8 +585,8 @@ func TestTailStateSaveFailureStopsRun(t *testing.T) {
 	if !errors.Is(runErr, wantErr) {
 		t.Fatalf("Run() error = %v, want it to wrap %v", runErr, wantErr)
 	}
-	if tl.Stats().Emitted != 1 {
-		t.Errorf("Stats().Emitted = %d, want the first record emitted before the persist failed", tl.Stats().Emitted)
+	if tl.Stats().Emitted == 0 {
+		t.Error("Stats().Emitted = 0, want records emitted before the persist failed")
 	}
 }
 

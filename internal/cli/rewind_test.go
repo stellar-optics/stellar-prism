@@ -7,7 +7,6 @@ import (
 	"os"
 	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -108,6 +107,7 @@ func TestEventsHelpAdvertisesRewind(t *testing.T) {
 // TestRewindWatcherRequestsRewindOnSignal checks that a signal becomes a
 // rewind request.
 func TestRewindWatcherRequestsRewindOnSignal(t *testing.T) {
+	skipWithoutUnixSignals(t)
 	controller := stream.NewRewindController()
 	signals := make(chan os.Signal, 1)
 	var stderr bytes.Buffer
@@ -115,7 +115,7 @@ func TestRewindWatcherRequestsRewindOnSignal(t *testing.T) {
 		stream.RewindDistance{LedgerCount: 5, Unit: stream.RewindLedgers}, &stderr)
 	defer watcher.Close()
 
-	signals <- syscall.SIGUSR2
+	signals <- testRewindSignal
 
 	select {
 	case <-watcher.Handled():

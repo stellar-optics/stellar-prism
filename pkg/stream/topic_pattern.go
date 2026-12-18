@@ -325,6 +325,13 @@ func (m *TopicPatternMatcher) Matches(topics []string) bool {
 	return false
 }
 
+// MatchesXDR reports whether any compiled tuple matches the base64 ScVal
+// topic list carried on stream.Event.TopicXDR. The matcher is safe for
+// concurrent use.
+func (m *TopicPatternMatcher) MatchesXDR(topicsXDR []string) bool {
+	return m.matchesXDR(topicsXDR)
+}
+
 func (m *TopicPatternMatcher) matchesXDR(topics []string) bool {
 	if m == nil {
 		return true

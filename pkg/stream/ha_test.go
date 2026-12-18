@@ -3,6 +3,7 @@ package stream_test
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -619,5 +620,201 @@ func TestLeaderElectionStandbyPollDefaultsAndCap(t *testing.T) {
 	}
 	if got := e.StandbyPoll(); got != 50*time.Millisecond {
 		t.Errorf("StandbyPoll = %v, want it capped at the heartbeat", got)
+	}
+}
+
+// TestLeaderElectionTruncatedRecordWaitsForTTL verifies that a zero-length or
+// partial/unparseable lease record is treated as unknown rather than
+// immediately expired: a standby cannot acquire or fence the lease until one
+// full TTL has elapsed since the record file's mtime.
+func TestLeaderElectionTruncatedRecordWaitsForTTL(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		content []byte
+	}{
+		{name: "zero-length record", content: nil},
+		{name: "truncated JSON record", content: []byte(`{"holder":"leader","epoch":1`)},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name+"/lock-free", func(t *testing.T) {
+			t.Parallel()
+
+			path := filepath.Join(t.TempDir(), "prism.lock")
+			recordPath := path + ".lease"
+			clock := newManualClock()
+			ttl := 30 * time.Millisecond
+
+			standby, err := stream.NewLeaderElection(stream.LeaderElectionOptions{
+				Path:      path,
+				Holder:    "standby",
+				Heartbeat: 10 * time.Millisecond,
+				TTL:       ttl,
+				Clock:     clock,
+			})
+			if err != nil {
+				t.Fatalf("NewLeaderElection() error = %v", err)
+			}
+			defer func() { _ = standby.Close() }()
+
+			if err := os.WriteFile(recordPath, tc.content, 0o600); err != nil {
+				t.Fatalf("WriteFile() error = %v", err)
+			}
+			mtime := clock.Now()
+			if err := os.Chtimes(recordPath, mtime, mtime); err != nil {
+				t.Fatalf("Chtimes() error = %v", err)
+			}
+
+			// Immediately after corruption, standby must NOT acquire.
+			acquired, err := standby.Acquire(context.Background())
+			if err != nil {
+				t.Fatalf("Acquire() error = %v", err)
+			}
+			if acquired {
+				t.Fatal("standby acquired lease immediately despite corrupt record")
+			}
+
+			// Still within TTL: must NOT acquire.
+			clock.advance(ttl - time.Millisecond)
+			acquired, err = standby.Acquire(context.Background())
+			if err != nil {
+				t.Fatalf("Acquire() error = %v", err)
+			}
+			if acquired {
+				t.Fatal("standby acquired lease before full TTL elapsed")
+			}
+
+			// Once one full TTL has elapsed since mtime, takeover succeeds.
+			clock.advance(time.Millisecond)
+			acquired, err = standby.Acquire(context.Background())
+			if err != nil {
+				t.Fatalf("Acquire() after TTL error = %v", err)
+			}
+			if !acquired {
+				t.Fatal("standby did not acquire lease after full TTL elapsed")
+			}
+		})
+
+		t.Run(tc.name+"/lock-held", func(t *testing.T) {
+			t.Parallel()
+
+			path := filepath.Join(t.TempDir(), "prism.lock")
+			recordPath := path + ".lease"
+			clock := newManualClock()
+			ttl := 30 * time.Millisecond
+
+			leader, err := stream.NewLeaderElection(stream.LeaderElectionOptions{
+				Path:      path,
+				Holder:    "leader",
+				Heartbeat: 10 * time.Millisecond,
+				TTL:       ttl,
+				Clock:     clock,
+			})
+			if err != nil {
+				t.Fatalf("NewLeaderElection(leader) error = %v", err)
+			}
+			defer func() { _ = leader.Close() }()
+
+			standby, err := stream.NewLeaderElection(stream.LeaderElectionOptions{
+				Path:      path,
+				Holder:    "standby",
+				Heartbeat: 10 * time.Millisecond,
+				TTL:       ttl,
+				Clock:     clock,
+			})
+			if err != nil {
+				t.Fatalf("NewLeaderElection(standby) error = %v", err)
+			}
+			defer func() { _ = standby.Close() }()
+
+			if acquired, err := leader.Acquire(context.Background()); err != nil || !acquired {
+				t.Fatalf("leader.Acquire() = %v, %v", acquired, err)
+			}
+
+			// Simulate a truncated/zero-length record on disk.
+			if err := os.WriteFile(recordPath, tc.content, 0o600); err != nil {
+				t.Fatalf("WriteFile() error = %v", err)
+			}
+			mtime := clock.Now()
+			if err := os.Chtimes(recordPath, mtime, mtime); err != nil {
+				t.Fatalf("Chtimes() error = %v", err)
+			}
+
+			// Before TTL elapses, standby must NOT fence the leader.
+			clock.advance(ttl / 2)
+			if acquired, err := standby.Acquire(context.Background()); err != nil || acquired {
+				t.Fatalf("standby.Acquire() = %v, %v, want false, nil", acquired, err)
+			}
+			renewed, err := leader.Renew(context.Background())
+			if err != nil {
+				t.Fatalf("leader.Renew() error = %v", err)
+			}
+			if !renewed {
+				t.Fatal("leader was fenced before TTL elapsed on corrupt record")
+			}
+		})
+	}
+}
+
+// TestLeaderElectionAtomicWriteNeverExposesPartialRecord verifies that
+// lockless concurrent readers never observe an empty or partial lease record
+// while a leader is actively renewing.
+func TestLeaderElectionAtomicWriteNeverExposesPartialRecord(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "prism.lock")
+	recordPath := path + ".lease"
+
+	leader := newElection(t, path, stream.RealClock{})
+	defer func() { _ = leader.Close() }()
+
+	if acquired, err := leader.Acquire(context.Background()); err != nil || !acquired {
+		t.Fatalf("Acquire() = %v, %v", acquired, err)
+	}
+
+	stop := make(chan struct{})
+	readErr := make(chan error, 1)
+	go func() {
+		for {
+			select {
+			case <-stop:
+				readErr <- nil
+				return
+			default:
+			}
+			data, err := os.ReadFile(recordPath)
+			if err != nil {
+				readErr <- fmt.Errorf("ReadFile: %w", err)
+				return
+			}
+			if len(data) == 0 {
+				readErr <- errors.New("observed zero-length lease record")
+				return
+			}
+			var rec stream.LeaseRecord
+			if err := json.Unmarshal(data, &rec); err != nil {
+				readErr <- fmt.Errorf("observed partial/invalid JSON %q: %w", string(data), err)
+				return
+			}
+			if rec.Holder == "" || rec.Epoch == 0 {
+				readErr <- fmt.Errorf("observed incomplete record: %+v", rec)
+				return
+			}
+		}
+	}()
+
+	for range 100 {
+		renewed, err := leader.Renew(context.Background())
+		if err != nil || !renewed {
+			close(stop)
+			<-readErr
+			t.Fatalf("Renew() = %v, %v", renewed, err)
+		}
+	}
+	close(stop)
+	if err := <-readErr; err != nil {
+		t.Fatal(err)
 	}
 }

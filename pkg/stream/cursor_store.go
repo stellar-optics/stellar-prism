@@ -348,6 +348,9 @@ func (s *FileMetadataStore) rewrite(keep func(index int, line []byte) (bool, err
 	if err := os.Rename(tmpName, s.path); err != nil {
 		return fmt.Errorf("replacing cursor metadata file %s: %w", s.path, err)
 	}
+	if err := syncDirForRename(filepath.Dir(s.path)); err != nil {
+		return fmt.Errorf("syncing cursor metadata directory for %s: %w", s.path, err)
+	}
 
 	stats.Kept = kept
 	stats.Removed = removed
