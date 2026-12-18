@@ -44,6 +44,28 @@ jobs:
             exit 1
           fi
 
+      - name: Verify buf lint
+        run: |
+          go install github.com/bufbuild/buf/cmd/buf@latest
+          buf lint --config buf.yaml
+
+      - name: Verify buf breaking
+        run: |
+          go install github.com/bufbuild/buf/cmd/buf@latest
+          buf breaking --config buf.yaml main
+
+      - name: Generate Go code from proto
+        run: |
+          go install github.com/bufbuild/buf/cmd/buf@latest
+          buf generate
+
+      - name: Check for generated code changes
+        run: |
+          if ! git diff --exit-code -- proto/ prism/; then
+            echo "::error::Generated code has changed. Run 'buf generate' to update."
+            exit 1
+          fi
+
       - name: Build
         run: go build ./...
 

@@ -21,6 +21,17 @@ service PrismStream {
   rpc StreamLedgers(LedgerRequest) returns (stream LedgerResponse);
 }
 
+// EventStreamService provides a secondary service alias whose RPCs are
+// equivalent to PrismStream. It exists solely so that clients using the
+// naming "EventStreamService" / "FilterRequest" continue to work without
+// code generation. This service is declared in prism.proto so that all
+// gRPC toolchains can generate stubs for it; the hand-written
+// proto/event_stream_service.go is deprecated and will be removed once
+// code generation is wired up.
+service EventStreamService {
+  rpc Subscribe(EventRequest) returns (stream EventResponse);
+}
+
 // EventRequest selects events. With no fields set, every event the server
 // emits is streamed. contract_id is kept for old clients and is combined with
 // contract_ids; the two contract fields are ORed.
@@ -37,6 +48,10 @@ message EventRequest {
   repeated string event_types = 5;
   // Resume after this record ID using the server's bounded replay history.
   string after_id = 6;
+  // Start subscription from this ledger sequence. If from_ledger is older
+  // than the buffered replay ring, OutOfRange is returned with the oldest
+  // available ledger.
+  uint32 from_ledger = 7;
 }
 
 // LedgerRequest is reserved for ledger subscriptions; from_ledger is not yet

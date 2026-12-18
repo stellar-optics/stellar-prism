@@ -1,0 +1,13 @@
+version: v1
+
+templates:
+- name: go
+  version: v1.29.0
+
+plugins:
+- name: go
+  path: go
+- name: grpc
+  path: grpc
+  opt:
+    - paths=source_relative

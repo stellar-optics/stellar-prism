@@ -1,0 +1,9 @@
+version: v1
+
+name: stellar-prism
+
+lint:
+
+breaking:
+  ignore:
+    - "PROTO_FIELD_15568"  # ignore specific field number changes, adjust as needed
