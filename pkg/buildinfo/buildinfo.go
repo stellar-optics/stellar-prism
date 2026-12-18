@@ -52,7 +52,9 @@ func FromDebug(bi *debug.BuildInfo, ok bool, versionOverride string) Info {
 			case "vcs.time":
 				info.CommitTime = s.Value
 			case "vcs.modified":
-				info.Modified, _ = strconv.ParseBool(s.Value)
+				if modified, err := strconv.ParseBool(s.Value); err == nil {
+					info.Modified = modified
+				}
 			}
 		}
 		for _, dep := range bi.Deps {

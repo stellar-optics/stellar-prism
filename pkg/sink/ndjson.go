@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/stellar-optics/stellar-xdr-lens/pkg/lens"
@@ -30,6 +31,7 @@ import (
 // {type, value} envelope lens emits, so a jq expression written against
 // `lens decode --json` works unchanged here.
 type NDJSON struct {
+	mu      sync.Mutex
 	w       *bufio.Writer
 	enc     *json.Encoder
 	decode  bool
@@ -257,10 +259,12 @@ type wasmLine struct {
 
 // Emit implements stream.Sink.
 func (n *NDJSON) Emit(r stream.Record) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
 	if err := n.encode(r); err != nil {
 		return err
 	}
-	return n.Flush()
+	return n.flush()
 }
 
 // ImmediateCheckpoint reports that Emit flushes each record before it
@@ -270,12 +274,14 @@ func (n *NDJSON) ImmediateCheckpoint() bool { return true }
 // EmitBatch implements stream.BatchSink, writing a whole batch before a
 // single flush.
 func (n *NDJSON) EmitBatch(records []stream.Record) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
 	for _, r := range records {
 		if err := n.encode(r); err != nil {
 			return err
 		}
 	}
-	return n.Flush()
+	return n.flush()
 }
 
 func (n *NDJSON) encode(r stream.Record) error {
@@ -736,6 +742,13 @@ func (n *NDJSON) decodeXDRs(values []string) ([]json.RawMessage, error) {
 
 // Flush implements stream.Sink.
 func (n *NDJSON) Flush() error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.flush()
+}
+
+// flush writes buffered output. The caller must hold n.mu.
+func (n *NDJSON) flush() error {
 	if err := n.w.Flush(); err != nil {
 		return fmt.Errorf("ndjson: flush: %w", err)
 	}

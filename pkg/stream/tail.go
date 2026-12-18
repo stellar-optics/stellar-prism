@@ -896,19 +896,17 @@ func (t *Tailer) waitWithCheckpoint(ctx context.Context, d time.Duration) error 
 		return t.opts.Clock.Sleep(ctx, d)
 	}
 	deadline := t.opts.Clock.Now().Add(d)
-	for {
-		if err := t.opts.Clock.Sleep(ctx, interval); err != nil {
-			return err
-		}
-		if err := t.flushAndCheckpoint(ctx); err != nil {
-			return err
-		}
-		remaining := deadline.Sub(t.opts.Clock.Now())
-		if remaining <= 0 {
-			return nil
-		}
-		return t.opts.Clock.Sleep(ctx, remaining)
+	if err := t.opts.Clock.Sleep(ctx, interval); err != nil {
+		return err
 	}
+	if err := t.flushAndCheckpoint(ctx); err != nil {
+		return err
+	}
+	remaining := deadline.Sub(t.opts.Clock.Now())
+	if remaining <= 0 {
+		return nil
+	}
+	return t.opts.Clock.Sleep(ctx, remaining)
 }
 
 // pollPage fetches one page inside a poll_page span and returns the span's
