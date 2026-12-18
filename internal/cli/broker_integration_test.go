@@ -32,6 +32,11 @@ func TestKafkaIntegrationPublishesOneEvent(t *testing.T) {
 	if brokers == "" || topic == "" {
 		t.Skip("set PRISM_KAFKA_BROKERS and PRISM_KAFKA_TOPIC to run against a real Kafka broker")
 	}
+	// The CLI rejects configuring both broker sinks. When the Kafka test runs
+	// in an environment that also sets the AMQP variables (for example the
+	// integration CI workflow), clear them for this test.
+	t.Setenv("PRISM_AMQP_URL", "")
+	t.Setenv("PRISM_AMQP_QUEUE", "")
 
 	srv := fakerpc.NewServer(fakerpc.MakeEvents(9000, 1), fakerpc.WithPageLimit(10))
 	withFake(t, srv)
@@ -83,6 +88,10 @@ func TestAMQPIntegrationPublishesDurableMessage(t *testing.T) {
 	if url == "" || queue == "" {
 		t.Skip("set PRISM_AMQP_URL and PRISM_AMQP_QUEUE to run against a real AMQP broker")
 	}
+	// The CLI rejects configuring both broker sinks. Clear the Kafka variables
+	// so this test only selects the AMQP sink when both sets are present.
+	t.Setenv("PRISM_KAFKA_BROKERS", "")
+	t.Setenv("PRISM_KAFKA_TOPIC", "")
 
 	srv := fakerpc.NewServer(fakerpc.MakeEvents(9100, 1), fakerpc.WithPageLimit(10))
 	withFake(t, srv)

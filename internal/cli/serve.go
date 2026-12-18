@@ -8,6 +8,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -33,6 +35,8 @@ func newServeCmd(g *globalFlags, stdout, stderr io.Writer) *cobra.Command {
 	cmd.Flags().StringVar(&g.tlsCert, "tls-cert", "", "path to TLS certificate file (PEM)")
 	cmd.Flags().StringVar(&g.tlsKey, "tls-key", "", "path to TLS private key file (PEM)")
 	cmd.Flags().BoolVar(&g.tlsAutoReload, "tls-auto-reload", false, "dynamically reload TLS certificate on file change")
+	cmd.Flags().StringVar(&g.tlsClientCA, "tls-client-ca", "", "require and verify client certificates signed by this CA (PEM); enables mTLS")
+	cmd.Flags().StringVar(&g.serveAuthToken, "serve-auth-token", "", "require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN)")
 	flag := cmd.Flags().Lookup("follow")
 	flag.DefValue = "true"
 	if err := flag.Value.Set("true"); err != nil {
@@ -155,13 +159,19 @@ func startBroadcasts(ctx context.Context, g *globalFlags, out stream.Sink, stder
 		output  stream.Sink
 		close   func() error
 	}
+	authToken := g.serveAuthToken
+	if authToken == "" {
+		authToken = os.Getenv("PRISM_SERVE_AUTH_TOKEN")
+	}
 	var endpoints []endpoint
 	if g.serveSSE != "" {
 		s := sink.NewSSE()
+		s.SetAuth(authToken, g.onAuthReject)
 		endpoints = append(endpoints, endpoint{g.serveSSE, s, s, s.Close})
 	}
 	if g.serveWS != "" {
 		s := sink.NewWebSocket()
+		s.SetAuth(authToken, g.onAuthReject)
 		endpoints = append(endpoints, endpoint{g.serveWS, s, s, s.Close})
 	}
 	var servers []*http.Server
@@ -196,6 +206,10 @@ func startBroadcasts(ctx context.Context, g *globalFlags, out stream.Sink, stder
 	}
 
 	var tlsCfg *tls.Config
+	if g.tlsClientCA != "" && g.tlsCert == "" && g.tlsKey == "" {
+		cleanup()
+		return nil, nil, fmt.Errorf("--tls-client-ca requires --tls-cert and --tls-key")
+	}
 	if g.tlsCert != "" || g.tlsKey != "" {
 		if g.tlsCert == "" || g.tlsKey == "" {
 			cleanup()
@@ -209,6 +223,11 @@ func startBroadcasts(ctx context.Context, g *globalFlags, out stream.Sink, stder
 			return nil, nil, fmt.Errorf("tls setup: %w", err)
 		}
 		tlsCfg = reloader.TLSConfig()
+		if err := sink.ConfigureClientCA(tlsCfg, g.tlsClientCA); err != nil {
+			_ = reloader.Close()
+			cleanup()
+			return nil, nil, err
+		}
 		prevCleanup := cleanup
 		cleanup = func() {
 			_ = reloader.Close()
@@ -218,6 +237,7 @@ func startBroadcasts(ctx context.Context, g *globalFlags, out stream.Sink, stder
 
 	combined := &broadcastOutput{next: out}
 	for _, e := range endpoints {
+		warnInsecureBind(stderr, e.address, tlsCfg != nil, authToken != "")
 		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", e.address)
 		if err != nil {
 			cleanup()
@@ -248,6 +268,7 @@ func startBroadcasts(ctx context.Context, g *globalFlags, out stream.Sink, stder
 		}()
 	}
 	if g.serveGRPC != "" {
+		warnInsecureBind(stderr, g.serveGRPC, tlsCfg != nil, authToken != "")
 		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", g.serveGRPC)
 		if err != nil {
 			cleanup()
@@ -257,6 +278,12 @@ func startBroadcasts(ctx context.Context, g *globalFlags, out stream.Sink, stder
 		var grpcOpts []grpc.ServerOption
 		if tlsCfg != nil {
 			grpcOpts = append(grpcOpts, grpc.Creds(credentials.NewTLS(tlsCfg)))
+		}
+		if authToken != "" {
+			grpcOpts = append(grpcOpts,
+				grpc.ChainUnaryInterceptor(sink.BearerAuthUnaryInterceptor(authToken, g.onAuthReject)),
+				grpc.ChainStreamInterceptor(sink.BearerAuthStreamInterceptor(authToken, g.onAuthReject)),
+			)
 		}
 		server := grpc.NewServer(grpcOpts...)
 		prismpb.RegisterPrismStreamServer(server, grpcSink)
@@ -272,4 +299,29 @@ func startBroadcasts(ctx context.Context, g *globalFlags, out stream.Sink, stder
 		}()
 	}
 	return combined, cleanup, nil
+}
+
+// warnInsecureBind prints a startup warning when a listener is reachable from
+// another host and neither TLS nor bearer-token authentication is configured.
+func warnInsecureBind(stderr io.Writer, address string, tlsEnabled, authEnabled bool) {
+	if tlsEnabled || authEnabled || isLoopbackAddress(address) {
+		return
+	}
+	fmt.Fprintf(stderr, "prism: warning: serving on non-loopback address %s without TLS or authentication; add --tls-cert/--tls-key, --tls-client-ca or --serve-auth-token, or bind to 127.0.0.1\n", address)
+}
+
+func isLoopbackAddress(address string) bool {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		host = address
+	}
+	host = strings.Trim(host, "[]")
+	if host == "" {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

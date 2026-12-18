@@ -84,6 +84,9 @@ Accepted by every command.
 | `--sse` | string | — | alias for --serve-sse |
 | `--ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-auth-token` | string | — | require `Authorization: Bearer <token>` on SSE, WebSocket and gRPC (env `PRISM_SERVE_AUTH_TOKEN`; never logged) |
+| `--tls-cert` / `--tls-key` | string | — | TLS certificate and key for served HTTP and gRPC listeners |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
 
 Notes:
 
@@ -204,6 +207,7 @@ prism ledgers --follow --json --output-file /var/log/prism/ledgers.ndjson \
 |---|---|---|---|
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
 | `--resume` | bool | — | resume from the last cursor recorded in --state-file |
+| `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--prune-interval` | duration | `5m0s` | how often to compact the cursor metadata file in the background (0 compacts once) |
 | `--prune-keep` | int | `100` | keep at most this many cursor metadata entries per stream (0 keeps all) |
 | `--prune-max-age` | duration | — | drop cursor metadata entries older than this (0 keeps entries regardless of age) |
@@ -279,9 +283,10 @@ PRISM_PG_DSN=postgres://prism@db/prism prism transactions --follow
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-ttl` | duration | `15s` | how long the lease stays valid without a renewal |
 | `--ha-standby-poll` | duration | `200ms` | how often a standby polls for the lease; bounds failover time after the leader exits |
-| `--health-port` | int | — | serve /healthz, /readyz and /metrics on this port (0 disables the health server) |
+| `--health-port` | int | — | serve /healthz, /readyz and /metrics on 127.0.0.1:PORT (0 disables the health server) |
 | `--max-lag` | uint32 | — | ledgers the stream may be behind before /readyz reports a failure (0 means no limit) |
-| `--metrics-addr` | string | — | serve Prometheus metrics at /metrics on this address, e.g. 127.0.0.1:9090 |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT (0 disables; --metrics-addr takes precedence) |
+| `--metrics-addr` | string | — | serve Prometheus metrics at /metrics on this address, e.g. 127.0.0.1:9090 or 0.0.0.0:9090 |
 
 The lease is a kernel file lock: `flock` on Linux, macOS and the BSDs,
 `fcntl` record locks on Solaris, illumos and AIX, and `LockFileEx` on Windows.
@@ -296,7 +301,9 @@ that supports these locks.
 `--health-port` serves `/healthz`, `/readyz` and a `/metrics` endpoint with
 `prism_stream_lag` (ledgers behind the server) and related gauges.
 `--metrics-addr` serves the sink-side Prometheus metrics, including the
-`prism_ledger_latency_seconds` histogram.
+`prism_ledger_latency_seconds` histogram. Together with `--pprof-port` and
+`--metrics-port`, `--health-port` binds `127.0.0.1` by default; Kubernetes
+users scraping over the pod IP must use `--metrics-addr 0.0.0.0:9090`.
 
 ### Dead-letter queue
 
@@ -376,6 +383,7 @@ headers are always on). See
 | `--sink-zmq` | string | — | ZeroMQ PUB endpoint |
 | `--zmq-topic` | string | `"stellar.events.{{.ContractID}}"` | ZeroMQ topic template using .ContractID, .Topic0, .ID or .Ledger |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--pubsub-ordering` | string | `"contract"` | Pub/Sub message ordering key mode: `"contract"` (order event records by contract ID; leave non-event records unordered) or `"none"` (disable ordering keys) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
@@ -505,6 +513,9 @@ Default `--page-size`: **200**.
 | `--filter-expr` | string | — | client-side boolean expression evaluated against decoded event payloads |
 | `--max-rate` | float | — | maximum events per second to emit (0 disables) |
 | `--max-restarts` | int | — | maximum stream restarts after panics (0 means unlimited) |
+| `--serve-auth-token` | string | — | require `Authorization: Bearer <token>` on SSE, WebSocket and gRPC (env `PRISM_SERVE_AUTH_TOKEN`; 401 / `Unauthenticated` when missing or wrong) |
+| `--tls-cert` / `--tls-key` | string | — | TLS certificate and key for HTTPS/WSS and gRPC |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
 | `--sample-rate` | float | — | fraction of matching events to emit deterministically (0.0 to 1.0; 0 disables) |
 | `--topic` | stringArray | — | topic filter as comma-separated base64 ScVals, with "*" and "**" wildcards; repeatable, up to 5 |
 | `--topic-pattern` | stringArray | — | client-side topic pattern as comma-separated segments over decoded topics: "*", "**", "prefix:TEXT", "re:REGEX", or plain text with "*" and "?" globs; repeatable, up to 5 |
@@ -607,6 +618,9 @@ Default `--page-size`: **100**.
 | `--change` | strings | — | change type to include: created, updated, removed or restored (default: all) |
 | `--contract` | strings | — | contract ID to watch; repeatable |
 | `--entry` | strings | — | entry type to include: contract_data, contract_code or ttl (default: all) |
+| `--ttl-warning-ledgers` | string | `1000` | remaining TTL threshold for warnings: ledger count or duration such as `7d` (5s per ledger; `0` disables) |
+| `--ttl-warning-persistent-ledgers` | string | — | remaining TTL threshold for persistent entries; overrides `--ttl-warning-ledgers` |
+| `--ttl-warning-temporary-ledgers` | string | — | remaining TTL threshold for temporary entries; overrides `--ttl-warning-ledgers` |
 
 ```console
 prism storage --follow
@@ -629,6 +643,9 @@ Default `--page-size`: **100**.
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--network-passphrase` | string | `"Test SDF Network ; September 2015"` | network passphrase for contract ID derivation |
+| `--ttl-warning-ledgers` | string | `1000` | remaining TTL threshold for warnings: ledger count or duration such as `7d` (5s per ledger; `0` disables) |
+| `--ttl-warning-persistent-ledgers` | string | — | remaining TTL threshold for persistent entries; overrides `--ttl-warning-ledgers` |
+| `--ttl-warning-temporary-ledgers` | string | — | remaining TTL threshold for temporary entries; overrides `--ttl-warning-ledgers` |
 | `--watch` | strings | — | contract ID to watch; repeatable |
 
 ```console
@@ -1034,7 +1051,9 @@ use the replacement shown.
 
 | Help text says | Use instead |
 |---|---|
-| `prism --timescale-dsn ...` (root examples) | no TimescaleDB flag is registered; use `--pg-dsn` for cursors, or a Kafka/webhook sink into your database |
 | `prism audit --from-line 1 ...` | no such flag; filter the input first, e.g. `tail -n +2 events.ndjson \| prism audit` |
 
 `--parquet-dir` is a real alias for `--sink-parquet-dir`; both are accepted.
+TimescaleDB/PostgreSQL row ingestion is configured via `--timescale-dsn` (or
+`PRISM_TIMESCALE_DSN`), `--timescale-table`, `--timescale-batch-size`, and
+`--timescale-flush-interval` on every streaming command.

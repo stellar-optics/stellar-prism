@@ -7,21 +7,58 @@ option go_package = "github.com/stellar-optics/stellar-prism/proto;prismpb";
 // PrismStream exposes typed event and ledger subscriptions.
 //
 // Served by `prism serve --serve-grpc ADDR` (pkg/sink/grpc.go). Subscriptions
-// are live-only with a bounded per-client queue. Client integration guide with
-// Go and Python examples: docs/integration/grpc_streaming.md
+// are live-only with a bounded replay window for after_id resumes. Client
+// integration guide with Go and Python examples:
+// docs/integration/grpc_streaming.md
+//
+// Compatibility rules for prism.v1 (see docs/integration/grpc_streaming.md):
+//   - existing field numbers and wire types are never changed or reused;
+//   - new request fields are optional and preserve the old behaviour when unset;
+//   - new response fields are additive, and unknown fields must be ignored;
+//   - breaking changes require a new package version (prism.v2).
 service PrismStream {
   rpc StreamEvents(EventRequest) returns (stream EventResponse);
   rpc StreamLedgers(LedgerRequest) returns (stream LedgerResponse);
 }
 
-// EventRequest selects events. An empty contract_id streams every event the
-// server emits; otherwise only events from that exact strkey contract ID.
-// Topic filtering is configured server-side with `prism serve --topic`.
-message EventRequest { string contract_id = 1; }
+// EventRequest selects events. With no fields set, every event the server
+// emits is streamed. contract_id is kept for old clients and is combined with
+// contract_ids; the two contract fields are ORed.
+message EventRequest {
+  // Deprecated-compatible single contract selector (field 1).
+  string contract_id = 1;
+  // Watch several contracts in one stream. Combined with contract_id.
+  repeated string contract_ids = 2;
+  // Decoded topic patterns, e.g. "transfer,*". Any matching pattern passes.
+  repeated string topic_patterns = 3;
+  // Client-side filter expression evaluated by prism's expression engine.
+  string filter_expr = 4;
+  // Event types to include: contract, system or diagnostic. Empty means all.
+  repeated string event_types = 5;
+  // Resume after this record ID using the server's bounded replay history.
+  string after_id = 6;
+}
+
 // LedgerRequest is reserved for ledger subscriptions; from_ledger is not yet
 // honoured (subscriptions are live-only).
 message LedgerRequest { uint32 from_ledger = 1; }
-// record_json is the record encoded exactly like a `prism events --json --raw`
-// NDJSON line.
-message EventResponse { string id = 1; uint32 ledger = 2; int64 closed_at_unix_ms = 3; bytes record_json = 4; }
-message LedgerResponse { string id = 1; uint32 ledger = 2; int64 closed_at_unix_ms = 3; bytes record_json = 4; }
+
+// EventResponse carries the complete record_json plus typed fields for the
+// common event payload. Typed fields are empty for non-event records.
+message EventResponse {
+  string id = 1;
+  uint32 ledger = 2;
+  int64 closed_at_unix_ms = 3;
+  bytes record_json = 4;
+  string tx_hash = 5;
+  string contract_id = 6;
+  repeated string topics_xdr = 7;
+  string value_xdr = 8;
+}
+
+message LedgerResponse {
+  string id = 1;
+  uint32 ledger = 2;
+  int64 closed_at_unix_ms = 3;
+  bytes record_json = 4;
+}

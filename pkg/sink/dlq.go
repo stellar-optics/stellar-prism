@@ -42,6 +42,11 @@ const DLQKind = "dlq"
 // The original record is preserved field-for-field, so a dead letter can be
 // replayed by decoding Record and handing it back to a sink. Record is nil
 // only for a flush failure, which is not about one record.
+//
+// New entries (version >= 1) use the documented record schema produced by
+// sink.MarshalRecord: the Record is serialized with raw XDR kept losslessly.
+// Old-format entries (version == "" or version == "0") are still accepted
+// and their Record field uses Go field names (ID, Sequence, Event, ...).
 type DLQEntry struct {
 	Kind     string `json:"kind"`
 	FailedAt string `json:"failedAt,omitempty"`
@@ -49,8 +54,22 @@ type DLQEntry struct {
 	Error    string `json:"error"`
 	// Stack is the goroutine stack at the moment the record failed, kept so a
 	// quarantined record explains where in prism it was abandoned.
-	Stack  string         `json:"stack,omitempty"`
+	Stack string `json:"stack,omitempty"`
+	// Record is the original stream.Record that failed. New entries (version
+	// >= 1) serialize it using sink.MarshalRecord(r, false), which produces
+	// the documented lowerCamel schema with raw XDR kept losslessly. Old-format
+	// entries (version == "" or version == "0") use Go field names.
 	Record *stream.Record `json:"record,omitempty"`
+	// Version is the schema version of this entry. Empty or "0" means the
+	// old format (Record uses Go field names). >= 1 means the new format
+	// (Record is serialized via MarshalRecord).
+	Version string `json:"version,omitempty"`
+	// Sink is the name of the failing sink (e.g. "webhook", "kafka", "web").
+	// Added in version 1; omitted in older entries.
+	Sink string `json:"sink,omitempty"`
+	// Attempts is the number of delivery attempts made before the record
+	// was dead-lettered. Added in version 1; omitted in older entries.
+	Attempts int `json:"attempts,omitempty"`
 }
 
 // DLQOptions configures a DLQ.
@@ -296,6 +315,9 @@ func (d *DLQ) recordLocked(r stream.Record, stage string, cause error) error {
 		Error:    cause.Error(),
 		Stack:    string(debug.Stack()),
 		Record:   &r,
+		Version:  "1",
+		Sink:     "",
+		Attempts: 1,
 	}
 	if d.dir != "" {
 		return d.writeDirLocked(entry)

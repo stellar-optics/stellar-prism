@@ -16,6 +16,13 @@ type ContractLifecycleQuery struct {
 	PageLimit         uint
 	ContractIDs       []string
 	NetworkPassphrase string
+	// TTL warning thresholds are passed through to StorageChangeQuery.
+	TTLWarningLedgers              uint32
+	TTLWarningLedgersSet           bool
+	TTLWarningPersistentLedgers    uint32
+	TTLWarningPersistentLedgersSet bool
+	TTLWarningTemporaryLedgers     uint32
+	TTLWarningTemporaryLedgersSet  bool
 }
 
 type ContractLifecycleSource struct {
@@ -29,7 +36,16 @@ func NewContractLifecycleSource(client rpc.Client, q ContractLifecycleQuery) (*C
 	if client == nil {
 		return nil, fmt.Errorf("contract lifecycle source: rpc client is required")
 	}
-	storage, err := NewStorageChangeSource(client, StorageChangeQuery{StartLedger: q.StartLedger, PageLimit: q.PageLimit})
+	storage, err := NewStorageChangeSource(client, StorageChangeQuery{
+		StartLedger:                    q.StartLedger,
+		PageLimit:                      q.PageLimit,
+		TTLWarningLedgers:              q.TTLWarningLedgers,
+		TTLWarningLedgersSet:           q.TTLWarningLedgersSet,
+		TTLWarningPersistentLedgers:    q.TTLWarningPersistentLedgers,
+		TTLWarningPersistentLedgersSet: q.TTLWarningPersistentLedgersSet,
+		TTLWarningTemporaryLedgers:     q.TTLWarningTemporaryLedgers,
+		TTLWarningTemporaryLedgersSet:  q.TTLWarningTemporaryLedgersSet,
+	})
 	if err != nil {
 		return nil, err
 	}

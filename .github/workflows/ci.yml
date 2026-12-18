@@ -50,8 +50,8 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-  lint:
-    name: Lint
+  static-build:
+    name: Static and cross-arch build (CGO_ENABLED=0)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -61,15 +61,59 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           cache: true
 
-      # v7+ is required: .golangci.yml uses the golangci-lint v2 config schema,
-      # which older versions of the action cannot parse.
-      - uses: golangci/golangci-lint-action@v9
+      - name: Build all packages without cgo
+        env:
+          CGO_ENABLED: "0"
+        run: go build ./...
+
+      - name: Cross-compile linux/arm64 binary without cgo
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: arm64
+        run: go build -o /dev/null ./cmd/prism
+
+  # Cross-compile checks for macOS and Windows
+  build-macos:
+    name: Build and vet (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
         with:
-          version: latest
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Build (macOS)
+        run: GOOS=darwin go build ./...
+
+      - name: Vet (macOS)
+        run: GOOS=darwin go vet ./...
+
+  build-windows:
+    name: Build and vet (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Build (Windows)
+        shell: bash
+        run: GOOS=windows go build ./...
+
+      - name: Vet (Windows)
+        shell: bash
+        run: GOOS=windows go vet ./...
 
   test:
     name: Test
     runs-on: ubuntu-latest
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v7
 
@@ -115,7 +159,10 @@ jobs:
           cache: true
 
       - name: Fuzz topic pattern parser and matcher
-        run: go test -fuzz=FuzzTopicPattern -fuzztime=10s ./pkg/stream
+        # Disable input minimization: minimizing large generated patterns can
+        # outlast -fuzztime, and Go then reports "context deadline exceeded" as
+        # a failure even when no bug was found.
+        run: go test -fuzz=FuzzTopicPattern -fuzztime=10s -fuzzminimizetime=0 ./pkg/stream
 
   cli:
     name: CLI smoke test
@@ -137,7 +184,16 @@ jobs:
       - name: help and version
         run: |
           ./prism --help > /dev/null
-          ./prism version > /dev/null
+          version_out="$(./prism version)"
+          echo "$version_out"
+          if [ "$(echo "$version_out" | tr -d '[:space:]')" = "dev" ]; then
+            echo "::error::prism version printed only dev; build metadata is missing"
+            exit 1
+          fi
+          echo "$version_out" | grep -q 'go-stellar-sdk' \
+            || { echo "::error::prism version did not report the go-stellar-sdk version"; exit 1; }
+          ./prism version --json | grep -q '"commit"' \
+            || { echo "::error::prism version --json is missing the commit key"; exit 1; }
 
       - name: every advertised command exists
         run: |

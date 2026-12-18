@@ -21,83 +21,101 @@ import (
 // Environment variables for credentials, so a secret never appears in a
 // process listing or shell history.
 const (
-	webhookSecretEnvVar = "PRISM_WEBHOOK_SECRET"
-	esAPIKeyEnvVar      = "PRISM_ES_API_KEY"
-	gcsTokenEnvVar      = "GOOGLE_OAUTH_ACCESS_TOKEN"
-	awsAccessKeyEnvVar  = "AWS_ACCESS_KEY_ID"
-	awsSecretKeyEnvVar  = "AWS_SECRET_ACCESS_KEY"
-	awsSessionEnvVar    = "AWS_SESSION_TOKEN"
+	webhookSecretEnvVar      = "PRISM_WEBHOOK_SECRET"
+	esAPIKeyEnvVar           = "PRISM_ES_API_KEY"
+	timescaleDSNEnvVar       = "PRISM_TIMESCALE_DSN"
+	alertTelegramTokenEnvVar = "PRISM_ALERT_TELEGRAM_TOKEN"
+	alertPagerDutyKeyEnvVar  = "PRISM_ALERT_PAGERDUTY_ROUTING_KEY"
+	gcsTokenEnvVar           = "GOOGLE_OAUTH_ACCESS_TOKEN"
+	awsAccessKeyEnvVar       = "AWS_ACCESS_KEY_ID"
+	awsSecretKeyEnvVar       = "AWS_SECRET_ACCESS_KEY"
+	awsSessionEnvVar         = "AWS_SESSION_TOKEN"
 )
 
 // sinkFlags are the optional non-stdout destinations shared by streaming
 // commands. Every one is off unless its flag is set, so default behaviour is
 // unchanged and no network is touched.
 type sinkFlags struct {
-	webhookURL          string
-	webhookSecret       string
-	webhookBatch        int
-	webhookTimeout      time.Duration
-	webhookConcurrency  int
-	webhookMaxRetry     int
-	cloudURL            string
-	cloudProvider       string
-	cloudBucket         string
-	cloudPrefix         string
-	cloudRegion         string
-	cloudRecords        int
-	cloudBytes          int
-	cloudTimeout        time.Duration
-	cloudCompress       bool
-	metricsAddr         string
-	fileRotatePath      string
-	fileRotateMaxMB     int64
-	fileRotateBackups   int
-	fileRotateCompress  bool
-	syslogAddress       string
-	syslogFormat        string
-	syslogFacility      string
-	syslogAppName       string
-	esURL               string
-	esIndex             string
-	esUsername          string
-	esPassword          string
-	esAPIKey            string
-	esBatchSize         int
-	esFlushInterval     time.Duration
-	natsURL             string
-	natsSubject         string
-	natsJetStream       bool
-	zmqPubEndpoint      string
-	zmqEndpoint         string
-	zmqTopic            string
-	auditFile           string
-	auditKeyFile        string
-	auditCheckpoint     int
-	parquetDir          string
-	parquetCodec        string
-	parquetRowGroupSize int64
-	parquetMaxSizeMB    int64
-	amqpURL             string
-	amqpQueue           string
-	amqpExchange        string
-	fanoutAsync         bool
-	fanoutBuffer        int
-	fanoutOverflow      string
-	fanoutDLQPath       string
-	clickhouseAddr      string
-	clickhouseDB        string
-	clickhouseUser      string
-	clickhousePassword  string
-	clickhouseBatchSize int
-	sqsQueue            string
-	snsTopic            string
-	awsRegion           string
-	awsBatchSize        int
-	awsFlushInterval    time.Duration
-	pubsubTopic         string
-	metrics             *sink.Prometheus
-	constructedSinks    []io.Closer
+	webhookURL               string
+	webhookSecret            string
+	webhookBatch             int
+	webhookTimeout           time.Duration
+	webhookConcurrency       int
+	webhookMaxRetry          int
+	cloudURL                 string
+	cloudProvider            string
+	cloudBucket              string
+	cloudPrefix              string
+	cloudRegion              string
+	cloudRecords             int
+	cloudBytes               int
+	cloudTimeout             time.Duration
+	cloudCompress            bool
+	metricsAddr              string
+	fileRotatePath           string
+	fileRotateMaxMB          int64
+	fileRotateBackups        int
+	fileRotateCompress       bool
+	syslogAddress            string
+	syslogFormat             string
+	syslogFacility           string
+	syslogAppName            string
+	esURL                    string
+	esIndex                  string
+	esUsername               string
+	esPassword               string
+	esAPIKey                 string
+	esBatchSize              int
+	esFlushInterval          time.Duration
+	natsURL                  string
+	natsSubject              string
+	natsJetStream            bool
+	zmqPubEndpoint           string
+	zmqEndpoint              string
+	zmqTopic                 string
+	auditFile                string
+	auditKeyFile             string
+	auditCheckpoint          int
+	parquetDir               string
+	parquetCodec             string
+	parquetRowGroupSize      int64
+	parquetMaxSizeMB         int64
+	amqpURL                  string
+	amqpQueue                string
+	amqpExchange             string
+	fanoutAsync              bool
+	fanoutBuffer             int
+	fanoutOverflow           string
+	fanoutDLQPath            string
+	clickhouseAddr           string
+	clickhouseDB             string
+	clickhouseUser           string
+	clickhousePassword       string
+	clickhouseBatchSize      int
+	sqsQueue                 string
+	snsTopic                 string
+	awsRegion                string
+	awsBatchSize             int
+	awsFlushInterval         time.Duration
+	pubsubTopic              string
+	pubsubOrdering           string
+	timescaleDSN             string
+	timescaleTable           string
+	timescaleBatchSize       int
+	timescaleFlushInterval   time.Duration
+	alertRules               []string
+	alertTelegramToken       string
+	alertTelegramChatID      string
+	alertTelegramEndpoint    string
+	alertPagerDutyRoutingKey string
+	alertPagerDutyEndpoint   string
+	metrics                  *sink.Prometheus
+	constructedSinks         []io.Closer
 }
+
+// newTimescaleSink is overridden in tests to inject a fake TimescaleDatabase
+// without dialling PostgreSQL.
+var newTimescaleSink = sink.NewTimescale
 
 func (s *sinkFlags) register(cmd *cobra.Command) {
 	flags := cmd.Flags()
@@ -214,10 +232,32 @@ func (s *sinkFlags) register(cmd *cobra.Command) {
 	flags.IntVar(&s.awsBatchSize, "sink-aws-batch-size", sink.AWSBatchLimit, "records per SNS/SQS batch API call (1-10)")
 	flags.DurationVar(&s.awsFlushInterval, "sink-aws-flush-interval", 250*time.Millisecond, "flush a partial SNS/SQS batch after this interval (0 disables the timer)")
 	flags.StringVar(&s.pubsubTopic, "sink-pubsub-topic", "", "Google Pub/Sub topic as projects/PROJECT/topics/TOPIC")
+	flags.StringVar(&s.pubsubOrdering, "pubsub-ordering", string(sink.PubSubOrderingContract), "Pub/Sub message ordering key mode: contract or none")
+	flags.StringVar(&s.timescaleDSN, "timescale-dsn", "",
+		"PostgreSQL/TimescaleDB DSN for row ingestion (default $"+timescaleDSNEnvVar+"; also @/path/to/file or --timescale-dsn-file)")
+	flags.StringVar(&s.timescaleTable, "timescale-table", sink.DefaultTimescaleTable,
+		"PostgreSQL/TimescaleDB destination table (optionally schema.table)")
+	flags.IntVar(&s.timescaleBatchSize, "timescale-batch-size", sink.DefaultTimescaleBatchSize,
+		"rows per TimescaleDB COPY transaction")
+	flags.DurationVar(&s.timescaleFlushInterval, "timescale-flush-interval", sink.DefaultTimescaleFlushInterval,
+		"flush a partial TimescaleDB batch after this interval")
+	flags.StringArrayVar(&s.alertRules, "alert-rule", nil,
+		"alert rule as 'name=...,severity=...,expr=...' (repeatable; optional description=...)")
+	flags.StringVar(&s.alertTelegramToken, "alert-telegram-token", "",
+		"Telegram Bot API token for alert dispatch (default $"+alertTelegramTokenEnvVar+"; also @/path/to/file or --alert-telegram-token-file)")
+	flags.StringVar(&s.alertTelegramChatID, "alert-telegram-chat-id", "",
+		"Telegram chat or channel ID for alert dispatch")
+	flags.StringVar(&s.alertTelegramEndpoint, "alert-telegram-endpoint", "",
+		"override Telegram Bot API endpoint URL (default https://api.telegram.org/bot<token>/sendMessage)")
+	flags.StringVar(&s.alertPagerDutyRoutingKey, "alert-pagerduty-routing-key", "",
+		"PagerDuty Events API v2 routing key for alert dispatch (default $"+alertPagerDutyKeyEnvVar+"; also @/path/to/file or --alert-pagerduty-routing-key-file)")
+	flags.StringVar(&s.alertPagerDutyEndpoint, "alert-pagerduty-endpoint", "",
+		"override PagerDuty Events API v2 endpoint URL (default https://events.pagerduty.com/v2/enqueue)")
 
 	registerSecretFlags(cmd)
 	registerFlagCompletion(cmd, "cloud-provider", "s3", "gcs")
 	registerFlagCompletion(cmd, "parquet-codec", "snappy", "zstd", "gzip", "uncompressed")
+	registerFlagCompletion(cmd, "pubsub-ordering", string(sink.PubSubOrderingContract), string(sink.PubSubOrderingNone))
 	registerFlagCompletion(cmd, "syslog-format", string(sink.SyslogRFC5424), string(sink.SyslogJournald))
 	registerFlagCompletion(cmd, "syslog-facility",
 		"local0", "local1", "local2", "local3", "local4", "local5", "local6", "local7",
@@ -349,6 +389,33 @@ func (s *sinkFlags) validate(cmd *cobra.Command) error {
 	}
 	if s.clickhouseAddr != "" && s.clickhouseBatchSize <= 0 {
 		return fmt.Errorf("--clickhouse-batch-size must be greater than zero")
+	}
+	if s.pubsubOrdering != "" {
+		switch sink.PubSubOrdering(strings.ToLower(strings.TrimSpace(s.pubsubOrdering))) {
+		case sink.PubSubOrderingContract, sink.PubSubOrderingNone:
+		default:
+			return fmt.Errorf(`invalid --pubsub-ordering %q: want "contract" or "none"`, s.pubsubOrdering)
+		}
+	}
+	if s.timescaleBatchSize < 0 {
+		return fmt.Errorf("--timescale-batch-size must not be negative")
+	}
+	if s.timescaleFlushInterval < 0 {
+		return fmt.Errorf("--timescale-flush-interval must not be negative")
+	}
+	if s.resolvedTimescaleDSN() == "" && cmd != nil {
+		if cmd.Flags().Changed("timescale-table") {
+			return fmt.Errorf("--timescale-table requires --timescale-dsn")
+		}
+		if cmd.Flags().Changed("timescale-batch-size") {
+			return fmt.Errorf("--timescale-batch-size requires --timescale-dsn")
+		}
+		if cmd.Flags().Changed("timescale-flush-interval") {
+			return fmt.Errorf("--timescale-flush-interval requires --timescale-dsn")
+		}
+	}
+	if err := s.validateAlerts(); err != nil {
+		return err
 	}
 	if s.fileRotatePath == "" {
 		if s.fileRotateMaxMB < 0 || s.fileRotateBackups < 0 {
@@ -662,13 +729,36 @@ func (s *sinkFlags) addTo(base stream.Sink, decode bool, onAsyncError func(error
 			_ = client.Close()
 			return nil, fmt.Errorf("--sink-pubsub-topic must be projects/PROJECT/topics/TOPIC")
 		}
-		p, e := sink.NewPubSubSink(sink.AdaptPubSubPublisher(client.Publisher(s.pubsubTopic)), decode)
+		publisher := client.Publisher(s.pubsubTopic)
+		ordering := sink.PubSubOrdering(strings.ToLower(strings.TrimSpace(s.pubsubOrdering)))
+		if ordering == "" {
+			ordering = sink.PubSubOrderingContract
+		}
+		if ordering == sink.PubSubOrderingContract {
+			publisher.EnableMessageOrdering = true
+		}
+		p, e := sink.NewPubSubSinkWithOptions(sink.AdaptPubSubPublisher(publisher), sink.PubSubOptions{
+			Decode:   decode,
+			Ordering: ordering,
+		})
 		if e != nil {
 			_ = client.Close()
 			return nil, e
 		}
 		s.constructedSinks = append(s.constructedSinks, client)
 		sinks = append(sinks, p)
+	}
+	if dsn := s.resolvedTimescaleDSN(); dsn != "" {
+		tsSink, tsErr := newTimescaleSink(context.Background(), dsn, sink.TimescaleConfig{
+			Table:         s.timescaleTable,
+			BatchSize:     s.timescaleBatchSize,
+			FlushInterval: s.timescaleFlushInterval,
+		})
+		if tsErr != nil {
+			return nil, tsErr
+		}
+		s.constructedSinks = append(s.constructedSinks, tsSink)
+		sinks = append(sinks, tsSink)
 	}
 
 	if len(sinks) == 1 {
@@ -702,6 +792,92 @@ func (s *sinkFlags) addTo(base stream.Sink, decode bool, onAsyncError func(error
 		return async, nil
 	}
 	return sink.NewMultiSink(sinks, sink.MultiSinkOptions{Policy: sink.MultiSinkAbortAll})
+}
+
+func (s *sinkFlags) resolvedTimescaleDSN() string {
+	if s.timescaleDSN != "" {
+		return s.timescaleDSN
+	}
+	return os.Getenv(timescaleDSNEnvVar)
+}
+
+func (s *sinkFlags) resolvedTelegramToken() string {
+	if s.alertTelegramToken != "" {
+		return s.alertTelegramToken
+	}
+	return os.Getenv(alertTelegramTokenEnvVar)
+}
+
+func (s *sinkFlags) resolvedPagerDutyKey() string {
+	if s.alertPagerDutyRoutingKey != "" {
+		return s.alertPagerDutyRoutingKey
+	}
+	return os.Getenv(alertPagerDutyKeyEnvVar)
+}
+
+func (s *sinkFlags) validateAlerts() error {
+	tgToken := s.resolvedTelegramToken()
+	if tgToken != "" && strings.TrimSpace(s.alertTelegramChatID) == "" {
+		return fmt.Errorf("--alert-telegram-token requires --alert-telegram-chat-id")
+	}
+	if strings.TrimSpace(s.alertTelegramChatID) != "" && tgToken == "" {
+		return fmt.Errorf("--alert-telegram-chat-id requires --alert-telegram-token")
+	}
+	for _, spec := range s.alertRules {
+		if _, err := ParseAlertRule(spec); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// buildAlertEngine constructs a ruleEngine with all configured alert rules and
+// Telegram/PagerDuty dispatchers. Returns nil when no alert rules or
+// dispatchers are configured.
+func (s *sinkFlags) buildAlertEngine(onError func(error)) (*ruleEngine, error) {
+	tgToken := s.resolvedTelegramToken()
+	pdKey := s.resolvedPagerDutyKey()
+	if len(s.alertRules) == 0 && tgToken == "" && pdKey == "" {
+		return nil, nil
+	}
+
+	engine := NewRuleEngine()
+	for _, spec := range s.alertRules {
+		rule, err := ParseAlertRule(spec)
+		if err != nil {
+			return nil, err
+		}
+		if err := engine.AddAlertRule(rule); err != nil {
+			return nil, err
+		}
+	}
+
+	if tgToken != "" {
+		tg, err := sink.NewTelegramSink(sink.TelegramOptions{
+			Token:    tgToken,
+			ChatID:   s.alertTelegramChatID,
+			Endpoint: s.alertTelegramEndpoint,
+			OnError:  onError,
+		})
+		if err != nil {
+			_ = engine.Close()
+			return nil, err
+		}
+		engine.AddAlertSink(tg)
+	}
+	if pdKey != "" {
+		pd, err := sink.NewPagerDutySink(sink.PagerDutyOptions{
+			RoutingKey: pdKey,
+			Endpoint:   s.alertPagerDutyEndpoint,
+			OnError:    onError,
+		})
+		if err != nil {
+			_ = engine.Close()
+			return nil, err
+		}
+		engine.AddAlertSink(pd)
+	}
+	return engine, nil
 }
 
 func (s *sinkFlags) objectStore() (sink.ObjectStore, error) {

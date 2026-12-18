@@ -9,8 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stellar/go-stellar-sdk/xdr"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
 	prismpb "github.com/stellar-optics/stellar-prism/proto"
@@ -126,6 +130,244 @@ func TestGRPCSinkStreamsEventsAndFiltersByContract(t *testing.T) {
 // TestGRPCSinkCloseEndsActiveStreams guards the serve shutdown path: closing
 // the sink must end every handler so GracefulStop can return while a client
 // is still connected.
+func TestGRPCSinkMultiContractTopicExpressionAndTypeFilters(t *testing.T) {
+	t.Parallel()
+
+	sym := func(t *testing.T, name string) string {
+		t.Helper()
+		v, err := xdr.NewScVal(xdr.ScValTypeScvSymbol, xdr.ScSymbol(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		enc, err := xdr.MarshalBase64(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return enc
+	}
+	topicTransfer := sym(t, "transfer")
+	topicOther := sym(t, "other")
+	makeRecord := func(id, contract, topic, evType string, value int64) stream.Record {
+		v, err := xdr.NewScVal(xdr.ScValTypeScvI128, xdr.Int128Parts{Lo: xdr.Uint64(value)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		enc, err := xdr.MarshalBase64(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stream.Record{
+			ID: id, Sequence: 10, Time: time.UnixMilli(1_700_000_000_000).UTC(), Kind: stream.KindEvent,
+			Event: &stream.Event{Type: evType, ContractID: contract, TxHash: "tx-" + id, TopicXDR: []string{topic}, ValueXDR: enc},
+		}
+	}
+
+	s, _, client := startGRPCSink(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	multi, err := client.StreamEvents(ctx, &prismpb.EventRequest{ContractIds: []string{"CA", "CB"}})
+	if err != nil {
+		t.Fatalf("StreamEvents(multi): %v", err)
+	}
+	filtered, err := client.StreamEvents(ctx, &prismpb.EventRequest{
+		ContractIds:   []string{"CA", "CB"},
+		TopicPatterns: []string{"transfer"},
+		FilterExpr:    "value > 100",
+		EventTypes:    []string{"contract"},
+	})
+	if err != nil {
+		t.Fatalf("StreamEvents(filtered): %v", err)
+	}
+	legacy, err := client.StreamEvents(ctx, &prismpb.EventRequest{ContractId: "CB"})
+	if err != nil {
+		t.Fatalf("StreamEvents(legacy): %v", err)
+	}
+	waitForSubscribers(t, s, 3)
+
+	records := []stream.Record{
+		makeRecord("0000000010-0000000001", "CA", topicTransfer, "contract", 150),
+		makeRecord("0000000010-0000000002", "CB", topicTransfer, "contract", 50),
+		makeRecord("0000000010-0000000003", "CB", topicOther, "contract", 150),
+		makeRecord("0000000010-0000000004", "CA", topicTransfer, "system", 150),
+		makeRecord("0000000010-0000000005", "CC", topicTransfer, "contract", 150),
+	}
+	for _, r := range records {
+		if err := s.Emit(r); err != nil {
+			t.Fatalf("Emit: %v", err)
+		}
+	}
+
+	for _, want := range []string{"0000000010-0000000001", "0000000010-0000000002", "0000000010-0000000003"} {
+		msg, err := multi.Recv()
+		if err != nil {
+			t.Fatalf("multi.Recv: %v", err)
+		}
+		if msg.GetId() != want {
+			t.Fatalf("multi got %q, want %q", msg.GetId(), want)
+		}
+	}
+	msg, err := filtered.Recv()
+	if err != nil {
+		t.Fatalf("filtered.Recv: %v", err)
+	}
+	if msg.GetId() != "0000000010-0000000001" {
+		t.Fatalf("filtered got %q, want the single matching record", msg.GetId())
+	}
+	if msg.GetContractId() != "CA" || msg.GetTxHash() != "tx-0000000010-0000000001" ||
+		msg.GetValueXdr() == "" || len(msg.GetTopicsXdr()) != 1 || msg.GetTopicsXdr()[0] != topicTransfer {
+		t.Fatalf("typed response fields missing: %+v", msg)
+	}
+
+	legacyMsg, err := legacy.Recv()
+	if err != nil {
+		t.Fatalf("legacy.Recv: %v", err)
+	}
+	if legacyMsg.GetId() != "0000000010-0000000002" {
+		t.Fatalf("legacy got %q, want CB record", legacyMsg.GetId())
+	}
+	// The next record for CB is the topic-other record, which the legacy
+	// contract_id-only filter still passes (old clients keep working).
+	legacyMsg, err = legacy.Recv()
+	if err != nil {
+		t.Fatalf("legacy.Recv second: %v", err)
+	}
+	if legacyMsg.GetId() != "0000000010-0000000003" {
+		t.Fatalf("legacy second got %q, want CB record", legacyMsg.GetId())
+	}
+}
+
+func TestGRPCSinkRejectsInvalidFilterBeforeStreaming(t *testing.T) {
+	t.Parallel()
+
+	s, _, client := startGRPCSink(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	stream, err := client.StreamEvents(ctx, &prismpb.EventRequest{FilterExpr: "value >"})
+	if err == nil {
+		_, err = stream.Recv()
+	}
+	if status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("invalid expression error = %v, want InvalidArgument", err)
+	}
+
+	stream, err = client.StreamEvents(ctx, &prismpb.EventRequest{TopicPatterns: []string{""}})
+	if err == nil {
+		_, err = stream.Recv()
+	}
+	if status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("invalid topic pattern error = %v, want InvalidArgument", err)
+	}
+	if len(s.events) != 0 {
+		t.Fatalf("invalid subscriptions registered %d subscriber(s), want 0", len(s.events))
+	}
+}
+
+func TestGRPCSinkResumesAfterIDFromReplayHistory(t *testing.T) {
+	t.Parallel()
+
+	s, _, client := startGRPCSink(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	for _, r := range []stream.Record{
+		grpcTestEvent("0000000010-0000000001", "CA", 10),
+		grpcTestEvent("0000000010-0000000002", "CA", 10),
+		grpcTestEvent("0000000010-0000000003", "CA", 10),
+	} {
+		if err := s.Emit(r); err != nil {
+			t.Fatalf("Emit: %v", err)
+		}
+	}
+
+	resumed, err := client.StreamEvents(ctx, &prismpb.EventRequest{AfterId: "0000000010-0000000002"})
+	if err != nil {
+		t.Fatalf("StreamEvents(after_id): %v", err)
+	}
+	waitForSubscribers(t, s, 1)
+
+	msg, err := resumed.Recv()
+	if err != nil {
+		t.Fatalf("resumed.Recv: %v", err)
+	}
+	if msg.GetId() != "0000000010-0000000003" {
+		t.Fatalf("resumed got %q, want the record after after_id", msg.GetId())
+	}
+	if err := s.Emit(grpcTestEvent("0000000010-0000000004", "CA", 10)); err != nil {
+		t.Fatalf("Emit live: %v", err)
+	}
+	msg, err = resumed.Recv()
+	if err != nil {
+		t.Fatalf("resumed live Recv: %v", err)
+	}
+	if msg.GetId() != "0000000010-0000000004" {
+		t.Fatalf("resumed live got %q", msg.GetId())
+	}
+
+	unknown, err := client.StreamEvents(ctx, &prismpb.EventRequest{AfterId: "missing"})
+	if err == nil {
+		_, err = unknown.Recv()
+	}
+	if status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("unknown after_id error = %v, want FailedPrecondition", err)
+	}
+}
+
+func TestGRPCAuthInterceptor(t *testing.T) {
+	t.Parallel()
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewGRPCSink()
+	rejections := 0
+	server := grpc.NewServer(
+		grpc.ChainUnaryInterceptor(BearerAuthUnaryInterceptor("s3cret", func() { rejections++ })),
+		grpc.ChainStreamInterceptor(BearerAuthStreamInterceptor("s3cret", func() { rejections++ })),
+	)
+	prismpb.RegisterPrismStreamServer(server, s)
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(server.Stop)
+	conn, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	client := prismpb.NewPrismStreamClient(conn)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	bad, err := client.StreamEvents(ctx, &prismpb.EventRequest{})
+	if err == nil {
+		_, err = bad.Recv()
+	}
+	if status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("no token error = %v, want Unauthenticated", err)
+	}
+	if rejections != 1 {
+		t.Fatalf("rejections = %d, want 1", rejections)
+	}
+
+	authCtx := metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer s3cret")
+	good, err := client.StreamEvents(authCtx, &prismpb.EventRequest{})
+	if err != nil {
+		t.Fatalf("valid token StreamEvents: %v", err)
+	}
+	waitForSubscribers(t, s, 1)
+	if err := s.Emit(grpcTestEvent("0000000010-0000000001", "CA", 10)); err != nil {
+		t.Fatalf("Emit: %v", err)
+	}
+	msg, err := good.Recv()
+	if err != nil {
+		t.Fatalf("valid token Recv: %v", err)
+	}
+	if msg.GetId() != "0000000010-0000000001" {
+		t.Fatalf("unexpected record %q", msg.GetId())
+	}
+}
+
 func TestGRPCSinkCloseEndsActiveStreams(t *testing.T) {
 	t.Parallel()
 

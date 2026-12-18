@@ -1,10 +1,15 @@
 package stream
 
 import (
+	"context"
 	"reflect"
+	"strings"
 	"testing"
 
+	protocol "github.com/stellar/go-stellar-sdk/protocols/rpc"
 	"github.com/stellar/go-stellar-sdk/xdr"
+
+	"github.com/stellar-optics/stellar-prism/internal/fakerpc"
 )
 
 func TestAverageFeesUsesMostRecentLedgers(t *testing.T) {
@@ -196,5 +201,220 @@ func TestEnvelopeFeeTerms(t *testing.T) {
 				t.Fatalf("envelopeFeeTerms = (%d, %d), want (%d, %d)", gotOps, gotBid, tc.wantOps, tc.wantBid)
 			}
 		})
+	}
+}
+
+func makeFeeStatsLedger(t *testing.T, seq, baseFee, maxTxSetSize uint32) protocol.LedgerInfo {
+	t.Helper()
+	header := xdr.LedgerHeaderHistoryEntry{Header: xdr.LedgerHeader{
+		LedgerSeq:          xdr.Uint32(seq),
+		BaseFee:            xdr.Uint32(baseFee),
+		BaseReserve:        5_000_000,
+		MaxTxSetSize:       xdr.Uint32(maxTxSetSize),
+		TotalCoins:         1_000_000_000,
+		FeePool:            42,
+		LedgerVersion:      23,
+		ScpValue:           xdr.StellarValue{CloseTime: xdr.TimePoint(1_700_000_000 + int64(seq))},
+		SkipList:           [4]xdr.Hash{},
+		PreviousLedgerHash: xdr.Hash{},
+	}}
+	encoded, err := xdr.MarshalBase64(header)
+	if err != nil {
+		t.Fatalf("encoding ledger header: %v", err)
+	}
+	return protocol.LedgerInfo{
+		Hash:            strings.Repeat("ab", 32),
+		Sequence:        seq,
+		LedgerCloseTime: 1_700_000_000 + int64(seq),
+		LedgerHeader:    encoded,
+	}
+}
+
+func makeFeeStatsTx(t *testing.T, seq uint32, appOrder int32, bid uint32, charged int64) protocol.TransactionInfo {
+	t.Helper()
+	env := xdr.TransactionEnvelope{
+		Type: xdr.EnvelopeTypeEnvelopeTypeTx,
+		V1: &xdr.TransactionV1Envelope{Tx: xdr.Transaction{
+			SourceAccount: xdr.MuxedAccount{Type: xdr.CryptoKeyTypeKeyTypeEd25519, Ed25519: &xdr.Uint256{}},
+			Fee:           xdr.Uint32(bid),
+			SeqNum:        xdr.SequenceNumber(appOrder),
+			Cond:          xdr.Preconditions{Type: xdr.PreconditionTypePrecondNone},
+			Memo:          xdr.Memo{Type: xdr.MemoTypeMemoNone},
+			Operations:    []xdr.Operation{{Body: xdr.OperationBody{Type: xdr.OperationTypeInflation}}},
+		}},
+	}
+	envXDR, err := xdr.MarshalBase64(env)
+	if err != nil {
+		t.Fatalf("encoding envelope: %v", err)
+	}
+	results := []xdr.OperationResult{}
+	result := xdr.TransactionResult{
+		FeeCharged: xdr.Int64(charged),
+		Result:     xdr.TransactionResultResult{Code: xdr.TransactionResultCodeTxSuccess, Results: &results},
+	}
+	resXDR, err := xdr.MarshalBase64(result)
+	if err != nil {
+		t.Fatalf("encoding result: %v", err)
+	}
+	return protocol.TransactionInfo{
+		TransactionDetails: protocol.TransactionDetails{
+			Status:           protocol.TransactionStatusSuccess,
+			EnvelopeXDR:      envXDR,
+			ResultXDR:        resXDR,
+			Ledger:           seq,
+			ApplicationOrder: appOrder,
+		},
+	}
+}
+
+func TestFeeStatsSourcePaginates450TransactionsWithMaxLimit(t *testing.T) {
+	t.Parallel()
+	const totalTxs = 450
+	txs := make([]protocol.TransactionInfo, 0, totalTxs)
+	for i := 1; i <= totalTxs; i++ {
+		// Make the last 50 transactions have higher fees so truncation would skew P90/P95/Max.
+		charged := int64(100)
+		if i > 400 {
+			charged = 500
+		}
+		txs = append(txs, makeFeeStatsTx(t, 1000, int32(i), uint32(charged*2), charged))
+	}
+
+	srv := fakerpc.NewLedgerServer(
+		[]protocol.LedgerInfo{makeFeeStatsLedger(t, 1000, 100, 1000)},
+		fakerpc.WithTransactions(txs),
+		fakerpc.WithMaxTransactionsLimit(fakerpc.DefaultMaxTransactionsLimit),
+	)
+
+	// Even when caller asks for PageLimit above 200, FeeStatsSource clamps to 200.
+	src, err := NewFeeStatsSource(srv, LedgerQuery{StartLedger: 1000, PageLimit: 1000})
+	if err != nil {
+		t.Fatalf("NewFeeStatsSource() error = %v", err)
+	}
+	batch, err := src.Fetch(context.Background(), "")
+	if err != nil {
+		t.Fatalf("Fetch() error = %v", err)
+	}
+	if len(batch.Records) != 1 {
+		t.Fatalf("got %d records, want 1", len(batch.Records))
+	}
+	stats := batch.Records[0].FeeStats
+	if stats == nil {
+		t.Fatal("FeeStats is nil")
+	}
+	if stats.Transactions != totalTxs {
+		t.Fatalf("Transactions = %d, want %d", stats.Transactions, totalTxs)
+	}
+	if stats.Truncated {
+		t.Fatal("Truncated = true, want false")
+	}
+	if stats.InclusionFeeCharged == nil || stats.InclusionFeeCharged.Max != 500 || stats.InclusionFeeCharged.P95 != 500 {
+		t.Fatalf("InclusionFeeCharged = %+v, want Max=500 and P95=500 from tail transactions", stats.InclusionFeeCharged)
+	}
+}
+
+func TestFeeStatsSourcePageBoundaryAtEndOfLedger(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name          string
+		ledgers       []uint32
+		countsBySeq   map[uint32]int
+		pageLimit     uint
+		wantCounts    []uint32
+		wantTruncated []bool
+	}{
+		{
+			name:          "exact page boundary followed by next ledger",
+			ledgers:       []uint32{1000, 1001},
+			countsBySeq:   map[uint32]int{1000: 200, 1001: 25},
+			pageLimit:     200,
+			wantCounts:    []uint32{200, 25},
+			wantTruncated: []bool{false, false},
+		},
+		{
+			name:          "exact page boundary at final ledger",
+			ledgers:       []uint32{1000},
+			countsBySeq:   map[uint32]int{1000: 200},
+			pageLimit:     200,
+			wantCounts:    []uint32{200},
+			wantTruncated: []bool{false},
+		},
+		{
+			name:          "smaller custom page size with exact multiple",
+			ledgers:       []uint32{1000, 1001},
+			countsBySeq:   map[uint32]int{1000: 100, 1001: 50},
+			pageLimit:     50,
+			wantCounts:    []uint32{100, 50},
+			wantTruncated: []bool{false, false},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var ledgers []protocol.LedgerInfo
+			var txs []protocol.TransactionInfo
+			for _, seq := range tc.ledgers {
+				ledgers = append(ledgers, makeFeeStatsLedger(t, seq, 100, 1000))
+				for i := 1; i <= tc.countsBySeq[seq]; i++ {
+					txs = append(txs, makeFeeStatsTx(t, seq, int32(i), 200, 100))
+				}
+			}
+			srv := fakerpc.NewLedgerServer(
+				ledgers,
+				fakerpc.WithTransactions(txs),
+				fakerpc.WithMaxTransactionsLimit(fakerpc.DefaultMaxTransactionsLimit),
+			)
+			src, err := NewFeeStatsSource(srv, LedgerQuery{StartLedger: tc.ledgers[0], PageLimit: tc.pageLimit})
+			if err != nil {
+				t.Fatalf("NewFeeStatsSource() error = %v", err)
+			}
+			batch, err := src.Fetch(context.Background(), "")
+			if err != nil {
+				t.Fatalf("Fetch() error = %v", err)
+			}
+			if len(batch.Records) != len(tc.wantCounts) {
+				t.Fatalf("got %d records, want %d", len(batch.Records), len(tc.wantCounts))
+			}
+			for i, rec := range batch.Records {
+				if rec.FeeStats.Transactions != tc.wantCounts[i] {
+					t.Errorf("record[%d] Transactions = %d, want %d", i, rec.FeeStats.Transactions, tc.wantCounts[i])
+				}
+				if rec.FeeStats.Truncated != tc.wantTruncated[i] {
+					t.Errorf("record[%d] Truncated = %v, want %v", i, rec.FeeStats.Truncated, tc.wantTruncated[i])
+				}
+			}
+		})
+	}
+}
+
+func TestFeeStatsSourceMarksTruncatedWhenPaginationStopsEarly(t *testing.T) {
+	t.Parallel()
+	txs := make([]protocol.TransactionInfo, 0, 50)
+	for i := 1; i <= 50; i++ {
+		txs = append(txs, makeFeeStatsTx(t, 1000, int32(i), 200, 100))
+	}
+	srv := fakerpc.NewLedgerServer(
+		[]protocol.LedgerInfo{makeFeeStatsLedger(t, 1000, 100, 1000)},
+		fakerpc.WithMaxTransactionsLimit(fakerpc.DefaultMaxTransactionsLimit),
+	)
+	// Canned response with a full page of 50 transactions and no cursor.
+	srv.SetTransactions(protocol.GetTransactionsResponse{
+		Transactions: txs,
+		Cursor:       "",
+		LatestLedger: 1000,
+		OldestLedger: 1000,
+	})
+
+	src, err := NewFeeStatsSource(srv, LedgerQuery{StartLedger: 1000, PageLimit: 50})
+	if err != nil {
+		t.Fatalf("NewFeeStatsSource() error = %v", err)
+	}
+	batch, err := src.Fetch(context.Background(), "")
+	if err != nil {
+		t.Fatalf("Fetch() error = %v", err)
+	}
+	if len(batch.Records) != 1 || !batch.Records[0].FeeStats.Truncated {
+		t.Fatalf("expected Truncated=true when full page has empty cursor, got %+v", batch.Records)
 	}
 }

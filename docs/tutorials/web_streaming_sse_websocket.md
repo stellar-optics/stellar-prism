@@ -32,7 +32,38 @@ TLS, and deployment hardening.
 |---|---|---|
 | `--serve-sse <address>` | `--sse` | Serve SSE at `http://<address>/events`; keeps 1,024 records for replay |
 | `--ws <address>` | — | Serve WebSockets at `http://<address>/ws` or `http://<address>/events` |
+| `--serve-grpc <address>` | — | Serve the gRPC `prism.v1.PrismStream` API |
+| `--serve-auth-token <token>` | — | Require `Authorization: Bearer <token>` (or set `PRISM_SERVE_AUTH_TOKEN`) |
+| `--tls-cert` / `--tls-key` | — | Serve HTTPS/WSS with the given certificate pair |
+| `--tls-client-ca <ca.pem>` | — | Require and verify client certificates signed by this CA (mTLS) |
 | `--max-restarts <n>` | — | Restart the broadcast at most `n` times after a panic (not after ordinary errors) |
+
+### Authentication and mTLS
+
+All served transports share one bearer-token check. Set
+`--serve-auth-token` (or `PRISM_SERVE_AUTH_TOKEN`) and clients must send
+`Authorization: Bearer <token>`:
+
+```sh
+prism serve --sse 127.0.0.1:8080 --serve-auth-token "$PRISM_SERVE_AUTH_TOKEN" --contract CABC...
+```
+
+Requests without the token receive `401 Unauthorized` on SSE and WebSocket,
+and `codes.Unauthenticated` on gRPC. Tokens are compared in constant time and
+are never logged. Rejections are counted in
+`prism_auth_rejections_total` when metrics are enabled.
+
+For client-certificate authentication, add `--tls-cert`, `--tls-key` and
+`--tls-client-ca`:
+
+```sh
+prism serve --sse 0.0.0.0:8443 \
+  --tls-cert /etc/prism/server.crt --tls-key /etc/prism/server.key \
+  --tls-client-ca /etc/prism/client-ca.pem --contract CABC...
+```
+
+`prism serve` warns at startup when a listener is bound to a non-loopback
+address and neither TLS nor token authentication is configured.
 
 ```sh
 # One SSE listener
@@ -342,6 +373,13 @@ re-establishing an HTTP stream.
   RPC requests and does not protect these inbound endpoints. See
   [hardening for exposed endpoints](../security/hardening.md) for TLS flags,
   listener bind addresses and a deployment checklist.
+- **Authentication.** Use `--serve-auth-token` (or `PRISM_SERVE_AUTH_TOKEN`)
+  for bearer-token auth and `--tls-client-ca` with TLS for mTLS. Without either,
+  requests are rejected with `401` / `codes.Unauthenticated`; startup prints a
+  warning if exposed on a non-loopback address with no TLS and no token. The
+  `--header` flag authenticates *outbound* RPC requests and does not protect
+  these inbound endpoints. Browser `EventSource` cannot set custom headers, so
+  use a same-origin proxy or a non-browser client when token auth is enabled.
 - **No CORS headers are added.** For a cross-origin SSE page, configure CORS at
   the proxy. A cross-origin WebSocket handshake is rejected (`403`) by the
   default same-origin check.
