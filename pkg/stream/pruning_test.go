@@ -674,7 +674,7 @@ func TestPrunerBoundsTheMetadataFileDuringAStream(t *testing.T) {
 		}
 	})
 
-	tailer := stream.NewTailer(src, &collector{}, stream.Options{
+	tailer, newTailerErr := stream.NewTailer(src, &collector{}, stream.Options{
 		OnPage: func(page stream.Page) {
 			if err := store.Append(context.Background(), stream.CursorMetadata{
 				Key:        "events",
@@ -686,6 +686,9 @@ func TestPrunerBoundsTheMetadataFileDuringAStream(t *testing.T) {
 			}
 		},
 	})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tailer.Run(context.Background()); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}

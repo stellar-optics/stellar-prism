@@ -422,7 +422,10 @@ func TestDemuxIntegrationWithTailer(t *testing.T) {
 		t.Fatalf("Subscribe() error = %v", err)
 	}
 
-	tl := stream.NewTailer(src, stream.SinkFunc(dm.Submit), stream.Options{Clock: newFakeClock()})
+	tl, newTailerErr := stream.NewTailer(src, stream.SinkFunc(dm.Submit), stream.Options{Clock: newFakeClock()})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tl.Run(context.Background()); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}

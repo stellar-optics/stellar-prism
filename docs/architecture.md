@@ -24,7 +24,7 @@ Everything below is in service of those four.
 ```
         ┌──────────┐   Batch    ┌────────┐   Record   ┌──────┐
 RPC ───►│  Source  ├───────────►│ Tailer ├───────────►│ Sink ├───► stdout,
-        └──────────┘            └────────┘            └──────┘     --timescale-dsn,
+        └──────────┘            └────────┘            └──────┘     TimescaleDB,
          events.go               tail.go               ndjson.go   --parquet-dir
          ledgers.go            cursor, dedup,          human.go
          transactions.go       backoff, gaps           file_rotator.go
@@ -318,9 +318,10 @@ the last records reach disk before the process exits and no goroutine outlives
 the run. `Flush` remains what the tailer calls; `Close` is the stronger command
 that also stops the timer and releases the driver.
 
-### TimescaleDB (`--timescale-dsn`)
+### TimescaleDB (Go library sink)
 
-Rows land in one wide table, `prism_records`, with the neutral `Record` fields
+The TimescaleDB sink is available in `pkg/sink`; the CLI does not register a
+TimescaleDB sink flag yet. Rows land in one wide table, `prism_records`, with the neutral `Record` fields
 plus kind-specific columns left `NULL` where they do not apply, so a query can
 tell "no transaction here" from "a transaction that failed":
 

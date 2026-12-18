@@ -367,8 +367,61 @@ type pendingPage struct {
 	records map[string]struct{}
 }
 
-// NewTailer returns a Tailer wired to src and sink.
-func NewTailer(src Source, sink Sink, opts Options) *Tailer {
+// Validate reports invalid option combinations before a stream starts.
+//
+// It is the single place library callers and the CLI can check options: the
+// gap strategy is parsed here rather than silently defaulting to GapFail, and
+// negative limits or bounds are rejected instead of being clamped without
+// notice. Zero values remain valid and select the documented defaults.
+func (o Options) Validate() error {
+	if _, err := ParseGapStrategy(string(o.GapStrategy)); err != nil {
+		return err
+	}
+	if o.Limit < 0 {
+		return fmt.Errorf("limit must not be negative: %d", o.Limit)
+	}
+	if o.MaxRetries < 0 {
+		return fmt.Errorf("max retries must not be negative: %d", o.MaxRetries)
+	}
+	if o.MaxGapRecoveries < 0 {
+		return fmt.Errorf("max gap recoveries must not be negative: %d", o.MaxGapRecoveries)
+	}
+	if o.BackfillWorkers < 0 {
+		return fmt.Errorf("backfill workers must not be negative: %d", o.BackfillWorkers)
+	}
+	if o.PollInterval < 0 {
+		return fmt.Errorf("poll interval must not be negative: %s", o.PollInterval)
+	}
+	if o.DrainTimeout < 0 {
+		return fmt.Errorf("drain timeout must not be negative: %s", o.DrainTimeout)
+	}
+	if o.AdaptiveMin < 0 {
+		return fmt.Errorf("adaptive min poll must not be negative: %s", o.AdaptiveMin)
+	}
+	if o.AdaptiveMax < 0 {
+		return fmt.Errorf("adaptive max poll must not be negative: %s", o.AdaptiveMax)
+	}
+	if o.AdaptiveMin > 0 && o.AdaptiveMax > 0 && o.AdaptiveMax < o.AdaptiveMin {
+		return fmt.Errorf("adaptive max poll (%s) must not be less than adaptive min poll (%s)",
+			o.AdaptiveMax, o.AdaptiveMin)
+	}
+	switch o.CheckpointMode {
+	case "", "record", "page", "ledger":
+	default:
+		return fmt.Errorf("unknown checkpoint mode %q; expected \"record\", \"page\" or \"ledger\"", o.CheckpointMode)
+	}
+	return nil
+}
+
+// NewTailer validates opts and returns a Tailer wired to src and sink.
+//
+// An invalid option combination is reported as an error instead of silently
+// falling back to a default, so a library caller cannot get fail-on-gap
+// behaviour from a mistyped strategy without noticing.
+func NewTailer(src Source, sink Sink, opts Options) (*Tailer, error) {
+	if err := opts.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid stream options: %w", err)
+	}
 	if opts.PollInterval <= 0 {
 		opts.PollInterval = DefaultPollInterval
 	}
@@ -378,10 +431,7 @@ func NewTailer(src Source, sink Sink, opts Options) *Tailer {
 	if opts.Backoff.Initial == 0 && opts.Backoff.Max == 0 {
 		opts.Backoff = DefaultBackoff()
 	}
-	strategy, err := ParseGapStrategy(string(opts.GapStrategy))
-	if err != nil {
-		strategy = GapFail
-	}
+	strategy, _ := ParseGapStrategy(string(opts.GapStrategy))
 	t := &Tailer{
 		src:             src,
 		sink:            sink,
@@ -404,7 +454,7 @@ func NewTailer(src Source, sink Sink, opts Options) *Tailer {
 		t.adaptive = NewAdaptivePoller(opts.AdaptiveMin, opts.AdaptiveMax, 2)
 		t.closeEst = NewLedgerCloseEstimator(DefaultCloseEMAWindow, opts.AdaptiveMin, opts.AdaptiveMax)
 	}
-	return t
+	return t, nil
 }
 
 // wait returns how long to hold before the next poll, given what the last

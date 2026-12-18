@@ -63,7 +63,10 @@ func TestTailerDrainFlushesTheSink(t *testing.T) {
 	t.Parallel()
 
 	sink := &flushSink{}
-	tailer := stream.NewTailer(newDrainSource(t), sink, stream.Options{Clock: newFakeClock()})
+	tailer, newTailerErr := stream.NewTailer(newDrainSource(t), sink, stream.Options{Clock: newFakeClock()})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tailer.Run(context.Background()); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -84,10 +87,13 @@ func TestTailerDrainRespectsTheLimit(t *testing.T) {
 	t.Parallel()
 
 	sink := &flushSink{}
-	tailer := stream.NewTailer(newDrainSource(t), sink, stream.Options{
+	tailer, newTailerErr := stream.NewTailer(newDrainSource(t), sink, stream.Options{
 		Limit: 2,
 		Clock: newFakeClock(),
 	})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tailer.Run(context.Background()); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -107,7 +113,10 @@ func TestTailerDrainTimesOutOnAStuckSink(t *testing.T) {
 	t.Parallel()
 
 	sink := &flushSink{block: make(chan struct{})}
-	tailer := stream.NewTailer(newDrainSource(t), sink, stream.Options{Clock: newFakeClock()})
+	tailer, newTailerErr := stream.NewTailer(newDrainSource(t), sink, stream.Options{Clock: newFakeClock()})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 
 	start := time.Now()
 	err := tailer.Drain(context.Background(), 50*time.Millisecond)
@@ -131,10 +140,13 @@ func TestTailerDrainTimeoutBoundsTheFinalFlush(t *testing.T) {
 	t.Parallel()
 
 	sink := &flushSink{block: make(chan struct{})}
-	tailer := stream.NewTailer(newDrainSource(t), sink, stream.Options{
+	tailer, newTailerErr := stream.NewTailer(newDrainSource(t), sink, stream.Options{
 		Clock:        newFakeClock(),
 		DrainTimeout: 50 * time.Millisecond,
 	})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 
 	start := time.Now()
 	err := tailer.Run(context.Background())
@@ -158,12 +170,15 @@ func TestTailerDrainCommitsTheFinalCursor(t *testing.T) {
 
 	sink := &flushSink{}
 	var pages []stream.Page
-	tailer := stream.NewTailer(newDrainSource(t), sink, stream.Options{
+	tailer, newTailerErr := stream.NewTailer(newDrainSource(t), sink, stream.Options{
 		Clock: newFakeClock(),
 		OnPage: func(page stream.Page) {
 			pages = append(pages, page)
 		},
 	})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tailer.Run(context.Background()); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}

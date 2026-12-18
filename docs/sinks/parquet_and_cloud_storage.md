@@ -29,14 +29,17 @@ This guide describes the behavior implemented in
 Older issue descriptions and examples sometimes use provider-specific flag
 names that do not exist in this code. Use the names below.
 
-| Proposed name | Actual CLI name | Notes |
+| What you configure | Actual CLI name | Notes |
 |---|---|---|
-| `--parquet-dir` | `--parquet-dir` or `--sink-parquet-dir` | Both names write the same variable; `--sink-parquet-dir` is canonical |
-| `--s3-bucket`, `--gcs-bucket` | `--cloud-bucket` | One flag for either provider |
-| `--s3-prefix`, `--gcs-prefix` | `--cloud-prefix` | Default `prism` |
-| `--s3-region` | `--cloud-region` | S3 only; GCS ignores it |
-| `--s3-endpoint`, `--gcs-endpoint` | `--cloud-url` | Required for S3; optional for GCS |
-| `SNAPPY` / `GZIP` codecs | `--parquet-codec snappy\|zstd\|gzip\|uncompressed` | Values are lower-cased before validation |
+| Parquet directory | `--parquet-dir` or `--sink-parquet-dir` | Both names write the same variable; `--sink-parquet-dir` is canonical |
+| Bucket (S3 or GCS) | `--cloud-bucket` | One flag for either provider |
+| Key prefix | `--cloud-prefix` | Default `prism` |
+| S3 signing region | `--cloud-region` | S3 only; GCS ignores it |
+| Object-store endpoint | `--cloud-url` | Required for S3; optional for GCS |
+| Parquet codec | `--parquet-codec snappy\|zstd\|gzip\|uncompressed` | Values are lower-cased before validation |
+
+Provider-specific names such as the old S3/GCS bucket, prefix, region and
+endpoint spellings are not registered; use the `--cloud-*` names above.
 
 ---
 

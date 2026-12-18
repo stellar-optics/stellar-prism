@@ -273,13 +273,16 @@ func TestTailerStandsByWhileAnotherInstanceLeads(t *testing.T) {
 	}
 
 	sink := &collector{}
-	tailer := stream.NewTailer(src, sink, stream.Options{
+	tailer, newTailerErr := stream.NewTailer(src, sink, stream.Options{
 		Follow:     true,
 		Leader:     standby,
 		Clock:      stream.RealClock{},
 		OnRetry:    func(int, time.Duration, error) {},
 		OnProgress: func(stream.Progress) {},
 	})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
@@ -316,13 +319,16 @@ func TestTailerTakesOverWhenTheLeaderLeaves(t *testing.T) {
 
 	resumed := ""
 	sink := &collector{}
-	tailer := stream.NewTailer(src, sink, stream.Options{
+	tailer, newTailerErr := stream.NewTailer(src, sink, stream.Options{
 		Leader: standby,
 		Clock:  stream.RealClock{},
 		LeaderResume: func(context.Context) (string, error) {
 			return resumed, nil
 		},
 	})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 
 	done := make(chan error, 1)
 	go func() {

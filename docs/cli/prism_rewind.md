@@ -1,0 +1,48 @@
+## prism rewind
+
+Rewind a state file so a stream can replay records
+
+```
+prism rewind [flags]
+```
+
+### Options
+
+```
+      --back uint32         number of ledgers to rewind
+  -h, --help                help for rewind
+      --state-file string   state file to rewind
+      --stream-id string    stream to rewind in a shared state file (optional when the file holds a single stream)
+      --to-ledger uint32    ledger to replay from
+```
+
+### Options inherited from parent commands
+
+```
+      --color string                  when to colourise output: "auto", "always" or "never" (default "auto")
+      --config string                 explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md
+      --dry-run                       validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming
+  -H, --header stringArray            custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS)
+      --insecure-skip-network-check   skip RPC network passphrase validation
+      --metrics-port int              serve Prometheus metrics at /metrics on this port, e.g. 9090 (0 disables; --metrics-addr takes precedence)
+      --network string                expected Stellar network: testnet, mainnet, futurenet, or standalone (default "testnet")
+      --otel-endpoint string          OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing)
+      --otel-sample-rate float        fraction of traces to sample, between 0 and 1 (default 1)
+      --pprof-port int                serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables)
+      --rpc-timeout duration          timeout for a single RPC call (default 30s)
+      --rpc-url stringArray           Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org)
+      --serve-grpc string             serve gRPC PrismStream at this listen address
+      --serve-sse string              broadcast SSE at this listen address (/events); retains 1024 records for replay
+      --sse string                    alias for --serve-sse
+      --tls-auto-reload               dynamically reload TLS certificate on file change
+      --tls-cert string               path to TLS certificate file (PEM)
+      --tls-key string                path to TLS private key file (PEM)
+      --wire-log string               write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr)
+      --wire-log-max-body int         maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture)
+      --ws string                     broadcast WebSocket events at this listen address (/events or /ws)
+```
+
+### SEE ALSO
+
+* [prism](prism.md)	 - Tail, filter and decode live Stellar and Soroban data
+

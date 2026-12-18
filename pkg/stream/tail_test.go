@@ -126,7 +126,10 @@ func runTail(t *testing.T, srv *fakerpc.Server, opts stream.Options, q stream.Ev
 	clock := newFakeClock()
 	opts.Clock = clock
 
-	tl := stream.NewTailer(src, sink, opts)
+	tl, newTailerErr := stream.NewTailer(src, sink, opts)
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	runErr := tl.Run(context.Background())
 	return sink, clock, runErr
 }
@@ -159,7 +162,10 @@ func TestTailerFiltersRecordsAndCountsThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := &collector{}
-	tailer := stream.NewTailer(src, out, stream.Options{Filter: filter, Clock: newFakeClock()})
+	tailer, newTailerErr := stream.NewTailer(src, out, stream.Options{Filter: filter, Clock: newFakeClock()})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tailer.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +257,10 @@ func TestTailSuppressesReplayedPages(t *testing.T) {
 		t.Fatalf("NewEventSource() error = %v", err)
 	}
 	sink := &collector{}
-	tl := stream.NewTailer(src, sink, stream.Options{Clock: newFakeClock()})
+	tl, newTailerErr := stream.NewTailer(src, sink, stream.Options{Clock: newFakeClock()})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tl.Run(context.Background()); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -322,7 +331,11 @@ func TestTailDetectsRetentionGap(t *testing.T) {
 	clock.maxSleeps = 50
 	clock.onBudget = cancel
 
-	err := stream.NewTailer(src, sink, stream.Options{Follow: true, Clock: clock}).Run(ctx)
+	tailer, err := stream.NewTailer(src, sink, stream.Options{Follow: true, Clock: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = tailer.Run(ctx)
 
 	var gap *stream.GapError
 	if !errors.As(err, &gap) {
@@ -456,7 +469,10 @@ func TestTailFollowStopsOnCancel(t *testing.T) {
 	clock.onWake = func() { cancel() }
 
 	sink := &collector{}
-	tl := stream.NewTailer(src, sink, stream.Options{Follow: true, Clock: clock})
+	tl, newTailerErr := stream.NewTailer(src, sink, stream.Options{Follow: true, Clock: clock})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 
 	if err := tl.Run(ctx); err != nil {
 		t.Fatalf("Run() after cancellation = %v, want nil (a clean stop)", err)
@@ -477,7 +493,10 @@ func TestTailPropagatesSinkErrors(t *testing.T) {
 
 	wantErr := errors.New("broken pipe downstream")
 	sink := &collector{failAt: 3, err: wantErr}
-	tl := stream.NewTailer(src, sink, stream.Options{Clock: newFakeClock()})
+	tl, newTailerErr := stream.NewTailer(src, sink, stream.Options{Clock: newFakeClock()})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 
 	runErr := tl.Run(context.Background())
 	if !errors.Is(runErr, wantErr) {
@@ -521,7 +540,10 @@ func TestTailCursorAdvances(t *testing.T) {
 		t.Fatalf("NewEventSource() error = %v", err)
 	}
 	sink := &collector{}
-	tl := stream.NewTailer(src, sink, stream.Options{Clock: newFakeClock()})
+	tl, newTailerErr := stream.NewTailer(src, sink, stream.Options{Clock: newFakeClock()})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tl.Run(context.Background()); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -549,7 +571,10 @@ func TestTailLedgerStream(t *testing.T) {
 
 	src := stream.NewLedgerSource(srv, stream.LedgerQuery{StartLedger: 700, PageLimit: 6})
 	sink := &collector{}
-	tl := stream.NewTailer(src, sink, stream.Options{Clock: newFakeClock()})
+	tl, newTailerErr := stream.NewTailer(src, sink, stream.Options{Clock: newFakeClock()})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tl.Run(context.Background()); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -878,7 +903,11 @@ func TestTailAdaptiveSchedulesPollsAtLedgerCloses(t *testing.T) {
 	clock.maxSleeps = 200
 	clock.onBudget = cancel
 
-	err := stream.NewTailer(src, &collector{}, stream.Options{Follow: true, Adaptive: true, Clock: clock}).Run(ctx)
+	tailer, err := stream.NewTailer(src, &collector{}, stream.Options{Follow: true, Adaptive: true, Clock: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = tailer.Run(ctx)
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
