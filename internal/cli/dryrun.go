@@ -224,6 +224,15 @@ func configuredSinkSummary(sf *streamFlags) string {
 	if sf.sinks.pubsubTopic != "" {
 		names = append(names, "pubsub")
 	}
+	if sf.sinks.resolvedTimescaleDSN() != "" {
+		names = append(names, "timescaledb")
+	}
+	if sf.sinks.resolvedTelegramToken() != "" {
+		names = append(names, "telegram")
+	}
+	if sf.sinks.resolvedPagerDutyKey() != "" {
+		names = append(names, "pagerduty")
+	}
 	if len(names) == 0 {
 		return "stdout only"
 	}

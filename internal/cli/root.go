@@ -328,7 +328,7 @@ redacted before anything is written.`,
   # Backfill from a ledger, then keep following
   prism events --contract CBGSB... --from 1234567 --follow
 
-  # Ingest into PostgreSQL or TimescaleDB instead of stdout
+  # Ingest into PostgreSQL or TimescaleDB
   prism events --contract CBGSB... --follow --timescale-dsn "$DATABASE_URL"
 
   # Archive a backfill as columnar Parquet parts

@@ -44,6 +44,7 @@ type TelegramOptions struct {
 	Timeout    time.Duration
 	MaxRetries int
 	QueueSize  int
+	OnError    func(error)
 }
 
 // TelegramSink dispatches alert messages to a Telegram chat.
@@ -116,21 +117,9 @@ func NewTelegramSink(opts TelegramOptions) (*TelegramSink, error) {
 
 func (s *TelegramSink) worker() {
 	defer s.wg.Done()
-	for {
-		select {
-		case <-s.ctx.Done():
-			return
-		case alert, ok := <-s.queue:
-			if !ok {
-				return
-			}
-			if err := s.Dispatch(context.Background(), alert); err != nil {
-				select {
-				case <-s.ctx.Done():
-					return
-				default:
-				}
-			}
+	for alert := range s.queue {
+		if err := s.Dispatch(s.ctx, alert); err != nil && s.opts.OnError != nil {
+			s.opts.OnError(err)
 		}
 	}
 }
@@ -235,6 +224,9 @@ func (s *TelegramSink) DispatchAsync(alert AlertNotification) bool {
 		return true
 	default:
 		// Queue full, drop rather than blocking stream processing
+		if s.opts.OnError != nil {
+			s.opts.OnError(fmt.Errorf("telegram: alert queue full, dropped rule %q", alert.RuleName))
+		}
 		return false
 	}
 }
@@ -271,7 +263,7 @@ func (s *TelegramSink) Close() error {
 	close(s.queue)
 	s.closeMu.Unlock()
 
-	s.cancel()
 	s.wg.Wait()
+	s.cancel()
 	return nil
 }

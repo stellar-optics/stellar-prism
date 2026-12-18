@@ -265,6 +265,8 @@ var secretFlagSpecs = []secretFlagSpec{
 	{Name: "amqp-url"},
 	{Name: "clickhouse-password"},
 	{Name: "timescale-dsn"},
+	{Name: "alert-telegram-token"},
+	{Name: "alert-pagerduty-routing-key"},
 }
 
 // registerSecretFlags adds a sibling --<flag>-file flag for every secret flag
@@ -668,6 +670,9 @@ func (s *streamFlags) secretValues() []string {
 	add(s.sinks.amqpURL)
 	add(s.sinks.natsURL)
 	add(s.sinks.clickhousePassword)
+	add(s.sinks.resolvedTimescaleDSN())
+	add(s.sinks.resolvedTelegramToken())
+	add(s.sinks.resolvedPagerDutyKey())
 	add(s.pgDSN)
 	add(s.statePG)
 	add(s.stateRedisURL)

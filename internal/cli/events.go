@@ -94,6 +94,7 @@ type streamFlags struct {
 	rotateKeep     int
 
 	stateFile string
+	walDir    string
 	resume    bool
 	// state selects and bounds this stream's partition of a shared
 	// --state-file; see flags.go.
@@ -265,6 +266,8 @@ func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
 		"keep at most this many rotated files (0 keeps all)")
 	cmd.Flags().StringVar(&s.stateFile, "state-file", "",
 		"record cursor metadata in this file, so a later run can resume from it")
+	cmd.Flags().StringVar(&s.walDir, "wal-dir", "",
+		"directory for the write-ahead log that journals in-flight pages before sink delivery")
 	cmd.Flags().BoolVar(&s.resume, "resume", false,
 		"resume from the last cursor recorded in --state-file")
 	cmd.Flags().DurationVar(&s.pruneInterval, "prune-interval", stream.DefaultPruneInterval,
@@ -1500,6 +1503,21 @@ func runStream(
 		}
 		out = specOut
 	}
+	alertEngine, alertErr := sf.sinks.buildAlertEngine(func(deliveryErr error) {
+		if sf.sinks.metrics != nil {
+			sf.sinks.metrics.RecordError("alert")
+		}
+		if !sf.quiet {
+			fmt.Fprintf(stderr, "prism: alert delivery failed: %v\n", deliveryErr)
+		}
+	})
+	if alertErr != nil {
+		closeSink(out)
+		return alertErr
+	}
+	if alertEngine != nil {
+		out = &alertEvalSink{next: out, engine: alertEngine}
+	}
 	var queueReporter interface{ QueueDepth() int }
 	if reporter, ok := out.(interface{ QueueDepth() int }); ok {
 		queueReporter = reporter
@@ -1613,6 +1631,22 @@ func runStream(
 	opts, err := sf.options(stderr, sf.quiet)
 	if err != nil {
 		return err
+	}
+	if sf.walDir != "" {
+		wal, walErr := stream.OpenWALWithOptions(sf.walDir, stream.WALOptions{
+			OnWarn: func(msg string) {
+				if !sf.quiet {
+					fmt.Fprintf(stderr, "prism: %s\n", msg)
+				}
+			},
+		})
+		if walErr != nil {
+			return fmt.Errorf("opening wal: %w", walErr)
+		}
+		defer func() {
+			err = errors.Join(err, wal.Close())
+		}()
+		opts.WAL = wal
 	}
 	if sf.dryRun && opts.Filter != nil {
 		opts.Filter = dryRunFilter{next: opts.Filter, diagnostics: stderr}
