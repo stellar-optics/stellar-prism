@@ -1,0 +1,46 @@
+name: Nightly fuzz
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: "1.26"
+
+jobs:
+  fuzz:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: FuzzTopicPattern
+            package: ./pkg/stream
+          - target: FuzzCompileExpression
+            package: ./pkg/stream
+          - target: FuzzSSEDecoder
+            package: ./pkg/stream
+          - target: FuzzTransactionMetaStorage
+            package: ./pkg/stream
+          - target: FuzzLedgerCloseMetaEvents
+            package: ./pkg/stream
+          - target: FuzzParseHeaders
+            package: ./pkg/rpc
+          - target: FuzzParseLedgerCloseMetaStream
+            package: ./internal/cli
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Fuzz ${{ matrix.target }}
+        run: go test -fuzz="^${{ matrix.target }}$" -fuzztime=60s -fuzzminimizetime=0 ${{ matrix.package }}

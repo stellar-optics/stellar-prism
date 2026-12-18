@@ -110,7 +110,7 @@ type transactionLine struct {
 	Ledger        uint32                `json:"ledger"`
 	Time          string                `json:"time,omitempty"`
 	Hash          string                `json:"hash,omitempty"`
-	Schema string `json:"schema,omitempty"`
+	Schema        string                `json:"schema,omitempty"`
 	Index         uint32                `json:"index"`
 	Successful    bool                  `json:"successful"`
 	Status        string                `json:"status,omitempty"`
@@ -153,7 +153,7 @@ type operationLine struct {
 }
 
 type simulationLine struct {
-	Schema string `json:"schema,omitempty"`
+	Schema                string                     `json:"schema,omitempty"`
 	Kind                  string                     `json:"kind"`
 	ID                    string                     `json:"id"`
 	Ledger                uint32                     `json:"ledger"`

@@ -925,14 +925,7 @@ func ExtractEventsFromLedgerCloseMeta(lcm *xdr.LedgerCloseMeta) []Record {
 		txHash := arena.FormatTxHash(lcm.TransactionHash(txIdx))
 		meta := lcm.TxApplyProcessing(txIdx)
 
-		var events []xdr.ContractEvent
-		if meta.V == 3 && meta.V3 != nil && meta.V3.SorobanMeta != nil {
-			events = meta.V3.SorobanMeta.Events
-		} else if meta.V == 4 && meta.V4 != nil {
-			for _, ce := range meta.V4.Events {
-				events = append(events, ce.Event)
-			}
-		}
+		events := sorobanContractEvents(&meta)
 
 		for evtIdx, evt := range events {
 			var contractID string
@@ -1023,14 +1016,7 @@ func ExtractEventsFromLedgerCloseMetaPooled(lcm *xdr.LedgerCloseMeta) []*Record 
 		txHash := arena.FormatTxHash(lcm.TransactionHash(txIdx))
 		meta := lcm.TxApplyProcessing(txIdx)
 
-		var events []xdr.ContractEvent
-		if meta.V == 3 && meta.V3 != nil && meta.V3.SorobanMeta != nil {
-			events = meta.V3.SorobanMeta.Events
-		} else if meta.V == 4 && meta.V4 != nil {
-			for _, ce := range meta.V4.Events {
-				events = append(events, ce.Event)
-			}
-		}
+		events := sorobanContractEvents(&meta)
 
 		for evtIdx, evt := range events {
 			var contractID string
@@ -1127,14 +1113,7 @@ func ExtractEventsFromLedgerCloseMetaStandard(lcm *xdr.LedgerCloseMeta) []Record
 		txHash := hex.EncodeToString(txHashBytes[:])
 		meta := lcm.TxApplyProcessing(txIdx)
 
-		var events []xdr.ContractEvent
-		if meta.V == 3 && meta.V3 != nil && meta.V3.SorobanMeta != nil {
-			events = meta.V3.SorobanMeta.Events
-		} else if meta.V == 4 && meta.V4 != nil {
-			for _, ce := range meta.V4.Events {
-				events = append(events, ce.Event)
-			}
-		}
+		events := sorobanContractEvents(&meta)
 
 		for evtIdx, evt := range events {
 			var contractID string

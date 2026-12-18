@@ -3,8 +3,10 @@ package stream_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
@@ -46,4 +48,36 @@ func TestHorizonSSESource(t *testing.T) {
 	}
 
 	src.Rewind(100)
+}
+
+type fuzzReadCloser struct{ io.Reader }
+
+func (fuzzReadCloser) Close() error { return nil }
+
+func FuzzSSEDecoder(f *testing.F) {
+	for _, seed := range []string{
+		"id: 12345-1\nevent: message\ndata: {\"id\":\"12345-1\",\"ledger_sequence\":12345,\"transaction_hash\":\"aabbcc\"}\n\n",
+		": comment\n\nretry: 10\ndata: multi\nline\ndata: {}\n\n",
+		"id: 1\r\ndata: {\"id\":1}\r\n\r\n",
+		"data: not-json\n\n",
+		"",
+		"id: only\n\n",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, raw string) {
+		if len(raw) > 64*1024 {
+			t.Skip()
+		}
+		decoder := stream.NewSSEDecoder(fuzzReadCloser{strings.NewReader(raw)})
+		for i := 0; i < 1000; i++ {
+			event, err := decoder.Read()
+			if err != nil {
+				return
+			}
+			if event == nil {
+				return
+			}
+		}
+	})
 }
