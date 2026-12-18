@@ -112,7 +112,7 @@ type transactionLine struct {
 	Ledger        uint32                `json:"ledger"`
 	Time          string                `json:"time,omitempty"`
 	Hash          string                `json:"hash,omitempty"`
-	Schema string `json:"schema,omitempty"`
+	Schema        string                `json:"schema,omitempty"`
 	Index         uint32                `json:"index"`
 	Successful    bool                  `json:"successful"`
 	Status        string                `json:"status,omitempty"`
@@ -155,7 +155,7 @@ type operationLine struct {
 }
 
 type simulationLine struct {
-	Schema string `json:"schema,omitempty"`
+	Schema                string                     `json:"schema,omitempty"`
 	Kind                  string                     `json:"kind"`
 	ID                    string                     `json:"id"`
 	Ledger                uint32                     `json:"ledger"`
@@ -221,26 +221,27 @@ type feeBumpLine struct {
 
 // storageChangeLine is the documented NDJSON shape for a storage mutation.
 type storageChangeLine struct {
-	Kind            string          `json:"kind"`
-	ID              string          `json:"id"`
-	Ledger          uint32          `json:"ledger"`
-	Time            string          `json:"time,omitempty"`
-	ChangeType      string          `json:"changeType,omitempty"`
-	EntryType       string          `json:"entryType,omitempty"`
-	ContractID      string          `json:"contract,omitempty"`
-	Durability      string          `json:"durability,omitempty"`
-	KeyHash         string          `json:"keyHash,omitempty"`
-	WASMHash        string          `json:"wasmHash,omitempty"`
-	Key             json.RawMessage `json:"key,omitempty"`
-	Entry           json.RawMessage `json:"entry,omitempty"`
-	Change          json.RawMessage `json:"change,omitempty"`
-	KeyXDR          string          `json:"keyXdr,omitempty"`
-	EntryXDR        string          `json:"entryXdr,omitempty"`
-	ChangeXDR       string          `json:"changeXdr,omitempty"`
-	StructuralDiff  string          `json:"structuralDiff,omitempty"`
-	LiveUntilLedger uint32          `json:"liveUntilLedger,omitempty"`
-	RemainingTTL    uint32          `json:"remainingTtl,omitempty"`
-	TTLWarning      bool            `json:"ttlWarning,omitempty"`
+	Kind                string          `json:"kind"`
+	ID                  string          `json:"id"`
+	Ledger              uint32          `json:"ledger"`
+	Time                string          `json:"time,omitempty"`
+	ChangeType          string          `json:"changeType,omitempty"`
+	EntryType           string          `json:"entryType,omitempty"`
+	ContractID          string          `json:"contract,omitempty"`
+	Durability          string          `json:"durability,omitempty"`
+	KeyHash             string          `json:"keyHash,omitempty"`
+	WASMHash            string          `json:"wasmHash,omitempty"`
+	Key                 json.RawMessage `json:"key,omitempty"`
+	Entry               json.RawMessage `json:"entry,omitempty"`
+	Change              json.RawMessage `json:"change,omitempty"`
+	KeyXDR              string          `json:"keyXdr,omitempty"`
+	EntryXDR            string          `json:"entryXdr,omitempty"`
+	ChangeXDR           string          `json:"changeXdr,omitempty"`
+	StructuralDiff      string          `json:"structuralDiff,omitempty"`
+	LiveUntilLedger     uint32          `json:"liveUntilLedger,omitempty"`
+	RemainingTTL        uint32          `json:"remainingTtl,omitempty"`
+	TTLWarning          bool            `json:"ttlWarning,omitempty"`
+	TTLWarningThreshold uint32          `json:"ttlWarningThreshold,omitempty"`
 }
 
 // wasmLine is the documented NDJSON shape for a deployment host function.
@@ -546,6 +547,7 @@ func (n *NDJSON) document(r stream.Record) (any, error) {
 			line.LiveUntilLedger = c.LiveUntilLedger
 			line.RemainingTTL = c.RemainingTTL
 			line.TTLWarning = c.TTLWarning
+			line.TTLWarningThreshold = c.TTLWarningThreshold
 			line.StructuralDiff = c.StructuralDiff
 			if n.decode {
 				if c.KeyXDR != "" {

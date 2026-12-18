@@ -15,6 +15,7 @@ func newStorageCmd(g *globalFlags, stdout, stderr io.Writer) *cobra.Command {
 		changeTypes []string
 		entryTypes  []string
 		keys        []string
+		ttlWarning  ttlWarningFlags
 	)
 
 	cmd := &cobra.Command{
@@ -31,7 +32,9 @@ Contract code and TTL entries are not tied to a contract address, so --contract
 omits them and shows only that contract's data. --key narrows contract data to
 specific storage keys, given as base64 XDR ScVals; it likewise omits code and
 TTL entries. TTL records carry liveUntilLedger, remainingTtl and a ttlWarning
-flag when fewer than 1000 ledgers remain.
+flag when fewer than 1000 ledgers remain by default. Set --ttl-warning-ledgers
+or the persistent/temporary overrides to change the threshold; durations such as
+7d are converted using 5 seconds per ledger.
 
 With --state-file the position reached is recorded after every page, and a
 background pruner keeps that file from growing without bound. Add --resume to
@@ -55,6 +58,15 @@ start the next run where the last one stopped.`,
 			if err := sf.validate(cmd); err != nil {
 				return err
 			}
+			baseQuery := stream.StorageChangeQuery{
+				ContractIDs: contractIDs,
+				ChangeTypes: changeTypes,
+				EntryTypes:  entryTypes,
+				Keys:        keys,
+			}
+			if err := ttlWarning.apply(cmd, &baseQuery); err != nil {
+				return err
+			}
 
 			client, closeClient, err := openClient(g, stderr)
 			if err != nil {
@@ -69,14 +81,10 @@ start the next run where the last one stopped.`,
 				filterPart("key", keys))
 
 			newSource := func(startLedger uint32) (stream.Source, error) {
-				return stream.NewStorageChangeSource(client, stream.StorageChangeQuery{
-					StartLedger: startLedger,
-					PageLimit:   sf.pageSize,
-					ContractIDs: contractIDs,
-					ChangeTypes: changeTypes,
-					EntryTypes:  entryTypes,
-					Keys:        keys,
-				})
+				q := baseQuery
+				q.StartLedger = startLedger
+				q.PageLimit = sf.pageSize
+				return stream.NewStorageChangeSource(client, q)
 			}
 			return runStream(cmd, client, newSource, sf.from, &sf, g, stdout, stderr)
 		},
@@ -90,6 +98,7 @@ start the next run where the last one stopped.`,
 		"entry type to include: contract_data, contract_code or ttl (default: all)")
 	cmd.Flags().StringSliceVar(&keys, "key", nil,
 		"contract data storage key to include, as a base64 XDR ScVal; repeatable (AAAAFA== is the instance key)")
+	registerTTLWarningFlags(cmd, &ttlWarning)
 	sf.register(cmd, stream.DefaultStorageChangePageLimit)
 
 	return cmd
