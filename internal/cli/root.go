@@ -28,7 +28,6 @@ import (
 
 	"github.com/stellar-optics/stellar-prism/pkg/buildinfo"
 	"github.com/stellar-optics/stellar-prism/pkg/rpc"
-	"github.com/stellar-optics/stellar-prism/pkg/stream"
 )
 
 // Version is the build version, overridden at release time via ldflags:
@@ -49,7 +48,7 @@ func currentBuildInfo() buildinfo.Info {
 
 // newClient constructs the RPC client used by every command.
 //
-// More than one URL produces a stream.Pool, so every command gains failover
+// More than one URL produces an rpc.Pool, so every command gains failover
 // without knowing about it. It is a variable so tests can substitute an
 // in-memory fake and exercise the commands end to end without a network.
 // Production code never reassigns it.
@@ -61,13 +60,16 @@ var newClient = func(urls []string, timeout time.Duration) (rpc.Client, error) {
 // installed, which is how --wire-log observes every endpoint in a failover
 // pool. It is separate from newClient so the ordinary test seam keeps working
 // unchanged.
-func newClientWithTransport(urls []string, timeout time.Duration, transport http.RoundTripper) (rpc.Client, error) {
+func newClientWithTransport(urls []string, timeout time.Duration, transport http.RoundTripper, poolOpts ...rpc.PoolOption) (rpc.Client, error) {
 	if len(urls) == 1 {
 		return rpc.NewWithTransport(urls[0], timeout, transport), nil
 	}
-	return stream.NewPool(urls, stream.WithClientFactory(func(url string) rpc.Client {
+	opts := make([]rpc.PoolOption, 0, len(poolOpts)+1)
+	opts = append(opts, rpc.WithPoolClientFactory(func(url string) rpc.Client {
 		return rpc.NewWithTransport(url, timeout, transport)
 	}))
+	opts = append(opts, poolOpts...)
+	return rpc.NewPool(urls, opts...)
 }
 
 // client resolves the configured endpoints and builds the client every
@@ -97,10 +99,14 @@ func client(g *globalFlags, stderr io.Writer) (rpc.Client, func(), error) {
 	}
 
 	var c rpc.Client
-	if transport == nil {
+	if transport == nil && (g.rpcMaxLag == 0 || g.rpcMaxLag == rpc.DefaultPoolMaxLag) {
 		c, err = newClient(urls, g.timeout)
 	} else {
-		c, err = newClientWithTransport(urls, g.timeout, transport)
+		var poolOpts []rpc.PoolOption
+		if g.rpcMaxLag > 0 {
+			poolOpts = append(poolOpts, rpc.WithPoolMaxLag(g.rpcMaxLag))
+		}
+		c, err = newClientWithTransport(urls, g.timeout, transport, poolOpts...)
 	}
 	if err != nil {
 		closeWire()
@@ -226,6 +232,9 @@ type globalFlags struct {
 	headers []string
 	// timeout bounds a single RPC call.
 	timeout time.Duration
+	// rpcMaxLag is the maximum ledgers a pooled endpoint may lag behind the
+	// best known head before being excluded from routing.
+	rpcMaxLag uint32
 	// wireLog is the debug wire-log destination; empty disables it and "-"
 	// writes to stderr.
 	wireLog string
@@ -376,6 +385,8 @@ redacted before anything is written.`,
 		`custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $`+rpc.HeadersEnvVar+`)`)
 	root.PersistentFlags().DurationVar(&g.timeout, "rpc-timeout", 30*time.Second,
 		"timeout for a single RPC call")
+	root.PersistentFlags().Uint32Var(&g.rpcMaxLag, "rpc-max-lag", rpc.DefaultPoolMaxLag,
+		"maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing")
 	root.PersistentFlags().StringVar(&g.wireLog, "wire-log", "",
 		`write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr)`)
 	root.PersistentFlags().Int64Var(&g.wireLogMaxBody, "wire-log-max-body", 0,

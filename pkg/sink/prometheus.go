@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/stellar-optics/stellar-prism/pkg/buildinfo"
+	"github.com/stellar-optics/stellar-prism/pkg/rpc"
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
 )
 
@@ -83,6 +84,9 @@ type Prometheus struct {
 	captiveCoreVersion string
 	protocolVersion    uint32
 	rpcInfoSet         bool
+
+	// rpcEndpoints holds the latest per-endpoint pool head, lag, and state.
+	rpcEndpoints []rpc.EndpointStatus
 
 	server *metricsServer
 	// buildInfo is the build identity reported by prism_build_info. When
@@ -197,6 +201,16 @@ func (p *Prometheus) SetRPCInfo(rpcVersion, captiveCoreVersion string, protocolV
 	p.captiveCoreVersion = captiveCoreVersion
 	p.protocolVersion = protocolVersion
 	p.rpcInfoSet = true
+	p.mu.Unlock()
+}
+
+// SetRPCEndpoints records the latest per-endpoint ledger head, lag, and state
+// snapshot from an RPC failover pool.
+func (p *Prometheus) SetRPCEndpoints(statuses []rpc.EndpointStatus) {
+	copied := make([]rpc.EndpointStatus, len(statuses))
+	copy(copied, statuses)
+	p.mu.Lock()
+	p.rpcEndpoints = copied
 	p.mu.Unlock()
 }
 
@@ -430,6 +444,44 @@ func (p *Prometheus) gather() string {
 			promQuote(p.captiveCoreVersion),
 			promQuote(strconv.FormatUint(uint64(p.protocolVersion), 10)),
 		)
+	}
+
+	if len(p.rpcEndpoints) > 0 {
+		eps := make([]rpc.EndpointStatus, len(p.rpcEndpoints))
+		copy(eps, p.rpcEndpoints)
+		sort.Slice(eps, func(i, j int) bool { return eps[i].URL < eps[j].URL })
+
+		headMetric := p.namespace + "_rpc_endpoint_latest_ledger"
+		fmt.Fprintf(&b, "# HELP %s Latest ledger reported by each pooled RPC endpoint.\n", headMetric)
+		fmt.Fprintf(&b, "# TYPE %s gauge\n", headMetric)
+		for _, ep := range eps {
+			fmt.Fprintf(&b, "%s{endpoint=%s} %d\n", headMetric, promQuote(ep.URL), ep.LatestLedger)
+		}
+
+		lagMetric := p.namespace + "_rpc_endpoint_lag_ledgers"
+		fmt.Fprintf(&b, "# HELP %s Ledgers each pooled RPC endpoint trails the best known chain head.\n", lagMetric)
+		fmt.Fprintf(&b, "# TYPE %s gauge\n", lagMetric)
+		for _, ep := range eps {
+			fmt.Fprintf(&b, "%s{endpoint=%s} %d\n", lagMetric, promQuote(ep.URL), ep.Lag)
+		}
+
+		stateMetric := p.namespace + "_rpc_endpoint_state"
+		fmt.Fprintf(&b, "# HELP %s Current routing state of each pooled RPC endpoint (1 for active state, 0 otherwise).\n", stateMetric)
+		fmt.Fprintf(&b, "# TYPE %s gauge\n", stateMetric)
+		allStates := []rpc.EndpointState{
+			rpc.EndpointStateHealthy,
+			rpc.EndpointStateLagging,
+			rpc.EndpointStateUnhealthy,
+		}
+		for _, ep := range eps {
+			for _, st := range allStates {
+				v := 0
+				if ep.State == st {
+					v = 1
+				}
+				fmt.Fprintf(&b, "%s{endpoint=%s,state=%s} %d\n", stateMetric, promQuote(ep.URL), promQuote(string(st)), v)
+			}
+		}
 	}
 
 	return b.String()

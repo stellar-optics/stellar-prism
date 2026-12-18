@@ -1708,6 +1708,11 @@ func runStream(
 			if queueReporter != nil {
 				metrics.SetQueueDepth(int64(queueReporter.QueueDepth()))
 			}
+			if pool, ok := client.(interface{ Status() []rpc.EndpointStatus }); ok {
+				if statuses := pool.Status(); len(statuses) > 0 {
+					metrics.SetRPCEndpoints(statuses)
+				}
+			}
 		}
 	}
 	if metrics != nil {
