@@ -146,6 +146,15 @@ jobs:
           wait_cmd kafka docker exec ${{ job.services.kafka.id }} /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list
           wait_cmd rabbitmq docker exec ${{ job.services.rabbitmq.id }} rabbitmq-diagnostics -q ping
 
+      - name: Create Kafka test topic
+        run: |
+          docker exec ${{ job.services.kafka.id }} /opt/kafka/bin/kafka-topics.sh \
+            --bootstrap-server localhost:9092 \
+            --create --if-not-exists \
+            --topic "$PRISM_KAFKA_TOPIC" \
+            --partitions 1 \
+            --replication-factor 1
+
       - name: Run integration suites
         shell: bash
         run: |
