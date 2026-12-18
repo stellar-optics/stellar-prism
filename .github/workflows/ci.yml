@@ -80,9 +80,11 @@ jobs:
           cache: true
 
       - name: Build (Windows)
+        shell: bash
         run: GOOS=windows go build ./...
 
       - name: Vet (Windows)
+        shell: bash
         run: GOOS=windows go vet ./...
 
   test:
