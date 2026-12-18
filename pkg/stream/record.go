@@ -92,13 +92,13 @@ type Record struct {
 	// lexicographic comparison matches chronological order — the whole
 	// de-duplication scheme rests on that property, so a new Source must
 	// preserve it. See Source for the contract.
-	ID string
+	ID string `json:"id"`
 	// Sequence is the ledger the record belongs to.
-	Sequence uint32
+	Sequence uint32 `json:"ledger"`
 	// Time is the ledger close time.
-	Time time.Time
+	Time time.Time `json:"time,omitempty"`
 	// Kind selects which of the payload pointers below is set.
-	Kind Kind
+	Kind Kind `json:"kind"`
 
 	// Event is set when Kind is KindEvent.
 	Event *Event
@@ -125,7 +125,7 @@ type Event struct {
 	// Type is "contract", "system" or "diagnostic".
 	Type string
 	// ContractID is the strkey contract address that emitted the event.
-	ContractID string
+	ContractID string `json:"id"`
 	// TxHash is the hex hash of the emitting transaction.
 	TxHash string
 	// TxIndex and OpIndex locate the event within its ledger.
@@ -144,7 +144,7 @@ type Event struct {
 	// available. RPC getEvents currently omits this trace and leaves it zero.
 	CallDepth int
 	// ParentContractID identifies the immediate caller when known.
-	ParentContractID string
+	ParentContractID string `json:"id"`
 	// InvocationPath lists the contract IDs from the root invocation to the
 	// contract that emitted this event, when known.
 	InvocationPath []string
@@ -327,7 +327,7 @@ type StorageChange struct {
 	// EntryType is "contract_data", "contract_code" or "ttl".
 	EntryType string
 	// ContractID is the strkey contract address for contract data entries.
-	ContractID string
+	ContractID string `json:"id"`
 	// Durability is "persistent" or "temporary" for contract data entries.
 	Durability string
 	// KeyHash is the hex ledger key hash for TTL entries.
@@ -358,7 +358,7 @@ type WASMEvent struct {
 	// Action is "upload" or "create".
 	Action string
 	// ContractID is the strkey contract address for create actions.
-	ContractID string
+	ContractID string `json:"id"`
 	// WASMHash is the hex sha256 of the uploaded code for upload actions, or
 	// the executable's code hash for create actions when known.
 	WASMHash string

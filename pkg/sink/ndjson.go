@@ -62,6 +62,7 @@ type eventLine struct {
 	ID               string            `json:"id"`
 	Ledger           uint32            `json:"ledger"`
 	Time             string            `json:"time,omitempty"`
+	Schema           string            `json:"schema,omitempty"`
 	Type             string            `json:"type,omitempty"`
 	ContractID       string            `json:"contract,omitempty"`
 	TxHash           string            `json:"tx,omitempty"`
@@ -93,6 +94,7 @@ type ledgerLine struct {
 	ID          string                   `json:"id"`
 	Ledger      uint32                   `json:"ledger"`
 	Time        string                   `json:"time,omitempty"`
+	Schema      string                   `json:"schema,omitempty"`
 	Hash        string                   `json:"hash,omitempty"`
 	Metadata    json.RawMessage          `json:"metadata,omitempty"`
 	MetadataXDR string                   `json:"metadataXdr,omitempty"`
@@ -108,6 +110,7 @@ type transactionLine struct {
 	Ledger        uint32                `json:"ledger"`
 	Time          string                `json:"time,omitempty"`
 	Hash          string                `json:"hash,omitempty"`
+	Schema string `json:"schema,omitempty"`
 	Index         uint32                `json:"index"`
 	Successful    bool                  `json:"successful"`
 	Status        string                `json:"status,omitempty"`
@@ -150,6 +153,7 @@ type operationLine struct {
 }
 
 type simulationLine struct {
+	Schema string `json:"schema,omitempty"`
 	Kind                  string                     `json:"kind"`
 	ID                    string                     `json:"id"`
 	Ledger                uint32                     `json:"ledger"`
