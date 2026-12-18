@@ -1,13 +1,8 @@
-version: v1
-
-templates:
-- name: go
-  version: v1.29.0
-
+version: v2
 plugins:
-- name: go
-  path: go
-- name: grpc
-  path: grpc
-  opt:
-    - paths=source_relative
+  - local: protoc-gen-go
+    out: .
+    opt: paths=source_relative
+  - local: protoc-gen-go-grpc
+    out: .
+    opt: paths=source_relative

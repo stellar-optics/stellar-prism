@@ -25,11 +25,14 @@ const grpcReplayCapacity = 1024
 // proto/prism.proto.
 type GRPCSink struct {
 	prismpb.UnimplementedPrismStreamServer
+	prismpb.UnimplementedEventStreamServiceServer
 	mu      sync.Mutex
 	next    uint64
 	events  map[uint64]chan stream.Record
 	ledgers map[uint64]chan stream.Record
 	history []stream.Record
+	// ledgerHistory is the bounded replay ring for StreamLedgers.
+	ledgerHistory []stream.Record
 }
 
 func NewGRPCSink() *GRPCSink {
@@ -50,6 +53,12 @@ func (s *GRPCSink) Emit(r stream.Record) error {
 		}
 	case stream.KindLedger:
 		clients = s.ledgers
+		if len(s.ledgerHistory) == grpcReplayCapacity {
+			copy(s.ledgerHistory, s.ledgerHistory[1:])
+			s.ledgerHistory[len(s.ledgerHistory)-1] = r
+		} else {
+			s.ledgerHistory = append(s.ledgerHistory, r)
+		}
 	default:
 		return nil
 	}
@@ -92,12 +101,30 @@ func (s *GRPCSink) remove(set map[uint64]chan stream.Record, id uint64) {
 }
 
 // subscribeEventsWithReplay registers an event subscriber and returns the
-// historical records that follow afterID. Registration and replay snapshot
-// happen under one lock, so no record is missed between the two.
-func (s *GRPCSink) subscribeEventsWithReplay(afterID string) (uint64, <-chan stream.Record, []stream.Record, error) {
+// historical records that follow afterID, or, when afterID is empty and
+// fromLedger is set, the buffered records at or after that ledger. Registration
+// and replay snapshot happen under one lock, so no record is missed between the
+// two.
+//
+// A fromLedger older than the oldest buffered record fails with OutOfRange,
+// naming the oldest ledger still available. A fromLedger newer than everything
+// buffered replays nothing and the stream simply continues live.
+func (s *GRPCSink) subscribeEventsWithReplay(afterID string, fromLedger uint32) (uint64, <-chan stream.Record, []stream.Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	start := len(s.history)
+	if afterID == "" && fromLedger > 0 && len(s.history) > 0 {
+		oldest := s.history[0].Sequence
+		if fromLedger < oldest {
+			return 0, nil, nil, status.Errorf(codes.OutOfRange, "from_ledger %d is older than the oldest buffered ledger %d", fromLedger, oldest)
+		}
+		for i, r := range s.history {
+			if r.Sequence >= fromLedger {
+				start = i
+				break
+			}
+		}
+	}
 	if afterID != "" {
 		found := false
 		for i, r := range s.history {
@@ -204,36 +231,11 @@ func (s *GRPCSink) StreamEvents(req *prismpb.EventRequest, out prismpb.PrismStre
 	if err != nil {
 		return status.Error(codes.InvalidArgument, err.Error())
 	}
-	fromLedger := req.GetFromLedger()
-	afterID := req.GetAfterId()
-	id, ch, replay, err := s.subscribeEventsWithReplay(afterID)
+	id, ch, replay, err := s.subscribeEventsWithReplay(req.GetAfterId(), req.GetFromLedger())
 	if err != nil {
 		return err
 	}
 	defer s.remove(s.events, id)
-	// If from_ledger is set and there's no after_id, use from_ledger as the resume point.
-	if fromLedger > 0 && afterID == "" {
-		// Find the first history record with ledger >= fromLedger
-		s.mu.Lock()
-		start := len(s.history)
-		for i, r := range s.history {
-			if r.Sequence >= fromLedger {
-				start = i
-				break
-			}
-		}
-		// If from_ledger is older than the buffer, return OutOfRange
-		if start == len(s.history) {
-			// All history is below from_ledger; check if buffer has anything
-			if len(s.history) > 0 && s.history[len(s.history)-1].Sequence < fromLedger {
-				s.mu.Unlock()
-				return status.Error(codes.OutOfRange, fmt.Sprintf("from_ledger %d is older than the oldest buffered ledger %d", fromLedger, s.history[len(s.history)-1].Sequence))
-			}
-		} else {
-			replay = append([]stream.Record{}, s.history[start:]...)
-		}
-		s.mu.Unlock()
-	}
 	send := func(r stream.Record) error {
 		matched, err := filter.match(r)
 		if err != nil {
@@ -275,21 +277,58 @@ func (s *GRPCSink) StreamEvents(req *prismpb.EventRequest, out prismpb.PrismStre
 	}
 }
 
-func (s *GRPCSink) StreamLedgers(req *prismpb.LedgerRequest, out prismpb.PrismStream_StreamLedgersServer) error {
-	fromLedger := req.GetFromLedger()
-	if fromLedger > 0 {
-		s.mu.Lock()
-		oldestAvailable := uint32(0)
-		if len(s.history) > 0 {
-			oldestAvailable = s.history[0].Sequence
+// Subscribe is the issue-named alias for StreamEvents.
+func (s *GRPCSink) Subscribe(req *prismpb.FilterRequest, out prismpb.EventStreamService_SubscribeServer) error {
+	return s.StreamEvents(req, out)
+}
+
+// subscribeLedgersWithReplay registers a ledger subscriber and returns the
+// buffered ledger records at or after fromLedger. Registration and the replay
+// snapshot happen under one lock, so nothing is missed or repeated at the
+// seam. A fromLedger older than the oldest buffered ledger fails with
+// OutOfRange; one newer than everything buffered replays nothing and the
+// stream continues live.
+func (s *GRPCSink) subscribeLedgersWithReplay(fromLedger uint32) (uint64, <-chan stream.Record, []stream.Record, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	start := len(s.ledgerHistory)
+	if fromLedger > 0 && len(s.ledgerHistory) > 0 {
+		oldest := s.ledgerHistory[0].Sequence
+		if fromLedger < oldest {
+			return 0, nil, nil, status.Errorf(codes.OutOfRange, "from_ledger %d is older than the oldest buffered ledger %d", fromLedger, oldest)
 		}
-		s.mu.Unlock()
-		if oldestAvailable > 0 && fromLedger < oldestAvailable {
-			return status.Error(codes.OutOfRange, fmt.Sprintf("from_ledger %d is older than the oldest available ledger %d", fromLedger, oldestAvailable))
+		for i, r := range s.ledgerHistory {
+			if r.Sequence >= fromLedger {
+				start = i
+				break
+			}
 		}
 	}
-	id, ch := s.subscribe(s.ledgers)
+	id := s.next
+	s.next++
+	ch := make(chan stream.Record, 128)
+	s.ledgers[id] = ch
+	return id, ch, append([]stream.Record(nil), s.ledgerHistory[start:]...), nil
+}
+
+func (s *GRPCSink) StreamLedgers(req *prismpb.LedgerRequest, out prismpb.PrismStream_StreamLedgersServer) error {
+	id, ch, replay, err := s.subscribeLedgersWithReplay(req.GetFromLedger())
+	if err != nil {
+		return err
+	}
 	defer s.remove(s.ledgers, id)
+	sendLedger := func(r stream.Record) error {
+		b, e := MarshalRecord(r, false)
+		if e != nil {
+			return fmt.Errorf("grpc: marshal record: %w", e)
+		}
+		return out.Send(&prismpb.LedgerResponse{Id: r.ID, Ledger: r.Sequence, ClosedAtUnixMs: r.Time.UnixMilli(), RecordJson: b})
+	}
+	for _, r := range replay {
+		if e := sendLedger(r); e != nil {
+			return e
+		}
+	}
 	for {
 		select {
 		case <-out.Context().Done():
@@ -298,15 +337,7 @@ func (s *GRPCSink) StreamLedgers(req *prismpb.LedgerRequest, out prismpb.PrismSt
 			if !ok {
 				return nil
 			}
-			if fromLedger > 0 && r.Sequence < fromLedger {
-				// Skip ledgers below from_ledger; they are already past.
-				continue
-			}
-			b, e := MarshalRecord(r, false)
-			if e != nil {
-				return fmt.Errorf("grpc: marshal record: %w", e)
-			}
-			if e = out.Send(&prismpb.LedgerResponse{Id: r.ID, Ledger: r.Sequence, ClosedAtUnixMs: r.Time.UnixMilli(), RecordJson: b}); e != nil {
+			if e := sendLedger(r); e != nil {
 				return e
 			}
 		}
@@ -314,7 +345,3 @@ func (s *GRPCSink) StreamLedgers(req *prismpb.LedgerRequest, out prismpb.PrismSt
 }
 
 var _ context.Context
-
-// ErrOutOfRange is returned when a subscriber's from_ledger is older than
-// the buffered replay ring. The message includes the oldest available ledger.
-var ErrOutOfRange = fmt.Errorf("out of range: from_ledger is older than the replay buffer")

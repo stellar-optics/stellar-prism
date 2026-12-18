@@ -1,9 +1,12 @@
-version: v1
-
-name: github.com/stellar-optics/stellar-prism
-
+version: v2
+modules:
+  - path: .
+    name: buf.build/stellar-optics/stellar-prism
 lint:
-
+  use:
+    - BASIC
+  except:
+    - PACKAGE_DIRECTORY_MATCH
 breaking:
-  ignore:
-    - "PROTO_FIELD_15568"  # ignore specific field number changes, adjust as needed
+  use:
+    - WIRE_JSON
