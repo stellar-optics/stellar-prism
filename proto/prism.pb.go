@@ -37,11 +37,11 @@ type EventRequest struct {
 	// Event types to include: contract, system or diagnostic. Empty means all.
 	EventTypes []string `protobuf:"bytes,5,rep,name=event_types,json=eventTypes,proto3" json:"event_types,omitempty"`
 	// Resume after this record ID using the server's bounded replay history.
-	AfterId       string `protobuf:"bytes,6,opt,name=after_id,json=afterId,proto3" json:"after_id,omitempty"`
+	AfterId string `protobuf:"bytes,6,opt,name=after_id,json=afterId,proto3" json:"after_id,omitempty"`
 	// Start subscription from this ledger sequence. If from_ledger is older
 	// than the buffered replay ring, OutOfRange is returned with the oldest
 	// available ledger.
-	FromLedger uint32 `protobuf:"varint,7,opt,name=from_ledger,json=fromLedger,proto3" json:"from_ledger,omitempty"`
+	FromLedger    uint32 `protobuf:"varint,7,opt,name=from_ledger,json=fromLedger,proto3" json:"from_ledger,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

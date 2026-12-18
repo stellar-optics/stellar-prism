@@ -287,7 +287,7 @@ func startBroadcasts(ctx context.Context, g *globalFlags, out stream.Sink, stder
 		}
 		server := grpc.NewServer(grpcOpts...)
 		prismpb.RegisterPrismStreamServer(server, grpcSink)
-		
+
 		listeners = append(listeners, listener)
 		grpcServers = append(grpcServers, server)
 		grpcSinks = append(grpcSinks, grpcSink)
