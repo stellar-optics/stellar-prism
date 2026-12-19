@@ -168,8 +168,8 @@ func extractPathPaymentTrades(tx *Transaction, ledger uint32, closeTime time.Tim
 	if tx.ResultMetaXDR != "" {
 		var meta xdr.TransactionMeta
 		if xdr.SafeUnmarshalBase64(tx.ResultMetaXDR, &meta) == nil {
-			for i, event := range sorobanContractEvents(&meta) {
-				trade, ok := sorobanSwapTrade(event, tx.Hash, uint32(i))
+			for i, extracted := range collectMetaEvents(meta) {
+				trade, ok := sorobanSwapTrade(extracted.event, tx.Hash, extracted.opIndex)
 				if !ok {
 					continue
 				}
@@ -178,21 +178,6 @@ func extractPathPaymentTrades(tx *Transaction, ledger uint32, closeTime time.Tim
 		}
 	}
 	return out, nil
-}
-
-func sorobanContractEvents(meta *xdr.TransactionMeta) []xdr.ContractEvent {
-	var events []xdr.ContractEvent
-	if meta.V == 3 && meta.V3 != nil && meta.V3.SorobanMeta != nil {
-		events = append(events, meta.V3.SorobanMeta.Events...)
-	}
-	if meta.V == 4 && meta.V4 != nil {
-		// Protocol 23 TransactionMetaV4 stores contract events per operation;
-		// V4.Events holds transaction-level events instead.
-		for _, op := range meta.V4.Operations {
-			events = append(events, op.Events...)
-		}
-	}
-	return events
 }
 
 // sorobanSwapTrade recognizes the common Soroban swap event shape:

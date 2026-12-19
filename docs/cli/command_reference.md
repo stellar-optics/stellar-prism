@@ -80,6 +80,9 @@ Accepted by every command.
 | `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
 | `--wire-log-max-body` | int | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-sample-rate` | float | `1` | fraction of traces to sample, between 0 and 1 |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--sse` | string | — | alias for --serve-sse |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
@@ -328,10 +331,15 @@ sink failure stops the stream rather than dropping records.
 | `--kafka-brokers` | strings | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kafka-partition-by` | string | `"contract"` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
-| `--amqp-url` | string | `$PRISM_AMQP_URL` | AMQP 0-9-1 broker URL, e.g. amqp://guest:guest@localhost:5672/; requires --amqp-queue (also `@/path/to/file` or `--amqp-url-file`) |
+| `--kafka-headers` | bool | `true` | attach `prism-record-id`, `prism-kind`, `prism-ledger`, `prism-contract-id` (when present) and `prism-schema` headers to Kafka messages |
+| `--amqp-url` | string | — | AMQP 0-9-1 broker URL, e.g. amqp://guest:guest@localhost:5672/; requires --amqp-queue |
 | `--amqp-queue` | string | — | declare this durable queue and publish records to it instead of stdout; requires --amqp-url |
 | `--amqp-exchange` | string | — | AMQP exchange to publish to (default: the default exchange, routing by queue name) |
 | `--amqp-routing-key` | string | — | AMQP routing key (default: the queue name) |
+
+Kafka and AMQP messages both carry the same record metadata headers (AMQP
+headers are always on). See
+[docs/sinks/kafka_amqp_nats.md](../sinks/kafka_amqp_nats.md).
 
 **Webhook**
 
@@ -619,6 +627,8 @@ Default `--page-size`: **100**.
 | `--change` | strings | — | change type to include: created, updated, removed or restored (default: all) |
 | `--contract` | strings | — | contract ID to watch; repeatable |
 | `--entry` | strings | — | entry type to include: contract_data, contract_code or ttl (default: all) |
+| `--key` | strings | — | contract data storage key to include, as a base64 XDR ScVal; repeatable |
+| `--skip-unknown-meta` | bool | — | skip transactions whose result meta uses an unknown future TransactionMeta version instead of failing |
 | `--ttl-warning-ledgers` | string | `1000` | remaining TTL threshold for warnings: ledger count or duration such as `7d` (5s per ledger; `0` disables) |
 | `--ttl-warning-persistent-ledgers` | string | — | remaining TTL threshold for persistent entries; overrides `--ttl-warning-ledgers` |
 | `--ttl-warning-temporary-ledgers` | string | — | remaining TTL threshold for temporary entries; overrides `--ttl-warning-ledgers` |
@@ -694,6 +704,7 @@ Default `--page-size`: **100**.
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--pair` | string | — | asset pair filter in ASSET/ASSET form |
+| `--asset-pair` | string | — | alias for `--pair` |
 
 ```console
 prism trades --pair XLM/USDC --follow
@@ -826,7 +837,8 @@ prism diff --contract CDLZ... --follow --json
 ### prism abi
 
 Fetch a contract's WASM and render the Soroban spec embedded in it: functions,
-types and events with argument names. Two RPC calls; nothing is cached.
+types and events with argument names. Two RPC calls; parsed specs are cached
+in memory and on disk under `--spec-cache-dir`.
 
 ```text
 prism abi <contract-id> [flags]
@@ -836,10 +848,48 @@ prism abi <contract-id> [flags]
 |---|---|---|---|
 | `--arg` | stringArray | — | base64 ScVal argument to decode; repeatable and requires --function |
 | `--function` | string | — | show only this function and decode any --arg values against it |
+| `--spec` | string | — | read the contract spec from a local .wasm or .json file instead of RPC |
+| `--spec-cache-dir` | string | `~/.cache/prism/specs` | cache parsed contract specs on disk (empty disables disk cache) |
+| `--spec-cache-ttl` | duration | `24h0m0s` | TTL for cached contract specs |
 
 ```console
 prism abi CBGSB...
 prism abi CBGSB... --function transfer --arg AAAAAwAAAAc= --arg AAAAAwAAAAo=
+```
+
+Subcommands: `prism abi inspect <contract-id> [--json]` renders the full ABI as
+markdown or JSON; `prism abi encode <contract-id> <function> --arg name=value`
+encodes arguments; `prism abi diff <old> <new>` compares two specs.
+
+#### prism abi diff
+
+Compare two contract ABI specs and classify every difference as **compatible**
+or **breaking** for consumers of prism's decoded output. Covers functions
+(added/removed/changed signatures), struct fields, union variants, enum
+variants, error codes and event definitions.
+
+```text
+prism abi diff <old> <new> [flags]
+```
+
+Each side can be:
+
+- a contract ID (its current on-chain WASM),
+- a WASM hash (64 hex characters),
+- a local `.wasm` or spec `.json` file.
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--json` | bool | — | emit the diff as JSON |
+
+**Exit code 2** means at least one breaking change was found, so the command
+can gate CI. Compatible-only changes exit 0. The report is written to stdout
+in both cases.
+
+```console
+prism abi diff ./old.wasm ./new.wasm
+prism abi diff CBGSB... CBGSC...
+prism abi diff <old-hash> <new-hash> --json
 ```
 
 ### prism generate-types
@@ -1004,7 +1054,7 @@ complete environment variable list are in
 |---|---|
 | 0 | Success |
 | 1 | Error: invalid flags, unreachable RPC after `--max-retries`, sink failure, unhealthy `prism health` |
-| 2 | A specific negative outcome: the stream gapped, or `prism tx --fail-on-error` found a failed transaction |
+| 2 | A specific negative outcome: the stream gapped, `prism tx --fail-on-error` found a failed transaction, or `prism abi diff` found a breaking ABI change |
 
 ## Known help-text discrepancies
 

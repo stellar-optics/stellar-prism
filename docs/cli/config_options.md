@@ -219,6 +219,7 @@ events:
   kafka-brokers: [kafka-1:9092, kafka-2:9092]
   kafka-topic: soroban-events
   kafka-partition-by: contract
+  kafka-headers: true
   webhook-url: https://hooks.example.com/prism
   webhook-batch-size: 50
   webhook-timeout: 2s
@@ -333,6 +334,9 @@ These work at the top level of the file for every command.
 | `insecure-skip-network-check` | `PRISM_INSECURE_SKIP_NETWORK_CHECK` | all commands |
 | `network` | `PRISM_NETWORK` | all commands |
 | `pprof-port` | `PRISM_PPROF_PORT` | all commands |
+| `otel-endpoint` | `PRISM_OTEL_ENDPOINT` | all commands |
+| `otel-sample-rate` | `PRISM_OTEL_SAMPLE_RATE` | all commands |
+| `otel-metrics` | `PRISM_OTEL_METRICS` | all commands |
 | `rpc-timeout` | `PRISM_RPC_TIMEOUT` | all commands |
 | `rpc-url` | `PRISM_RPC_URL` | all commands |
 | `serve-grpc` | `PRISM_SERVE_GRPC` | all commands |
@@ -389,6 +393,7 @@ Accepted by `events`, `serve`, `transactions`, `ledgers`, `operations`,
 | `heartbeat` | `PRISM_HEARTBEAT` | all streaming commands |
 | `json` | `PRISM_JSON` | all streaming commands, `health`, `tx` |
 | `kafka-brokers` | `PRISM_KAFKA_BROKERS` | all streaming commands |
+| `kafka-headers` | `PRISM_KAFKA_HEADERS` | all streaming commands |
 | `kafka-partition-by` | `PRISM_KAFKA_PARTITION_BY` | all streaming commands |
 | `kafka-topic` | `PRISM_KAFKA_TOPIC` | all streaming commands |
 | `limit` | `PRISM_LIMIT` | all streaming commands |
@@ -517,6 +522,8 @@ Put these in the matching command section.
 | `print-public-key` | `PRISM_PRINT_PUBLIC_KEY` | `audit-verify` |
 | `public-key` | `PRISM_PUBLIC_KEY` | `audit-verify` |
 | `sample-rate` | `PRISM_SAMPLE_RATE` | `events`, `serve` |
+| `skip-unknown-meta` | `PRISM_SKIP_UNKNOWN_META` | `storage` |
+| `asset-pair` | `PRISM_ASSET_PAIR` | `trades` |
 | `source-account` | `PRISM_SOURCE_ACCOUNT` | `operations` |
 | `status` | `PRISM_STATUS` | `transactions` |
 | `to-ledger` | `PRISM_TO_LEDGER` | `rewind` |

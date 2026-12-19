@@ -30,6 +30,7 @@ func newTradesCmd(g *globalFlags, stdout, stderr io.Writer) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&pair, "pair", "", "asset pair filter in ASSET/ASSET form")
+	cmd.Flags().StringVar(&pair, "asset-pair", "", "alias for --pair")
 	sf.register(cmd, stream.DefaultTransactionPageLimit)
 	return cmd
 }
