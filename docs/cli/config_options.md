@@ -219,6 +219,7 @@ events:
   kafka-brokers: [kafka-1:9092, kafka-2:9092]
   kafka-topic: soroban-events
   kafka-partition-by: contract
+  kafka-headers: true
   webhook-url: https://hooks.example.com/prism
   webhook-batch-size: 50
   webhook-timeout: 2s
@@ -389,6 +390,7 @@ Accepted by `events`, `serve`, `transactions`, `ledgers`, `operations`,
 | `heartbeat` | `PRISM_HEARTBEAT` | all streaming commands |
 | `json` | `PRISM_JSON` | all streaming commands, `health`, `tx` |
 | `kafka-brokers` | `PRISM_KAFKA_BROKERS` | all streaming commands |
+| `kafka-headers` | `PRISM_KAFKA_HEADERS` | all streaming commands |
 | `kafka-partition-by` | `PRISM_KAFKA_PARTITION_BY` | all streaming commands |
 | `kafka-topic` | `PRISM_KAFKA_TOPIC` | all streaming commands |
 | `limit` | `PRISM_LIMIT` | all streaming commands |

@@ -715,6 +715,10 @@ A standby is alive but not ready: it is waiting for the lease, not serving.
 The health monitor is told about the change through the election's `OnChange`
 callback, so `/healthz` keeps answering 200 while `/readyz` answers 503.
 
+For hardening an HA deployment (listeners, TLS, secrets, file modes, systemd
+and Kubernetes examples), see
+[docs/security/hardening.md](security/hardening.md).
+
 ## Liveness and readiness probes (`pkg/stream/health.go`)
 
 `--health-port` serves the three endpoints a container orchestrator asks

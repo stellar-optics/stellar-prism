@@ -22,7 +22,8 @@ func (e *ExitCodeError) Error() string { return e.Message }
 //
 //	0 - success (no error)
 //	1 - generic error / usage error
-//	2 - gap (records lost behind retention window)
+//	2 - specific negative outcome: gap, failed tx under --fail-on-error,
+//	    or prism abi diff found a breaking ABI change
 //	3 - authentication error
 //	4 - network error (RPC unreachable, timeout, etc.)
 func ExitCode(err error) (code int, printable bool) {
@@ -101,6 +102,7 @@ func (q *QuietMode) OnBatchError(_ error) {
 // Exit codes for reference:
 //   0 = success (stream completed normally)
 //   1 = generic error (validation, unexpected failure)
-//   2 = gap (records lost; printed with --from guidance)
+//   2 = specific negative outcome (gapped stream, failed --fail-on-error tx,
+//       or breaking ABI changes from prism abi diff)
 //   3 = authentication error (bad RPC credentials)
 //   4 = network error (RPC unreachable, timeout)
