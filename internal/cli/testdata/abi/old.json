@@ -1,0 +1,282 @@
+[
+  {
+    "Kind": 0,
+    "FunctionV0": {
+      "Doc": "",
+      "Name": "hello",
+      "Inputs": [
+        {
+          "Doc": "",
+          "Name": "to",
+          "Type": {
+            "Type": 19,
+            "Option": null,
+            "Result": null,
+            "Vec": null,
+            "Map": null,
+            "Tuple": null,
+            "BytesN": null,
+            "Udt": null
+          }
+        }
+      ],
+      "Outputs": [
+        {
+          "Type": 4,
+          "Option": null,
+          "Result": null,
+          "Vec": null,
+          "Map": null,
+          "Tuple": null,
+          "BytesN": null,
+          "Udt": null
+        }
+      ]
+    },
+    "UdtStructV0": null,
+    "UdtUnionV0": null,
+    "UdtEnumV0": null,
+    "UdtErrorEnumV0": null,
+    "EventV0": null
+  },
+  {
+    "Kind": 0,
+    "FunctionV0": {
+      "Doc": "",
+      "Name": "transfer",
+      "Inputs": [
+        {
+          "Doc": "",
+          "Name": "from",
+          "Type": {
+            "Type": 19,
+            "Option": null,
+            "Result": null,
+            "Vec": null,
+            "Map": null,
+            "Tuple": null,
+            "BytesN": null,
+            "Udt": null
+          }
+        },
+        {
+          "Doc": "",
+          "Name": "amount",
+          "Type": {
+            "Type": 11,
+            "Option": null,
+            "Result": null,
+            "Vec": null,
+            "Map": null,
+            "Tuple": null,
+            "BytesN": null,
+            "Udt": null
+          }
+        }
+      ],
+      "Outputs": [
+        {
+          "Type": 2,
+          "Option": null,
+          "Result": null,
+          "Vec": null,
+          "Map": null,
+          "Tuple": null,
+          "BytesN": null,
+          "Udt": null
+        }
+      ]
+    },
+    "UdtStructV0": null,
+    "UdtUnionV0": null,
+    "UdtEnumV0": null,
+    "UdtErrorEnumV0": null,
+    "EventV0": null
+  },
+  {
+    "Kind": 0,
+    "FunctionV0": {
+      "Doc": "",
+      "Name": "obsolete",
+      "Inputs": null,
+      "Outputs": null
+    },
+    "UdtStructV0": null,
+    "UdtUnionV0": null,
+    "UdtEnumV0": null,
+    "UdtErrorEnumV0": null,
+    "EventV0": null
+  },
+  {
+    "Kind": 1,
+    "FunctionV0": null,
+    "UdtStructV0": {
+      "Doc": "",
+      "Lib": "",
+      "Name": "Profile",
+      "Fields": [
+        {
+          "Doc": "",
+          "Name": "name",
+          "Type": {
+            "Type": 16,
+            "Option": null,
+            "Result": null,
+            "Vec": null,
+            "Map": null,
+            "Tuple": null,
+            "BytesN": null,
+            "Udt": null
+          }
+        },
+        {
+          "Doc": "",
+          "Name": "age",
+          "Type": {
+            "Type": 4,
+            "Option": null,
+            "Result": null,
+            "Vec": null,
+            "Map": null,
+            "Tuple": null,
+            "BytesN": null,
+            "Udt": null
+          }
+        }
+      ]
+    },
+    "UdtUnionV0": null,
+    "UdtEnumV0": null,
+    "UdtErrorEnumV0": null,
+    "EventV0": null
+  },
+  {
+    "Kind": 3,
+    "FunctionV0": null,
+    "UdtStructV0": null,
+    "UdtUnionV0": null,
+    "UdtEnumV0": {
+      "Doc": "",
+      "Lib": "",
+      "Name": "Color",
+      "Cases": [
+        {
+          "Doc": "",
+          "Name": "Red",
+          "Value": 0
+        },
+        {
+          "Doc": "",
+          "Name": "Blue",
+          "Value": 1
+        }
+      ]
+    },
+    "UdtErrorEnumV0": null,
+    "EventV0": null
+  },
+  {
+    "Kind": 4,
+    "FunctionV0": null,
+    "UdtStructV0": null,
+    "UdtUnionV0": null,
+    "UdtEnumV0": null,
+    "UdtErrorEnumV0": {
+      "Doc": "",
+      "Lib": "",
+      "Name": "Failure",
+      "Cases": [
+        {
+          "Doc": "",
+          "Name": "NotFound",
+          "Value": 7
+        },
+        {
+          "Doc": "",
+          "Name": "Timeout",
+          "Value": 3
+        }
+      ]
+    },
+    "EventV0": null
+  },
+  {
+    "Kind": 5,
+    "FunctionV0": null,
+    "UdtStructV0": null,
+    "UdtUnionV0": null,
+    "UdtEnumV0": null,
+    "UdtErrorEnumV0": null,
+    "EventV0": {
+      "Doc": "",
+      "Lib": "",
+      "Name": "Greeted",
+      "PrefixTopics": null,
+      "Params": [
+        {
+          "Doc": "",
+          "Name": "who",
+          "Type": {
+            "Type": 19,
+            "Option": null,
+            "Result": null,
+            "Vec": null,
+            "Map": null,
+            "Tuple": null,
+            "BytesN": null,
+            "Udt": null
+          },
+          "Location": 1
+        },
+        {
+          "Doc": "",
+          "Name": "message",
+          "Type": {
+            "Type": 16,
+            "Option": null,
+            "Result": null,
+            "Vec": null,
+            "Map": null,
+            "Tuple": null,
+            "BytesN": null,
+            "Udt": null
+          },
+          "Location": 0
+        }
+      ],
+      "DataFormat": 0
+    }
+  },
+  {
+    "Kind": 5,
+    "FunctionV0": null,
+    "UdtStructV0": null,
+    "UdtUnionV0": null,
+    "UdtEnumV0": null,
+    "UdtErrorEnumV0": null,
+    "EventV0": {
+      "Doc": "",
+      "Lib": "",
+      "Name": "OldEvent",
+      "PrefixTopics": null,
+      "Params": [
+        {
+          "Doc": "",
+          "Name": "x",
+          "Type": {
+            "Type": 4,
+            "Option": null,
+            "Result": null,
+            "Vec": null,
+            "Map": null,
+            "Tuple": null,
+            "BytesN": null,
+            "Udt": null
+          },
+          "Location": 0
+        }
+      ],
+      "DataFormat": 0
+    }
+  }
+]

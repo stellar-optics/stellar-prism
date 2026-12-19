@@ -1868,3 +1868,62 @@ func formatScValRaw(raw string) string {
 	}
 	return strings.Join(strings.Fields(buf.String()), " ")
 }
+
+// isABISpecFile reports whether input names a local WASM or spec JSON file.
+func isABISpecFile(input string) bool {
+	ext := strings.ToLower(filepath.Ext(input))
+	if ext == ".wasm" || ext == ".json" {
+		return true
+	}
+	info, err := os.Stat(input)
+	return err == nil && !info.IsDir()
+}
+
+// isWASMHash reports whether input is a 32-byte WASM hash in hex.
+func isWASMHash(input string) bool {
+	h := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(input)), "0x")
+	if len(h) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(h)
+	return err == nil
+}
+
+// resolveWASMHashSpec fetches the contract code entry for a WASM hash and
+// parses the spec embedded in its contractspecv0 custom section.
+func resolveWASMHashSpec(ctx context.Context, client prismrpc.Client, hashHex string) (*contractSpec, error) {
+	entries, ok := client.(prismrpc.LedgerEntriesClient)
+	if !ok {
+		return nil, fmt.Errorf("RPC client does not support getLedgerEntries, which is required to resolve a contract ABI")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cleaned := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(hashHex)), "0x")
+	raw, err := hex.DecodeString(cleaned)
+	if err != nil || len(raw) != len(xdr.Hash{}) {
+		return nil, fmt.Errorf("invalid WASM hash %q", hashHex)
+	}
+	var hash xdr.Hash
+	copy(hash[:], raw)
+	key := xdr.LedgerKey{
+		Type:         xdr.LedgerEntryTypeContractCode,
+		ContractCode: &xdr.LedgerKeyContractCode{Hash: hash},
+	}
+	entry, err := fetchLedgerEntry(ctx, entries, key, "wasm:"+cleaned)
+	if err != nil {
+		return nil, err
+	}
+	if entry.Data.Type != xdr.LedgerEntryTypeContractCode || entry.Data.ContractCode == nil {
+		return nil, fmt.Errorf("WASM %s: contract code entry has unexpected type %s", cleaned, entry.Data.Type)
+	}
+	specEntries, err := parseContractSpec(entry.Data.ContractCode.Code)
+	if err != nil {
+		return nil, fmt.Errorf("WASM %s: %w", cleaned, err)
+	}
+	spec := &contractSpec{ContractID: "wasm:" + cleaned, WasmHash: hash}
+	if err := spec.add(specEntries); err != nil {
+		return nil, fmt.Errorf("WASM %s: %w", cleaned, err)
+	}
+	return spec, nil
+}
