@@ -948,11 +948,14 @@ func TestTailRetriesHTTPClientTimeoutWhenContextLive(t *testing.T) {
 		t.Fatalf("NewEventSource() error = %v", err)
 	}
 	var got collector
-	tailer := stream.NewTailer(
+	tailer, tErr := stream.NewTailer(
 		src,
 		&got,
 		stream.Options{Clock: newFakeClock(), MaxRetries: 3},
 	)
+	if tErr != nil {
+		t.Fatal(tErr)
+	}
 
 	if err := tailer.Run(t.Context()); err != nil {
 		t.Fatalf("Run() error = %v, want retry to recover from per-request timeout", err)
@@ -976,11 +979,14 @@ func TestTailRetriesHTTPClientTimeoutWhenContextLive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewEventSource() error = %v", err)
 	}
-	tailer2 := stream.NewTailer(
+	tailer2, tErr := stream.NewTailer(
 		src2,
 		&collector{},
 		stream.Options{Clock: newFakeClock(), MaxRetries: 1},
 	)
+	if tErr != nil {
+		t.Fatal(tErr)
+	}
 	if err := tailer2.Run(t.Context()); err == nil {
 		t.Fatal("Run() error = nil after exhausting timeout retries with live context, want error")
 	}
@@ -1014,7 +1020,7 @@ func TestTailProgressQuietFilteredStreamZeroLag(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewEventSource() error = %v", err)
 	}
-	tailer := stream.NewTailer(src, &collector{}, stream.Options{
+	tailer, tErr := stream.NewTailer(src, &collector{}, stream.Options{
 		Follow:       true,
 		PollInterval: time.Second,
 		Clock:        clock,
@@ -1022,6 +1028,9 @@ func TestTailProgressQuietFilteredStreamZeroLag(t *testing.T) {
 			updates = append(updates, p)
 		},
 	})
+	if tErr != nil {
+		t.Fatal(tErr)
+	}
 
 	if err := tailer.Run(ctx); err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -1062,13 +1071,16 @@ func TestTailProgressBackfillLagGrowsOnFullPages(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewEventSource() error = %v", err)
 	}
-	tailer := stream.NewTailer(src, &collector{}, stream.Options{
+	tailer, tErr := stream.NewTailer(src, &collector{}, stream.Options{
 		Follow: false,
 		Clock:  newFakeClock(),
 		OnProgress: func(p stream.Progress) {
 			updates = append(updates, p)
 		},
 	})
+	if tErr != nil {
+		t.Fatal(tErr)
+	}
 
 	if err := tailer.Run(context.Background()); err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -1103,13 +1115,16 @@ func TestTailProgressReorderBufferCountsAsUndelivered(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewEventSource() error = %v", err)
 	}
-	tailer := stream.NewTailer(src, &collector{}, stream.Options{
+	tailer, tErr := stream.NewTailer(src, &collector{}, stream.Options{
 		Follow: false,
 		Clock:  newFakeClock(),
 		OnProgress: func(p stream.Progress) {
 			updates = append(updates, p)
 		},
 	})
+	if tErr != nil {
+		t.Fatal(tErr)
+	}
 
 	if err := tailer.Run(context.Background()); err != nil {
 		t.Fatalf("Run() error = %v", err)

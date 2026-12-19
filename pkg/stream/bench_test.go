@@ -193,11 +193,14 @@ func BenchmarkTailerStateFileFiftyThousandEvents(b *testing.B) {
 			b.Fatalf("OpenStateFile() error = %v", err)
 		}
 		raw := &benchmarkSink{}
-		tailer := stream.NewTailer(
+		tailer, tErr := stream.NewTailer(
 			&benchmarkSource{records: records, pageSize: benchmarkPageSize},
 			raw,
 			stream.Options{State: sf},
 		)
+		if tErr != nil {
+			b.Fatalf("NewTailer() error = %v", tErr)
+		}
 		start := time.Now()
 		if err := tailer.Run(context.Background()); err != nil {
 			b.Fatalf("Run() error = %v", err)
