@@ -54,19 +54,11 @@ type Prometheus struct {
 	buckets   []float64
 	now       func() time.Time
 
-	mu           sync.Mutex
-	records      map[string]uint64
-	events       map[string]uint64
-	errors       map[string]uint64
-	dropped      map[string]uint64
-	bucketCounts []uint64
-	latencySum   float64
-	latencyCount uint64
-	lastLedger   uint32
 	mu             sync.Mutex
 	records        map[string]uint64
 	events         map[string]uint64
 	errors         map[string]uint64
+	dropped        map[string]uint64
 	bucketCounts   []uint64
 	latencySum     float64
 	latencyCount   uint64
@@ -267,6 +259,9 @@ func (p *Prometheus) RecordDropped(kind string) {
 	}
 	p.mu.Lock()
 	p.dropped[kind]++
+	p.mu.Unlock()
+}
+
 // RecordAuthRejection counts one rejected unauthenticated subscriber request
 // on a served SSE, WebSocket or gRPC endpoint.
 func (p *Prometheus) RecordAuthRejection() {
