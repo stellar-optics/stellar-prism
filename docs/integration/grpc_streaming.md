@@ -83,6 +83,7 @@ message EventRequest {
   string filter_expr = 4;
   repeated string event_types = 5; // contract, system, diagnostic
   string after_id = 6;
+  uint32 from_ledger = 7;
 }
 message LedgerRequest  { uint32 from_ledger = 1; }
 message EventResponse  {
@@ -126,7 +127,8 @@ message LedgerResponse { string id = 1; uint32 ledger = 2; int64 closed_at_unix_
 | `EventRequest` | `filter_expr` | `string` | Expression over `value`, `topics`, `contract`, `type`, `tx`, `ledger`; compiled before streaming, invalid expressions return `InvalidArgument` |
 | `EventRequest` | `event_types` | `repeated string` | `contract`, `system` or `diagnostic`; empty means all |
 | `EventRequest` | `after_id` | `string` | Replay events after this record ID from the bounded 1,024-record replay history, then continue live. An ID no longer in history fails with `FailedPrecondition` |
-| `LedgerRequest` | `from_ledger` | `uint32` | Reserved. Subscriptions are live-only (see [Delivery semantics](#delivery-semantics)) and this field is ignored for now |
+| `EventRequest` | `from_ledger` | `uint32` | Replay buffered events at or after this ledger, then continue live. Ignored when `after_id` is set. Older than the oldest buffered event fails with `OutOfRange` (the message names the oldest available ledger); newer than anything buffered streams live |
+| `LedgerRequest` | `from_ledger` | `uint32` | Replay buffered ledger records at or after this ledger from the 1,024-record ledger replay window, then continue live. Older than the oldest buffered ledger fails with `OutOfRange`; newer streams live |
 
 ### Response messages
 
@@ -231,8 +233,13 @@ leave the RPC or the prism process.
 
 ## Delivery semantics
 
-- **Live by default, bounded replay with `after_id`.** A subscriber with no
-  `after_id` gets records emitted *after* it subscribed. Set
+- **Live by default, bounded replay with `after_id` or `from_ledger`.** A
+  subscriber with neither gets records emitted *after* it subscribed. Setting
+  `from_ledger` replays the buffered records at or after that ledger (events
+  and ledgers each keep their own 1,024-record window) and fails with
+  `codes.OutOfRange`, naming the oldest buffered ledger, if the ledger has
+  aged out. Replay and live delivery are joined under one lock, so nothing is
+  missed or repeated at the seam. Set
   `EventRequest{after_id: "<last id>"}` to replay the records after that ID
   from the server's in-memory 1,024-record event replay window and then
   continue live; if the ID has aged out the server returns
