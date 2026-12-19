@@ -31,8 +31,9 @@ while IFS= read -r file; do
   # Go source is allowed everywhere outside generated/test fixture locations.
   [[ "$file" == *.go ]] && continue
 
-  # Repository metadata, docs, protobuf definitions and the record schema.
+  # Repository metadata, docs, deploy manifests, protobuf definitions and the record schema.
   [[ "$file" == .github/* ]] && continue
+  [[ "$file" == deploy/* ]] && continue
   [[ "$file" == docs/* ]] && continue
   [[ "$file" =~ ^proto/.*\.proto$ ]] && continue
   [[ "$file" =~ ^schema/.*\.json$ ]] && continue
