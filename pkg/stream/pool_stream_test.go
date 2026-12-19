@@ -51,10 +51,13 @@ func TestPoolDifferentRetentionNoFalseGap(t *testing.T) {
 	}
 
 	sink := &collector{}
-	tailer := stream.NewTailer(src, sink, stream.Options{
+	tailer, tErr := stream.NewTailer(src, sink, stream.Options{
 		StartCursor: startCursor,
 		GapStrategy: stream.GapFail,
 	})
+	if tErr != nil {
+		t.Fatal(tErr)
+	}
 
 	if err := tailer.Run(context.Background()); err != nil {
 		t.Fatalf("Run() error = %v, want no gap because long-retention endpoint covers cursor", err)
@@ -104,10 +107,13 @@ func TestPoolReportsGapOnlyWhenNoHealthyEndpointRetainsCursor(t *testing.T) {
 	}
 
 	sink := &collector{}
-	tailer := stream.NewTailer(src, sink, stream.Options{
+	tailer, tErr := stream.NewTailer(src, sink, stream.Options{
 		StartCursor: allEvents[2].ID, // ledger 102, pruned by both nodes
 		GapStrategy: stream.GapFail,
 	})
+	if tErr != nil {
+		t.Fatal(tErr)
+	}
 
 	err = tailer.Run(context.Background())
 	var gapErr *stream.GapError
@@ -147,7 +153,10 @@ func TestPoolStreamOutputIdenticalOneVsThreeEndpoints(t *testing.T) {
 			t.Fatalf("NewEventSource() error = %v", err)
 		}
 		sink := &collector{}
-		tailer := stream.NewTailer(src, sink, stream.Options{})
+		tailer, tErr := stream.NewTailer(src, sink, stream.Options{})
+		if tErr != nil {
+			t.Fatal(tErr)
+		}
 		if err := tailer.Run(context.Background()); err != nil {
 			t.Fatalf("Run() error = %v", err)
 		}

@@ -65,7 +65,10 @@ func runTransactionTail(t *testing.T, srv *fakerpc.Server, opts stream.Options, 
 	clock := newFakeClock()
 	opts.Clock = clock
 
-	tl := stream.NewTailer(src, sink, opts)
+	tl, newTailerErr := stream.NewTailer(src, sink, opts)
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	runErr := tl.Run(context.Background())
 	return sink, clock, runErr
 }
@@ -402,7 +405,11 @@ func TestTransactionTailDetectsRetentionGap(t *testing.T) {
 	defer cancel()
 	clock.onBudget = cancel
 
-	err := stream.NewTailer(src, sink, stream.Options{Follow: true, Clock: clock}).Run(ctx)
+	tailer, err := stream.NewTailer(src, sink, stream.Options{Follow: true, Clock: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = tailer.Run(ctx)
 
 	var gap *stream.GapError
 	if !errors.As(err, &gap) {
@@ -442,7 +449,11 @@ func TestTransactionTailResumesAfterGap(t *testing.T) {
 		GapStrategy: stream.GapResume,
 		OnGap:       func(e stream.GapEvent) { events = append(events, e) },
 	}
-	if err := stream.NewTailer(src, sink, opts).Run(context.Background()); err != nil {
+	tailer, err := stream.NewTailer(src, sink, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tailer.Run(context.Background()); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
 

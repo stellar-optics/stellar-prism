@@ -153,10 +153,13 @@ func TestTailerUsesResequenceBufferWhenBackfillWorkersGt1(t *testing.T) {
 		},
 	}
 	sink := &collectSink{}
-	tailer := NewTailer(src, sink, Options{
+	tailer, newTailerErr := NewTailer(src, sink, Options{
 		BackfillWorkers:  4,
 		ResequenceWindow: 16,
 	})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tailer.Run(context.Background()); err != nil {
 		t.Fatalf("tailer.Run failed: %v", err)
 	}

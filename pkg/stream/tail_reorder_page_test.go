@@ -22,7 +22,7 @@ func TestTailCheckpointsWaitForReorderedPages(t *testing.T) {
 	}}
 	var emitted []string
 	var pages []stream.Page
-	tailer := stream.NewTailer(src, stream.SinkFunc(func(r stream.Record) error {
+	tailer, newTailerErr := stream.NewTailer(src, stream.SinkFunc(func(r stream.Record) error {
 		emitted = append(emitted, r.ID)
 		return nil
 	}), stream.Options{OnPage: func(p stream.Page) {
@@ -33,6 +33,9 @@ func TestTailCheckpointsWaitForReorderedPages(t *testing.T) {
 		}
 		pages = append(pages, p)
 	}})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tailer.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -75,10 +78,13 @@ func TestTailDoesNotCheckpointBufferedRecordsOnFetchFailure(t *testing.T) {
 		err: wantErr,
 	}
 	var pages []stream.Page
-	tailer := stream.NewTailer(src, &collector{}, stream.Options{
+	tailer, newTailerErr := stream.NewTailer(src, &collector{}, stream.Options{
 		StartCursor: "delivered",
 		OnPage:      func(p stream.Page) { pages = append(pages, p) },
 	})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tailer.Run(context.Background()); !errors.Is(err, wantErr) {
 		t.Fatalf("Run() = %v, want %v", err, wantErr)
 	}
@@ -96,10 +102,13 @@ func TestTailLimitDoesNotCheckpointPartiallyReorderedLedger(t *testing.T) {
 	}}
 	var pages []stream.Page
 	sink := &collector{}
-	tailer := stream.NewTailer(src, sink, stream.Options{
+	tailer, newTailerErr := stream.NewTailer(src, sink, stream.Options{
 		Limit:  1,
 		OnPage: func(p stream.Page) { pages = append(pages, p) },
 	})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tailer.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +130,10 @@ func TestBoundedFollowDrainsBufferedRecordsAtHead(t *testing.T) {
 	defer cancel()
 	clock := newFakeClock()
 	clock.onWake = cancel
-	tailer := stream.NewTailer(src, &collector{}, stream.Options{Follow: true, Limit: 1, Clock: clock})
+	tailer, newTailerErr := stream.NewTailer(src, &collector{}, stream.Options{Follow: true, Limit: 1, Clock: clock})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tailer.Run(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -143,12 +155,15 @@ func TestReorderedCheckpointsCountOnlyMatchingRecords(t *testing.T) {
 	}}
 	var pages []stream.Page
 	sink := &collector{}
-	tailer := stream.NewTailer(src, sink, stream.Options{
+	tailer, newTailerErr := stream.NewTailer(src, sink, stream.Options{
 		Filter: reorderedPageFilter(func(r stream.Record) (bool, error) {
 			return r.ID == "0000000010-02", nil
 		}),
 		OnPage: func(p stream.Page) { pages = append(pages, p) },
 	})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tailer.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +188,7 @@ func TestFilteredCheckpointSurvivesLaterFilterFailure(t *testing.T) {
 		{Records: []stream.Record{{ID: "0000000011-01", Sequence: 11}}, NextCursor: "page-2"},
 	}}
 	var pages []stream.Page
-	tailer := stream.NewTailer(src, &collector{}, stream.Options{
+	tailer, newTailerErr := stream.NewTailer(src, &collector{}, stream.Options{
 		Filter: reorderedPageFilter(func(r stream.Record) (bool, error) {
 			if r.Sequence == 11 {
 				return false, wantErr
@@ -182,6 +197,9 @@ func TestFilteredCheckpointSurvivesLaterFilterFailure(t *testing.T) {
 		}),
 		OnPage: func(p stream.Page) { pages = append(pages, p) },
 	})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tailer.Run(context.Background()); !errors.Is(err, wantErr) {
 		t.Fatalf("Run() = %v, want %v", err, wantErr)
 	}

@@ -358,7 +358,11 @@ func runAggregate(
 	// Wrap with aggregator
 	aggSrc := stream.NewAggregateSource(src, window, metrics)
 
-	tailer := stream.NewTailer(aggSrc, out, opts)
+	tailer, err := stream.NewTailer(aggSrc, out, opts)
+	if err != nil {
+		closeSink(out)
+		return err
+	}
 	summary := newRunStats(sf.stats)
 	summary.start()
 	runErr := tailer.Run(ctx)

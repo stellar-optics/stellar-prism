@@ -281,7 +281,10 @@ func TestWatchlistFilterUpdatesDuringActiveStream(t *testing.T) {
 			cancel()
 		}
 	}}
-	tailer := NewTailer(src, out, Options{Follow: true, Clock: clock, Filter: FilterSet{filter}})
+	tailer, newTailerErr := NewTailer(src, out, Options{Follow: true, Clock: clock, Filter: FilterSet{filter}})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tailer.Run(ctx); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}

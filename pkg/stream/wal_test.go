@@ -220,7 +220,11 @@ func TestWALCrashBetweenAppendAndCommitReplaysExactlyOnce(t *testing.T) {
 		},
 	}
 	sink1 := &walTestSink{failFlush: true}
-	err = NewTailer(src1, sink1, Options{WAL: wal1}).Run(context.Background())
+	tailer1, tErr := NewTailer(src1, sink1, Options{WAL: wal1})
+	if tErr != nil {
+		t.Fatal(tErr)
+	}
+	err = tailer1.Run(context.Background())
 	if err == nil {
 		t.Fatal("Run 1 expected simulated crash error, got nil")
 	}
@@ -243,7 +247,11 @@ func TestWALCrashBetweenAppendAndCommitReplaysExactlyOnce(t *testing.T) {
 		},
 	}
 	sink2 := &walTestSink{}
-	if err := NewTailer(src2, sink2, Options{WAL: wal2}).Run(context.Background()); err != nil {
+	tailer2, tErr2 := NewTailer(src2, sink2, Options{WAL: wal2})
+	if tErr2 != nil {
+		t.Fatal(tErr2)
+	}
+	if err := tailer2.Run(context.Background()); err != nil {
 		t.Fatalf("Run 2 error = %v", err)
 	}
 

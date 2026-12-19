@@ -110,8 +110,8 @@ func TestEventsCommandDryRunListsTimescaleSink(t *testing.T) {
 
 func TestRootHelpTimescaleExampleFlagExists(t *testing.T) {
 	root, _ := newRootCmdWithProfiler(nil, nil, nil)
-	if !strings.Contains(root.Example, "--timescale-dsn") {
-		t.Fatal("root Example no longer mentions --timescale-dsn")
+	if !strings.Contains(root.Example, "--pg-dsn") {
+		t.Fatal("root Example no longer mentions --pg-dsn")
 	}
 	for _, sub := range []string{"events", "ledgers", "transactions"} {
 		cmd, _, err := root.Find([]string{sub})

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/hex"
@@ -42,17 +43,9 @@ func newReplayCmd(g *globalFlags, stdout, stderr io.Writer) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags]",
-		Short: "Stream historical ledgers and transactions from Stellar history archives",
-		Long: `Download and parse a Stellar history archive directly, offline, without
-contacting live RPC nodes.
-
-History archives do not contain ledger close metadata. Each checkpoint's
-ledger-*.xdr.gz (LedgerHeaderHistoryEntry), transactions-*.xdr.gz
-(TransactionHistoryEntry) and results-*.xdr.gz
-(TransactionHistoryResultEntry) files are decoded as the types they
-actually contain and emitted as ledger and transaction records. For
-ledger close metadata (events, Soroban meta), use a SEP-54 datastore
-instead: prism events --datastore-url ...
+		Short: "Stream historical ledgers from Stellar history archive buckets",
+		Long: `Download and parse historical ledger close metadata directly from Stellar
+history archive buckets (GZ/XDR files) offline, without contacting live RPC nodes.
 
 Historical records can be streamed to stdout or fanned out into any configured sink
 (Parquet, ClickHouse, PostgreSQL, Kafka, etc.).`,
@@ -151,7 +144,7 @@ func runReplay(ctx context.Context, g *globalFlags, rf *replayFlags, stdout, std
 
 	type checkpointResult struct {
 		checkpoint uint32
-		records    []stream.Record
+		metas      []xdr.LedgerCloseMeta
 		err        error
 	}
 
@@ -173,37 +166,48 @@ func runReplay(ctx context.Context, g *globalFlags, rf *replayFlags, stdout, std
 				return
 			}
 
-			records, err := fetchAndParseCheckpoint(ctx, httpClient, rf.archiveURL, chkSeq, rf.startLedger, rf.endLedger)
-			resultsChan <- checkpointResult{checkpoint: chkSeq, records: records, err: err}
+			metas, err := fetchAndParseCheckpoint(ctx, httpClient, rf.archiveURL, chkSeq)
+			resultsChan <- checkpointResult{checkpoint: chkSeq, metas: metas, err: err}
 		}(chk)
 	}
 
+	// Close results channel once all workers finish
 	go func() {
 		wg.Wait()
 		close(resultsChan)
 	}()
 
-	// Emit checkpoints in order as they become ready, freeing each one
-	// after emission so peak memory is one checkpoint, not the range.
-	pending := make(map[uint32]checkpointResult)
-	next := 0
+	byCheckpoint := make(map[uint32][]xdr.LedgerCloseMeta)
 	for res := range resultsChan {
 		if res.err != nil {
 			return fmt.Errorf("archive checkpoint 0x%08x: %w", res.checkpoint, res.err)
 		}
-		pending[res.checkpoint] = res
-		for next < len(checkpoints) {
-			ready, ok := pending[checkpoints[next]]
-			if !ok {
-				break
+		byCheckpoint[res.checkpoint] = res.metas
+	}
+
+	// Flatten and sort ledgers to ensure strictly sequential ingestion
+	var allMetas []xdr.LedgerCloseMeta
+	for _, chk := range checkpoints {
+		metas := byCheckpoint[chk]
+		for _, m := range metas {
+			seq := m.LedgerSequence()
+			if seq >= rf.startLedger && seq <= rf.endLedger {
+				allMetas = append(allMetas, m)
 			}
-			delete(pending, checkpoints[next])
-			next++
-			for _, record := range ready.records {
-				if err := outSink.Emit(record); err != nil {
-					return fmt.Errorf("emitting ledger %d to sink: %w", record.Sequence, err)
-				}
-			}
+		}
+	}
+
+	sort.Slice(allMetas, func(i, j int) bool {
+		return allMetas[i].LedgerSequence() < allMetas[j].LedgerSequence()
+	})
+
+	for _, m := range allMetas {
+		record, err := ledgerCloseMetaToRecord(m)
+		if err != nil {
+			return err
+		}
+		if err := outSink.Emit(record); err != nil {
+			return fmt.Errorf("emitting ledger %d to sink: %w", record.Sequence, err)
 		}
 	}
 
@@ -213,169 +217,43 @@ func runReplay(ctx context.Context, g *globalFlags, rf *replayFlags, stdout, std
 	return nil
 }
 
-// checkpointFile is one file of a history-archive checkpoint and the XDR
-// type it actually contains.
-type checkpointFile struct {
-	kind string // "ledger", "transactions" or "results"
-	rel  string
-}
+// checkpointRelativePaths returns candidate relative archive paths for a checkpoint.
+func checkpointRelativePaths(chk uint32) []string {
+	dir1 := fmt.Sprintf("%02x", uint8(chk>>24))
+	dir2 := fmt.Sprintf("%02x", uint8(chk>>16))
+	dir3 := fmt.Sprintf("%02x", uint8(chk>>8))
 
-func checkpointFiles(chk uint32) []checkpointFile {
-	dir := fmt.Sprintf("%02x/%02x/%02x", uint8(chk>>24), uint8(chk>>16), uint8(chk>>8))
-	return []checkpointFile{
-		{kind: "ledger", rel: fmt.Sprintf("ledger/%s/ledger-%08x.xdr.gz", dir, chk)},
-		{kind: "transactions", rel: fmt.Sprintf("transactions/%s/transactions-%08x.xdr.gz", dir, chk)},
-		{kind: "results", rel: fmt.Sprintf("results/%s/results-%08x.xdr.gz", dir, chk)},
+	return []string{
+		fmt.Sprintf("history/%s/%s/%s/history-%08x.xdr.gz", dir1, dir2, dir3, chk),
+		fmt.Sprintf("ledger/%s/%s/%s/ledger-%08x.xdr.gz", dir1, dir2, dir3, chk),
+		fmt.Sprintf("%s/%s/%s/history-%08x.xdr.gz", dir1, dir2, dir3, chk),
+		fmt.Sprintf("history-%08x.xdr.gz", chk),
 	}
 }
 
-// fetchAndParseCheckpoint downloads one checkpoint's three files and
-// converts them to ledger and transaction records within [start, end].
-// Each response body is closed inside its own iteration, and each file is
-// stream-decoded entry by entry, so memory stays bounded by one
-// checkpoint's records rather than the decompressed archive.
-func fetchAndParseCheckpoint(ctx context.Context, client *http.Client, baseURL string, chk, start, end uint32) ([]stream.Record, error) {
-	var headers []xdr.LedgerHeaderHistoryEntry
-	var txEntries []xdr.TransactionHistoryEntry
-	var resultEntries []xdr.TransactionHistoryResultEntry
+func fetchAndParseCheckpoint(ctx context.Context, client *http.Client, baseURL string, chk uint32) ([]xdr.LedgerCloseMeta, error) {
+	relPaths := checkpointRelativePaths(chk)
+	var lastErr error
 
-	for _, file := range checkpointFiles(chk) {
-		err := func() error {
-			r, err := openArchiveResource(ctx, client, baseURL, file.rel)
-			if err != nil {
-				return err
-			}
-			defer func() { _ = r.Close() }()
-
-			switch file.kind {
-			case "ledger":
-				return decodeArchiveStream(r, file.rel, "LedgerHeaderHistoryEntry",
-					func() xdr.DecoderFrom { return &xdr.LedgerHeaderHistoryEntry{} },
-					func(entry xdr.DecoderFrom) {
-						if e, ok := entry.(*xdr.LedgerHeaderHistoryEntry); ok {
-							headers = append(headers, *e)
-						}
-					})
-			case "transactions":
-				return decodeArchiveStream(r, file.rel, "TransactionHistoryEntry",
-					func() xdr.DecoderFrom { return &xdr.TransactionHistoryEntry{} },
-					func(entry xdr.DecoderFrom) {
-						if e, ok := entry.(*xdr.TransactionHistoryEntry); ok {
-							txEntries = append(txEntries, *e)
-						}
-					})
-			default:
-				return decodeArchiveStream(r, file.rel, "TransactionHistoryResultEntry",
-					func() xdr.DecoderFrom { return &xdr.TransactionHistoryResultEntry{} },
-					func(entry xdr.DecoderFrom) {
-						if e, ok := entry.(*xdr.TransactionHistoryResultEntry); ok {
-							resultEntries = append(resultEntries, *e)
-						}
-					})
-			}
-		}()
+	for _, rel := range relPaths {
+		r, err := openArchiveResource(ctx, client, baseURL, rel)
 		if err != nil {
-			return nil, err
-		}
-	}
-
-	return checkpointRecords(headers, txEntries, resultEntries, start, end)
-}
-
-// decodeArchiveStream stream-decodes a gzip-framed XDR file entry by
-// entry. A file that does not decode as the expected type is rejected
-// with an error naming the file and the type.
-func decodeArchiveStream(r io.Reader, rel, typeName string, newEntry func() xdr.DecoderFrom, collect func(xdr.DecoderFrom)) error {
-	gz, err := gzip.NewReader(r)
-	if err != nil {
-		return fmt.Errorf("%s: decompressing gzip: %w", rel, err)
-	}
-	defer func() { _ = gz.Close() }()
-
-	streamReader := xdr.NewStream(io.NopCloser(gz))
-	for {
-		entry := newEntry()
-		err := streamReader.ReadOne(entry)
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("%s: decoding as %s: %w", rel, typeName, err)
-		}
-		collect(entry)
-	}
-}
-
-// checkpointRecords converts decoded checkpoint entries to records:
-// one ledger record per header and one transaction record per envelope,
-// with results joined by ledger and index.
-func checkpointRecords(headers []xdr.LedgerHeaderHistoryEntry, txEntries []xdr.TransactionHistoryEntry,
-	resultEntries []xdr.TransactionHistoryResultEntry, start, end uint32) ([]stream.Record, error) {
-	closeTimes := make(map[uint32]time.Time, len(headers))
-	var records []stream.Record
-	for _, header := range headers {
-		seq := uint32(header.Header.LedgerSeq)
-		closeTime := time.Unix(int64(header.Header.ScpValue.CloseTime), 0).UTC()
-		closeTimes[seq] = closeTime
-		if seq < start || seq > end {
+			lastErr = err
 			continue
 		}
-		headerXDR, err := xdr.MarshalBase64(header)
+		defer r.Close()
+
+		metas, err := parseLedgerCloseMetaStream(r)
 		if err != nil {
-			return nil, fmt.Errorf("marshaling header XDR for ledger %d: %w", seq, err)
+			return nil, fmt.Errorf("decoding %s: %w", rel, err)
 		}
-		records = append(records, stream.Record{
-			ID:       fmt.Sprintf("%010d", seq),
-			Sequence: seq,
-			Time:     closeTime,
-			Kind:     stream.KindLedger,
-			Close: &stream.LedgerClose{
-				Hash:      hex.EncodeToString(header.Hash[:]),
-				HeaderXDR: headerXDR,
-				// History archives carry no LedgerCloseMeta, so
-				// MetadataXDR stays empty rather than pretending.
-			},
-		})
+		return metas, nil
 	}
-
-	results := make(map[uint32][]xdr.TransactionResultPair, len(resultEntries))
-	for _, entry := range resultEntries {
-		results[uint32(entry.LedgerSeq)] = entry.TxResultSet.Results
-	}
-
-	for _, entry := range txEntries {
-		seq := uint32(entry.LedgerSeq)
-		if seq < start || seq > end {
-			continue
-		}
-		for i, envelope := range entry.TxSet.Txs {
-			tx := &stream.Transaction{Index: uint32(i)} //nolint:gosec // index within one ledger
-			if encoded, err := xdr.MarshalBase64(envelope); err == nil {
-				tx.EnvelopeXDR = encoded
-			}
-			if ledgerResults := results[seq]; i < len(ledgerResults) {
-				pair := ledgerResults[i]
-				tx.Hash = hex.EncodeToString(pair.TransactionHash[:])
-				tx.Successful = pair.Result.Result.Code == xdr.TransactionResultCodeTxSuccess
-				if encoded, err := xdr.MarshalBase64(pair.Result); err == nil {
-					tx.ResultXDR = encoded
-				}
-			}
-			records = append(records, stream.Record{
-				ID:          fmt.Sprintf("%010d-%07d", seq, i),
-				Sequence:    seq,
-				Time:        closeTimes[seq],
-				Kind:        stream.KindTransaction,
-				Transaction: tx,
-			})
-		}
-	}
-
-	sort.Slice(records, func(i, j int) bool { return records[i].ID < records[j].ID })
-	return records, nil
+	return nil, fmt.Errorf("checkpoint %08x not found in archive (%w)", chk, lastErr)
 }
 
 func openArchiveResource(ctx context.Context, client *http.Client, baseURL, relPath string) (io.ReadCloser, error) {
+	// Check if baseURL is an HTTP(S) URL
 	if strings.HasPrefix(baseURL, "http://") || strings.HasPrefix(baseURL, "https://") {
 		targetURL := strings.TrimRight(baseURL, "/") + "/" + relPath
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
@@ -388,14 +266,16 @@ func openArchiveResource(ctx context.Context, client *http.Client, baseURL, relP
 		}
 		if resp.StatusCode != http.StatusOK {
 			_ = resp.Body.Close()
-			return nil, fmt.Errorf("%s: HTTP %d: %s", relPath, resp.StatusCode, resp.Status)
+			return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, resp.Status)
 		}
 		return resp.Body, nil
 	}
 
+	// Local filesystem path (either file:// or raw path)
 	localDir := baseURL
 	if strings.HasPrefix(localDir, "file://") {
-		if u, err := url.Parse(localDir); err == nil {
+		u, err := url.Parse(localDir)
+		if err == nil {
 			localDir = u.Path
 		} else {
 			localDir = strings.TrimPrefix(localDir, "file://")
@@ -403,9 +283,93 @@ func openArchiveResource(ctx context.Context, client *http.Client, baseURL, relP
 	}
 
 	fullPath := filepath.Join(localDir, relPath)
-	f, err := os.Open(fullPath)
+	return os.Open(fullPath)
+}
+
+func parseLedgerCloseMetaStream(r io.Reader) ([]xdr.LedgerCloseMeta, error) {
+	gz, err := gzip.NewReader(r)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", relPath, err)
+		return nil, fmt.Errorf("decompressing gzip: %w", err)
 	}
-	return f, nil
+	defer gz.Close()
+
+	// Read all decompressed bytes
+	decompressed, err := io.ReadAll(gz)
+	if err != nil {
+		return nil, fmt.Errorf("reading decompressed data: %w", err)
+	}
+
+	if len(decompressed) == 0 {
+		return nil, nil
+	}
+
+	// Try framed decoding first
+	streamReader := io.NopCloser(bytes.NewReader(decompressed))
+	xdrStream := xdr.NewStream(streamReader)
+	var metas []xdr.LedgerCloseMeta
+
+	for {
+		var meta xdr.LedgerCloseMeta
+		err := xdrStream.ReadOne(&meta)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			// If framed parsing failed on first element, fallback to unframed decoding
+			if len(metas) == 0 {
+				return parseUnframedLedgerCloseMeta(decompressed)
+			}
+			return nil, fmt.Errorf("reading framed XDR: %w", err)
+		}
+		metas = append(metas, meta)
+	}
+
+	if len(metas) > 0 {
+		return metas, nil
+	}
+	return parseUnframedLedgerCloseMeta(decompressed)
+}
+
+func parseUnframedLedgerCloseMeta(b []byte) ([]xdr.LedgerCloseMeta, error) {
+	reader := bytes.NewReader(b)
+	var metas []xdr.LedgerCloseMeta
+	for reader.Len() > 0 {
+		var meta xdr.LedgerCloseMeta
+		_, err := xdr.Unmarshal(reader, &meta)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return nil, fmt.Errorf("unframed XDR unmarshal: %w", err)
+		}
+		metas = append(metas, meta)
+	}
+	return metas, nil
+}
+
+func ledgerCloseMetaToRecord(m xdr.LedgerCloseMeta) (stream.Record, error) {
+	seq := m.LedgerSequence()
+	closedAt := m.ClosedAt()
+	headerXDR, err := xdr.MarshalBase64(m.LedgerHeaderHistoryEntry())
+	if err != nil {
+		return stream.Record{}, fmt.Errorf("marshaling header XDR for ledger %d: %w", seq, err)
+	}
+	metaXDR, err := xdr.MarshalBase64(m)
+	if err != nil {
+		return stream.Record{}, fmt.Errorf("marshaling meta XDR for ledger %d: %w", seq, err)
+	}
+	lh := m.LedgerHash()
+	hash := hex.EncodeToString(lh[:])
+
+	return stream.Record{
+		ID:       fmt.Sprintf("%010d", seq),
+		Sequence: seq,
+		Time:     closedAt,
+		Kind:     stream.KindLedger,
+		Close: &stream.LedgerClose{
+			Hash:        hash,
+			HeaderXDR:   headerXDR,
+			MetadataXDR: metaXDR,
+		},
+	}, nil
 }

@@ -84,7 +84,10 @@ func runPersistentTail(t *testing.T, srv *fakerpc.Server, opts stream.Options, q
 	if opts.Clock == nil {
 		opts.Clock = newFakeClock()
 	}
-	tl := stream.NewTailer(src, sink, opts)
+	tl, newTailerErr := stream.NewTailer(src, sink, opts)
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	runErr := tl.Run(context.Background())
 	return tl, sink, runErr
 }

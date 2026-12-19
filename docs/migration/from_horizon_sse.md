@@ -13,7 +13,7 @@ This guide compares Horizon SSE with `stellar-prism`, shows side-by-side replace
 | **Transport & delivery model** | Server-pushed HTTP `text/event-stream` (`EventSource`). | Managed cursor polling (`stream.Tailer`) with fixed (`--poll`) or self-tuning (`--adaptive`, 1s–30s) intervals and retry without cursor advancement. |
 | **Smart contract event support** | None — Horizon does not stream decoded Soroban contract events. | Native `prism events` with server-side `--contract` and `--topic` filters, client-side `--topic-pattern` / `--filter-expr`, and `stellar-xdr-lens` decoding. |
 | **Transaction & operation streams** | Classic ledger, transaction, payment, and operation JSON resources. | `prism ledgers`, `prism transactions` (with `--status`, `--trapped`, `--fee-bump`, `--detect-conflicts`), `prism operations`, `prism trades`, `prism storage`, `prism contracts`. |
-| **Multi-sink fanout** | Single HTTP response per consumer; caller must implement fanout. | Built-in sinks and broadcasters: stdout NDJSON, `--fanout-dir` per-contract files, `--kafka-brokers`, `--amqp-url`, `--nats-url`, `--timescale-dsn`, `--parquet-dir`, `--webhook-url`, `--serve-sse`, `--ws`. |
+| **Multi-sink fanout** | Single HTTP response per consumer; caller must implement fanout. | Built-in sinks and broadcasters: stdout NDJSON, `--fanout-dir` per-contract files, `--kafka-brokers`, `--sink-amqp-url`, `--sink-nats`, `--pg-dsn` for PostgreSQL cursors, `--parquet-dir`, `--webhook-url`, `--serve-sse`, `--ws`. |
 | **Cursor continuity & replay** | Caller persists `paging_token` and reconnects via `Last-Event-ID` / `?cursor=`. | Durable `--state-file` journal with `--resume` and background pruning, `--pg-dsn` PostgreSQL cursor commits, `--rewind` reprocessing, and `--dedup-window` ring buffer. |
 | **Retention & gap handling** | Long-term history on full Horizon nodes; SSE reconnects silently if caller misses events. | Soroban RPC retains ~24 hours of history. `prism` explicitly detects retention gaps and exits `2` (`--gap-strategy fail`) or reports skipped ranges (`--gap-strategy resume`). |
 | **Offline testing & deterministic replay** | Requires live Horizon instance or custom HTTP mocks. | Offline deterministic test suite via `internal/fakerpc` / `pkg/prismtest` and reproducible `--from` / `--limit` CLI runs. |
@@ -193,9 +193,12 @@ func main() {
 	merged := stream.NewMultiplexSource(horizonSrc, eventSrc)
 	defer merged.Close()
 
-	tailer := stream.NewTailer(merged, sink.NewNDJSON(os.Stdout, true), stream.Options{
+	tailer, err := stream.NewTailer(merged, sink.NewNDJSON(os.Stdout, true), stream.Options{
 		Follow: true,
 	})
+	if err != nil {
+		log.Fatal(err)
+	}
 	if err := tailer.Run(ctx); err != nil {
 		log.Fatal(err)
 	}

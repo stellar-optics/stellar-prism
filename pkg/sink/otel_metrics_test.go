@@ -74,7 +74,11 @@ func TestOTelMetricsPublishesInstrumentsAfterShortStream(t *testing.T) {
 			metrics.RecordGap()
 		},
 	}
-	if err := stream.NewTailer(src, metrics, opts).Run(context.Background()); err != nil {
+	tailer, tErr := stream.NewTailer(src, metrics, opts)
+	if tErr != nil {
+		t.Fatal(tErr)
+	}
+	if err := tailer.Run(context.Background()); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
 	metrics.RecordRetry()

@@ -1,0 +1,1 @@
+{"kind":"trade","id":"0000000042-000002-000000","ledger":42,"time":"2026-01-01T00:00:00Z","protocol":"classic","tx":"abc","trader":"G...","taker":"G...","operation":"path_payment_strict_send","assetIn":"XLM","amountIn":"2.0000000","assetOut":"XLM","amountOut":"1.9500000","price":"0.97500000","opIndex":0}
