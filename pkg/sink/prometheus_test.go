@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stellar-optics/stellar-prism/pkg/rpc"
 	"github.com/stellar-optics/stellar-prism/pkg/sink"
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
 )
@@ -298,6 +299,42 @@ func TestPrometheusOperationalMetricFamilies(t *testing.T) {
 	p.SetQueueDepth(-1)
 	body = gatherMetrics(t, p)
 	for _, want := range []string{"prism_ledger_lag_ledgers 0", "prism_queue_depth 0"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("metrics body does not contain %q:\n%s", want, body)
+		}
+	}
+
+	p.SetRPCInfo("22.1.0", "v22.0.0", 22)
+	body = gatherMetrics(t, p)
+	wantRPCInfo := `prism_rpc_info{rpc_version="22.1.0",captive_core_version="v22.0.0",protocol_version="22"} 1`
+	if !strings.Contains(body, wantRPCInfo) {
+		t.Errorf("metrics body does not contain %q:\n%s", wantRPCInfo, body)
+	}
+}
+
+func TestPrometheusRPCEndpointMetrics(t *testing.T) {
+	t.Parallel()
+
+	p, err := sink.NewPrometheus(sink.PrometheusOptions{})
+	if err != nil {
+		t.Fatalf("NewPrometheus() error = %v", err)
+	}
+
+	p.SetRPCEndpoints([]rpc.EndpointStatus{
+		{URL: "https://rpc-a.example", State: rpc.EndpointStateHealthy, Healthy: true, LatestLedger: 500, Lag: 0},
+		{URL: "https://rpc-b.example", State: rpc.EndpointStateLagging, Healthy: false, LatestLedger: 470, Lag: 30},
+	})
+
+	body := gatherMetrics(t, p)
+	for _, want := range []string{
+		`prism_rpc_endpoint_latest_ledger{endpoint="https://rpc-a.example"} 500`,
+		`prism_rpc_endpoint_latest_ledger{endpoint="https://rpc-b.example"} 470`,
+		`prism_rpc_endpoint_lag_ledgers{endpoint="https://rpc-a.example"} 0`,
+		`prism_rpc_endpoint_lag_ledgers{endpoint="https://rpc-b.example"} 30`,
+		`prism_rpc_endpoint_state{endpoint="https://rpc-a.example",state="healthy"} 1`,
+		`prism_rpc_endpoint_state{endpoint="https://rpc-b.example",state="lagging"} 1`,
+		`prism_rpc_endpoint_state{endpoint="https://rpc-b.example",state="healthy"} 0`,
+	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("metrics body does not contain %q:\n%s", want, body)
 		}

@@ -154,17 +154,21 @@ func newClickHouseWithClient(ctx context.Context, client ClickHouseClient, cfg C
 }
 
 // ensureClickHouseSchema automatically creates the required tables:
-// stellar_events: timestamp, ledger, contract_id, topics, data.
+// stellar_events: id, timestamp, ledger, contract_id, tx_hash, op_index, event_index, topics, data.
 // stellar_transactions: timestamp, ledger, tx_hash, status, fee, ops_count.
 func ensureClickHouseSchema(ctx context.Context, client ClickHouseClient, db string) error {
 	createEventsSQL := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s.stellar_events (
+	id String,
 	timestamp DateTime64(3, 'UTC'),
 	ledger UInt32,
 	contract_id String,
+	tx_hash String,
+	op_index UInt32,
+	event_index UInt32,
 	topics Array(String),
 	data String
 ) ENGINE = ReplacingMergeTree()
-ORDER BY (ledger, contract_id, timestamp)`, db)
+ORDER BY (ledger, id)`, db)
 
 	if err := client.Exec(ctx, createEventsSQL); err != nil {
 		return fmt.Errorf("creating stellar_events table: %w", err)
@@ -177,8 +181,8 @@ ORDER BY (ledger, contract_id, timestamp)`, db)
 	status String,
 	fee UInt64,
 	ops_count UInt32
-) ENGINE = MergeTree()
-ORDER BY (ledger, tx_hash, timestamp)`, db)
+) ENGINE = ReplacingMergeTree()
+ORDER BY (ledger, tx_hash)`, db)
 
 	if err := client.Exec(ctx, createTxSQL); err != nil {
 		return fmt.Errorf("creating stellar_transactions table: %w", err)
@@ -213,9 +217,13 @@ func (s *ClickHouseSink) Emit(r stream.Record) error {
 				topics = []string{}
 			}
 			row := []any{
+				r.ID,
 				recordTime.UTC(),
 				r.Sequence,
 				r.Event.ContractID,
+				r.Event.TxHash,
+				r.Event.OpIndex,
+				r.Event.EventIndex,
 				topics,
 				r.Event.ValueXDR,
 			}
@@ -326,7 +334,7 @@ func (s *ClickHouseSink) flushLocked(ctx context.Context) error {
 	var inserted int64
 
 	if len(s.eventsBuf) > 0 {
-		cols := []string{"timestamp", "ledger", "contract_id", "topics", "data"}
+		cols := []string{"id", "timestamp", "ledger", "contract_id", "tx_hash", "op_index", "event_index", "topics", "data"}
 		table := fmt.Sprintf("%s.stellar_events", s.cfg.Database)
 		if err := s.client.Insert(ctx, table, cols, s.eventsBuf); err != nil {
 			errs = append(errs, fmt.Errorf("bulk insert stellar_events (%d rows): %w", len(s.eventsBuf), err))

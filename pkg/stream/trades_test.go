@@ -105,14 +105,21 @@ func TestSorobanContractEventsReadsOperationMetaV2(t *testing.T) {
 		},
 	}}
 
-	events := sorobanContractEvents(meta)
-	if len(events) != 1 {
-		t.Fatalf("events = %d, want 1 (fee event excluded)", len(events))
+	events := collectMetaEvents(*meta)
+	// collectMetaEvents includes both op events and tx-level events
+	var opEvents []extractedMetaEvent
+	for _, e := range events {
+		if e.stage == "" {
+			opEvents = append(opEvents, e)
+		}
 	}
-	if events[0].opIndex != 1 {
-		t.Fatalf("opIndex = %d, want 1", events[0].opIndex)
+	if len(opEvents) != 1 {
+		t.Fatalf("op events = %d, want 1 (fee event excluded from op events)", len(opEvents))
 	}
-	trade, ok := sorobanSwapTrade(events[0].event, "tx", events[0].opIndex)
+	if opEvents[0].opIndex != 1 {
+		t.Fatalf("opIndex = %d, want 1", opEvents[0].opIndex)
+	}
+	trade, ok := sorobanSwapTrade(opEvents[0].event, "tx", opEvents[0].opIndex)
 	if !ok {
 		t.Fatal("swap event in OperationMetaV2.Events was not detected")
 	}

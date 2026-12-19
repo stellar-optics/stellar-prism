@@ -12,6 +12,17 @@ func IsCancellation(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
+// isCallerCancellation reports whether the stream's own context has been
+// cancelled or expired, or err is an explicit context.Canceled. It returns
+// false for a per-request http.Client timeout (which wraps
+// context.DeadlineExceeded) when ctx is still live, so the caller can retry.
+func isCallerCancellation(ctx context.Context, err error) bool {
+	if ctx != nil && ctx.Err() != nil {
+		return true
+	}
+	return errors.Is(err, context.Canceled)
+}
+
 // TaskGroup runs a set of goroutines under one context and guarantees that
 // none of them outlive Wait.
 //

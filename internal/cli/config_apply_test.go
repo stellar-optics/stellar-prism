@@ -308,7 +308,7 @@ func TestRootAppliesConfigFile(t *testing.T) {
 	if err := Execute([]string{"version", "--config", good}, &stdout, &stderr); err != nil {
 		t.Fatalf("valid config file: %v", err)
 	}
-	if strings.TrimSpace(stdout.String()) != Version {
-		t.Fatalf("stdout = %q, want the version", stdout.String())
+	if !strings.Contains(stdout.String(), Version) {
+		t.Fatalf("stdout = %q, want it to contain the version %q", stdout.String(), Version)
 	}
 }

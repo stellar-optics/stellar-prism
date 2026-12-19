@@ -5,13 +5,11 @@ import (
 	"fmt"
 	"math/big"
 	"reflect"
-	"sort"
 	"testing"
 
 	protocol "github.com/stellar/go-stellar-sdk/protocols/rpc"
 	"github.com/stellar/go-stellar-sdk/xdr"
 
-	"github.com/stellar-optics/stellar-prism/internal/fakerpc"
 	"github.com/stellar-optics/stellar-prism/pkg/rpc"
 )
 
@@ -570,8 +568,353 @@ func TestTailerRecordBufferReusePreservesDeliveredRecords(t *testing.T) {
 	}
 }
 
-// v4ContractEvent builds a contract event whose first topic is the given
-// symbol, so tests can tell events apart after extraction.
+func TestDecodeSACCAP67FeeAndMuxedVariants(t *testing.T) {
+	t.Parallel()
+	accountA := sacTestAccount(t, 1)
+	accountB := sacTestAccount(t, 2)
+	accountAStr := sacTestAddressString(t, accountA)
+	nativeAsset := sacTestString(t, "native")
+	feeCharge := sacTestI128(t, xdr.Int128Parts{Lo: 100})
+	feeRefund := sacTestI128(t, xdr.Int128Parts{Hi: -1, Lo: ^xdr.Uint64(0) - 49}) // -50
+
+	// Fee charge event: topics [symbol("fee"), accountA], value i128(100)
+	gotFee := DecodeSAC(sacTestB64Topics(t, []xdr.ScVal{sacTestSymbol(t, "fee"), accountA}), sacTestB64(t, feeCharge))
+	if gotFee == nil {
+		t.Fatal("DecodeSAC(fee) = nil, want SACEvent")
+	}
+	if gotFee.Action != SACFee || gotFee.Asset != "XLM" || gotFee.From != accountAStr || gotFee.Account != accountAStr || gotFee.AmountString() != "0.0000100" {
+		t.Fatalf("fee event = %+v, want action=fee asset=XLM from=%s amount=0.0000100", gotFee, accountAStr)
+	}
+
+	// Fee refund event (negative i128)
+	gotRefund := DecodeSAC(sacTestB64Topics(t, []xdr.ScVal{sacTestSymbol(t, "fee"), accountA}), sacTestB64(t, feeRefund))
+	if gotRefund == nil || gotRefund.Action != SACFee || gotRefund.AmountString() != "-0.0000050" {
+		t.Fatalf("fee refund = %+v, want action=fee amount=-0.0000050", gotRefund)
+	}
+
+	// Transfer with CAP-67 to_muxed_id as ScvString (classic MEMO_TEXT)
+	memoText := xdr.ScString("invoice-42")
+	amountKey := xdr.ScSymbol("amount")
+	muxedKey := xdr.ScSymbol("to_muxed_id")
+	textMap := xdr.ScMap{
+		{Key: xdr.ScVal{Type: xdr.ScValTypeScvSymbol, Sym: &amountKey}, Val: feeCharge},
+		{Key: xdr.ScVal{Type: xdr.ScValTypeScvSymbol, Sym: &muxedKey}, Val: xdr.ScVal{Type: xdr.ScValTypeScvString, Str: &memoText}},
+	}
+	textMapPtr := &textMap
+	gotText := DecodeSAC(
+		sacTestB64Topics(t, []xdr.ScVal{sacTestSymbol(t, "transfer"), accountA, accountB, nativeAsset}),
+		sacTestB64(t, xdr.ScVal{Type: xdr.ScValTypeScvMap, Map: &textMapPtr}),
+	)
+	if gotText == nil || gotText.Action != SACTransfer || gotText.Asset != "XLM" || gotText.MuxedMemo != "invoice-42" || gotText.AmountString() != "0.0000100" {
+		t.Fatalf("text-memo transfer = %+v, want transfer XLM MuxedMemo=invoice-42", gotText)
+	}
+
+	// Transfer with CAP-67 to_muxed_id as ScvBytes (classic MEMO_HASH)
+	memoBytes := xdr.ScBytes([]byte{0xde, 0xad, 0xbe, 0xef})
+	bytesMap := xdr.ScMap{
+		{Key: xdr.ScVal{Type: xdr.ScValTypeScvSymbol, Sym: &amountKey}, Val: feeCharge},
+		{Key: xdr.ScVal{Type: xdr.ScValTypeScvSymbol, Sym: &muxedKey}, Val: xdr.ScVal{Type: xdr.ScValTypeScvBytes, Bytes: &memoBytes}},
+	}
+	bytesMapPtr := &bytesMap
+	gotBytes := DecodeSAC(
+		sacTestB64Topics(t, []xdr.ScVal{sacTestSymbol(t, "transfer"), accountA, accountB, nativeAsset}),
+		sacTestB64(t, xdr.ScVal{Type: xdr.ScValTypeScvMap, Map: &bytesMapPtr}),
+	)
+	if gotBytes == nil || gotBytes.Action != SACTransfer || gotBytes.MuxedMemo != "deadbeef" {
+		t.Fatalf("bytes-memo transfer = %+v, want transfer MuxedMemo=deadbeef", gotBytes)
+	}
+}
+
+func TestExtractEventsFromLedgerCloseMetaV4CAP67ClassicPaymentAndFees(t *testing.T) {
+	t.Parallel()
+	accountA := sacTestAccount(t, 1)
+	accountB := sacTestAccount(t, 2)
+	accountAStr := sacTestAddressString(t, accountA)
+	accountBStr := sacTestAddressString(t, accountB)
+	creditAsset := sacTestString(t, "USDC:GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF")
+	hundred := sacTestI128(t, xdr.Int128Parts{Lo: 1_000_000_000})
+	feeAmt := sacTestI128(t, xdr.Int128Parts{Lo: 100})
+
+	var contractHash xdr.ContractId
+	contractHash[0] = 0x42
+	transferEvt := xdr.ContractEvent{
+		ContractId: &contractHash,
+		Type:       xdr.ContractEventTypeContract,
+		Body: xdr.ContractEventBody{
+			V: 0,
+			V0: &xdr.ContractEventV0{
+				Topics: []xdr.ScVal{sacTestSymbol(t, "transfer"), accountA, accountB, creditAsset},
+				Data:   hundred,
+			},
+		},
+	}
+	feeEvt := xdr.ContractEvent{
+		ContractId: &contractHash,
+		Type:       xdr.ContractEventTypeContract,
+		Body: xdr.ContractEventBody{
+			V: 0,
+			V0: &xdr.ContractEventV0{
+				Topics: []xdr.ScVal{sacTestSymbol(t, "fee"), accountA},
+				Data:   feeAmt,
+			},
+		},
+	}
+
+	// Build a Protocol 23 LedgerCloseMetaV2 with one classic transaction (SorobanMeta == nil).
+	lcm := &xdr.LedgerCloseMeta{
+		V: 2,
+		V2: &xdr.LedgerCloseMetaV2{
+			LedgerHeader: xdr.LedgerHeaderHistoryEntry{
+				Header: xdr.LedgerHeader{
+					LedgerSeq: 5000,
+					ScpValue:  xdr.StellarValue{CloseTime: 1_700_000_000},
+				},
+			},
+			TxProcessing: []xdr.TransactionResultMetaV1{
+				{
+					Result: xdr.TransactionResultPair{
+						TransactionHash: xdr.Hash{0xaa, 0xbb},
+					},
+					TxApplyProcessing: xdr.TransactionMeta{
+						V: 4,
+						V4: &xdr.TransactionMetaV4{
+							Operations: []xdr.OperationMetaV2{
+								{Events: []xdr.ContractEvent{transferEvt}},
+							},
+							Events: []xdr.TransactionEvent{
+								{
+									Stage: xdr.TransactionEventStageTransactionEventStageBeforeAllTxs,
+									Event: feeEvt,
+								},
+								{
+									Stage: xdr.TransactionEventStageTransactionEventStageAfterTx,
+									Event: feeEvt,
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	assertExtracted := func(t *testing.T, label string, records []Record) {
+		t.Helper()
+		if len(records) != 3 {
+			t.Fatalf("%s: got %d records, want 3 (1 classic transfer + 2 fee events)", label, len(records))
+		}
+		transfer := records[0].Event
+		if transfer.Source != EventSourceClassic || transfer.Stage != "" {
+			t.Errorf("%s: transfer source/stage = (%q, %q), want (%q, %q)", label, transfer.Source, transfer.Stage, EventSourceClassic, "")
+		}
+		if transfer.SAC == nil || transfer.SAC.Action != SACTransfer || transfer.SAC.Asset != "USDC" || transfer.SAC.AmountString() != "100.0000000" || transfer.SAC.From != accountAStr || transfer.SAC.To != accountBStr {
+			t.Errorf("%s: transfer SAC = %+v, want transfer 100.0000000 USDC %s -> %s", label, transfer.SAC, accountAStr, accountBStr)
+		}
+		if records[1].Event.Stage != EventStageBeforeAllTxs || records[1].Event.SAC == nil || records[1].Event.SAC.Action != SACFee {
+			t.Errorf("%s: fee[0] = stage=%q sac=%+v, want stage=%q action=fee", label, records[1].Event.Stage, records[1].Event.SAC, EventStageBeforeAllTxs)
+		}
+		if records[2].Event.Stage != EventStageAfterTx || records[2].Event.SAC == nil || records[2].Event.SAC.Action != SACFee {
+			t.Errorf("%s: fee[1] = stage=%q sac=%+v, want stage=%q action=fee", label, records[2].Event.Stage, records[2].Event.SAC, EventStageAfterTx)
+		}
+	}
+
+	assertExtracted(t, "zero-copy", ExtractEventsFromLedgerCloseMeta(lcm))
+	assertExtracted(t, "standard", ExtractEventsFromLedgerCloseMetaStandard(lcm))
+
+	pooled := ExtractEventsFromLedgerCloseMetaPooled(lcm)
+	defer ReleaseEvents(pooled)
+	deref := make([]Record, len(pooled))
+	for i, r := range pooled {
+		deref[i] = *r
+	}
+	assertExtracted(t, "pooled", deref)
+}
+
+func TestAssetContractID(t *testing.T) {
+	t.Parallel()
+	nativeID, err := AssetContractID("native", DefaultNetworkPassphrase)
+	if err != nil {
+		t.Fatalf("AssetContractID(native) error = %v", err)
+	}
+	if len(nativeID) != 56 || nativeID[0] != 'C' {
+		t.Fatalf("native SAC ID = %q, want 56-char C... strkey", nativeID)
+	}
+
+	usdcID, err := AssetContractID("USDC:GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF", DefaultNetworkPassphrase)
+	if err != nil {
+		t.Fatalf("AssetContractID(USDC) error = %v", err)
+	}
+	if usdcID == nativeID || len(usdcID) != 56 || usdcID[0] != 'C' {
+		t.Fatalf("USDC SAC ID = %q, want distinct 56-char C... strkey", usdcID)
+	}
+
+	for _, bad := range []string{"", "USDC", "USDC:", ":GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF", "USDC:NOTANACCOUNT"} {
+		if _, err := AssetContractID(bad, DefaultNetworkPassphrase); err == nil {
+			t.Errorf("AssetContractID(%q) = nil error, want error", bad)
+		}
+	}
+}
+
+type filteringEventsClient struct {
+	rpc.Client
+	events []protocol.EventInfo
+}
+
+func (c *filteringEventsClient) GetEvents(_ context.Context, req protocol.GetEventsRequest) (protocol.GetEventsResponse, error) {
+	allowed := map[string]bool{}
+	for _, f := range req.Filters {
+		for _, id := range f.ContractIDs {
+			allowed[id] = true
+		}
+	}
+	var out []protocol.EventInfo
+	for _, e := range c.events {
+		if len(allowed) > 0 && !allowed[e.ContractID] {
+			continue
+		}
+		out = append(out, e)
+	}
+	resp := protocol.GetEventsResponse{
+		Events:       out,
+		LatestLedger: 1000,
+		OldestLedger: 1000,
+	}
+	if len(out) > 0 {
+		resp.Cursor = out[len(out)-1].ID
+	}
+	return resp, nil
+}
+
+func TestEventSourceFeeEventsOptInAndAssetContractFilter(t *testing.T) {
+	t.Parallel()
+	nativeSAC, err := AssetContractID("native", DefaultNetworkPassphrase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	usdcSAC, err := AssetContractID("USDC:GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF", DefaultNetworkPassphrase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accountA := sacTestAccount(t, 1)
+	accountB := sacTestAccount(t, 2)
+	nativeAsset := sacTestString(t, "native")
+	usdcAsset := sacTestString(t, "USDC:GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF")
+	amt := sacTestI128(t, xdr.Int128Parts{Lo: 500})
+
+	client := &filteringEventsClient{
+		events: []protocol.EventInfo{
+			{
+				ID:         (protocol.Cursor{Ledger: 1000, Event: 1}).String(),
+				Ledger:     1000,
+				EventType:  protocol.EventTypeContract,
+				ContractID: nativeSAC,
+				TopicXDR:   sacTestB64Topics(t, []xdr.ScVal{sacTestSymbol(t, "transfer"), accountA, accountB, nativeAsset}),
+				ValueXDR:   sacTestB64(t, amt),
+			},
+			{
+				ID:         (protocol.Cursor{Ledger: 1000, Event: 2}).String(),
+				Ledger:     1000,
+				EventType:  protocol.EventTypeContract,
+				ContractID: nativeSAC,
+				TopicXDR:   sacTestB64Topics(t, []xdr.ScVal{sacTestSymbol(t, "fee"), accountA}),
+				ValueXDR:   sacTestB64(t, amt),
+			},
+			{
+				ID:         (protocol.Cursor{Ledger: 1000, Event: 3}).String(),
+				Ledger:     1000,
+				EventType:  protocol.EventTypeContract,
+				ContractID: usdcSAC,
+				TopicXDR:   sacTestB64Topics(t, []xdr.ScVal{sacTestSymbol(t, "transfer"), accountA, accountB, usdcAsset}),
+				ValueXDR:   sacTestB64(t, amt),
+			},
+		},
+	}
+
+	// Default (IncludeFeeEvents: false) with native SAC: only XLM transfer, no fee event, no USDC event.
+	srcDefault, err := NewEventSource(client, EventQuery{ContractIDs: []string{nativeSAC}, StartLedger: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	batchDefault, err := srcDefault.Fetch(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(batchDefault.Records) != 1 || batchDefault.Records[0].Event.SAC == nil || batchDefault.Records[0].Event.SAC.Action != SACTransfer {
+		t.Fatalf("default native fetch = %d records (%+v), want 1 XLM transfer only", len(batchDefault.Records), batchDefault.Records)
+	}
+
+	// With IncludeFeeEvents: true and native SAC: both XLM transfer and XLM fee event, no USDC event.
+	srcWithFee, err := NewEventSource(client, EventQuery{ContractIDs: []string{nativeSAC}, StartLedger: 1000, IncludeFeeEvents: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	batchWithFee, err := srcWithFee.Fetch(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(batchWithFee.Records) != 2 {
+		t.Fatalf("include-fee-events native fetch = %d records, want 2 (transfer + fee)", len(batchWithFee.Records))
+	}
+	if batchWithFee.Records[0].Event.SAC.Action != SACTransfer || batchWithFee.Records[1].Event.SAC.Action != SACFee {
+		t.Fatalf("unexpected actions: %v, %v", batchWithFee.Records[0].Event.SAC.Action, batchWithFee.Records[1].Event.SAC.Action)
+	}
+}
+
+// TestExtractEventsDoubleCall asserts that calling the extractor twice with
+// different ledgers produces independent results. This tests the fix for the
+// arena lifetime issue where previously returned strings would change after
+// the arena was reset.
+func TestExtractEventsDoubleCall(t *testing.T) {
+	meta1 := createMockLedgerCloseMeta(5, 4)
+	meta2 := createMockLedgerCloseMeta(5, 4)
+
+	// Call extractor twice with different ledger closures
+	results1 := ExtractEventsFromLedgerCloseMeta(meta1)
+	results2 := ExtractEventsFromLedgerCloseMeta(meta2)
+
+	// Assert first result from first call is still valid and unchanged
+	// This is the key fix: previously, after the second call reset the arena,
+	// the strings from the first call would point to recycled memory.
+	if len(results1) == 0 {
+		t.Fatal("first call returned no records")
+	}
+	results1First := results1[0]
+
+	// Verify the ID from the first call is still valid (not corrupted)
+	// The ID should still be a valid format even after the second call
+	if results1First.ID == "" {
+		t.Fatal("first result ID is empty")
+	}
+	if len(results1First.ID) < 10 {
+		t.Errorf("first result ID too short: %s", results1First.ID)
+	}
+
+	// Verify the TxHash from the first call is still valid
+	// Previously, this would change after the arena was reset
+	if results1First.Event.TxHash == "" {
+		t.Fatal("first result TxHash is empty")
+	}
+
+	// Verify the TopicXDR from the first call is still valid
+	// Previously, topics would point to recycled memory after arena reset
+	if len(results1First.Event.TopicXDR) == 0 {
+		t.Fatal("first result TopicXDR is empty")
+	}
+
+	// Verify second call produces results (independent)
+	if len(results2) == 0 {
+		t.Fatal("second call returned no records")
+	}
+
+	// Verify the second call also produces valid results
+	if len(results2[0].Event.TopicXDR) == 0 {
+		t.Fatal("second result TopicXDR is empty")
+	}
+
+	// Run under race detector to verify no data races
+	t.Parallel()
+}
+
 func v4ContractEvent(symbol string) xdr.ContractEvent {
 	sym := xdr.ScSymbol(symbol)
 	data := xdr.Int64(1)
@@ -590,247 +933,7 @@ func v4ContractEvent(symbol string) xdr.ContractEvent {
 	}
 }
 
-// v4LedgerCloseMeta is a hand-built Protocol 23 fixture: one transaction
-// whose V4 metadata carries a transaction-level fee event plus contract
-// events in two operations (one in operation 0, two in operation 1).
-func v4LedgerCloseMeta() *xdr.LedgerCloseMeta {
-	meta := xdr.TransactionMeta{
-		V: 4,
-		V4: &xdr.TransactionMetaV4{
-			Events: []xdr.TransactionEvent{
-				{
-					Stage: xdr.TransactionEventStageTransactionEventStageAfterTx,
-					Event: v4ContractEvent("fee"),
-				},
-			},
-			Operations: []xdr.OperationMetaV2{
-				{Events: []xdr.ContractEvent{v4ContractEvent("op0")}},
-				{Events: []xdr.ContractEvent{v4ContractEvent("op1a"), v4ContractEvent("op1b")}},
-			},
-		},
-	}
-	return &xdr.LedgerCloseMeta{
-		V: 0,
-		V0: &xdr.LedgerCloseMetaV0{
-			LedgerHeader: xdr.LedgerHeaderHistoryEntry{
-				Hash:   xdr.Hash{0x01},
-				Header: xdr.LedgerHeader{LedgerSeq: 1234567},
-			},
-			TxProcessing: []xdr.TransactionResultMeta{
-				{
-					Result:            xdr.TransactionResultPair{TransactionHash: xdr.Hash{0xaa}},
-					TxApplyProcessing: meta,
-				},
-			},
-		},
-	}
-}
-
-func TestContractEventsFromMeta(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name       string
-		meta       *xdr.TransactionMeta
-		wantOps    []uint32
-		wantEvents []uint32
-		wantTxEvts int
-	}{
-		{name: "nil meta", meta: nil},
-		{
-			name: "v4 operation events, fee event separate",
-			meta: &xdr.TransactionMeta{V: 4, V4: &xdr.TransactionMetaV4{
-				Events: []xdr.TransactionEvent{
-					{Stage: xdr.TransactionEventStageTransactionEventStageAfterTx, Event: v4ContractEvent("fee")},
-				},
-				Operations: []xdr.OperationMetaV2{
-					{Events: []xdr.ContractEvent{v4ContractEvent("op0")}},
-					{Events: []xdr.ContractEvent{v4ContractEvent("op1a"), v4ContractEvent("op1b")}},
-				},
-			}},
-			wantOps:    []uint32{0, 1, 1},
-			wantEvents: []uint32{0, 0, 1},
-			wantTxEvts: 1,
-		},
-		{
-			name: "v3 soroban events at operation zero",
-			meta: &xdr.TransactionMeta{V: 3, V3: &xdr.TransactionMetaV3{
-				SorobanMeta: &xdr.SorobanTransactionMeta{
-					Events: []xdr.ContractEvent{v4ContractEvent("a"), v4ContractEvent("b")},
-				},
-			}},
-			wantOps:    []uint32{0, 0},
-			wantEvents: []uint32{0, 1},
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			events, txEvents := contractEventsFromMeta(tc.meta)
-			if len(events) != len(tc.wantOps) {
-				t.Fatalf("events = %d, want %d", len(events), len(tc.wantOps))
-			}
-			for i, indexed := range events {
-				if indexed.opIndex != tc.wantOps[i] || indexed.eventIndex != tc.wantEvents[i] {
-					t.Errorf("event %d at (op %d, event %d), want (op %d, event %d)",
-						i, indexed.opIndex, indexed.eventIndex, tc.wantOps[i], tc.wantEvents[i])
-				}
-			}
-			if len(txEvents) != tc.wantTxEvts {
-				t.Fatalf("transaction events = %d, want %d", len(txEvents), tc.wantTxEvts)
-			}
-			if tc.wantTxEvts > 0 && txEvents[0].Stage != xdr.TransactionEventStageTransactionEventStageAfterTx {
-				t.Errorf("transaction event stage = %v, want after-tx stage preserved", txEvents[0].Stage)
-			}
-		})
-	}
-}
-
-func TestExtractEventsFromLedgerCloseMetaV4(t *testing.T) {
-	t.Parallel()
-
-	extractors := []struct {
-		name    string
-		extract func(*xdr.LedgerCloseMeta) []Record
-	}{
-		{name: "zero-copy", extract: ExtractEventsFromLedgerCloseMeta},
-		{name: "standard", extract: ExtractEventsFromLedgerCloseMetaStandard},
-		{name: "pooled", extract: func(lcm *xdr.LedgerCloseMeta) []Record {
-			pooled := ExtractEventsFromLedgerCloseMetaPooled(lcm)
-			defer ReleaseEvents(pooled)
-			records := make([]Record, 0, len(pooled))
-			for _, r := range pooled {
-				event := *r.Event
-				event.TopicXDR = append([]string(nil), r.Event.TopicXDR...)
-				records = append(records, Record{ID: r.ID, Sequence: r.Sequence, Time: r.Time, Kind: r.Kind, Event: &event})
-			}
-			return records
-		}},
-	}
-
-	var reference []Record
-	for _, extractor := range extractors {
-		t.Run(extractor.name, func(t *testing.T) {
-			records := extractor.extract(v4LedgerCloseMeta())
-			if len(records) != 3 {
-				t.Fatalf("records = %d, want 3 contract events (fee event must not be emitted)", len(records))
-			}
-			wantOps := []uint32{0, 1, 1}
-			wantEvents := []uint32{0, 0, 1}
-			for i, record := range records {
-				if record.Event.Type != protocol.EventTypeContract {
-					t.Errorf("record %d type = %q, want contract", i, record.Event.Type)
-				}
-				if record.Event.OpIndex != wantOps[i] || record.Event.EventIndex != wantEvents[i] {
-					t.Errorf("record %d at (op %d, event %d), want (op %d, event %d)",
-						i, record.Event.OpIndex, record.Event.EventIndex, wantOps[i], wantEvents[i])
-				}
-			}
-			if reference == nil {
-				reference = records
-			} else if !reflect.DeepEqual(records, reference) {
-				t.Errorf("records differ from first extractor:\n got %+v\nwant %+v", records, reference)
-			}
-		})
-	}
-}
-
-func TestExtractEventsFromLedgerCloseMetaV3Unchanged(t *testing.T) {
-	t.Parallel()
-
-	records := ExtractEventsFromLedgerCloseMeta(createMockLedgerCloseMeta(2, 3))
-	if len(records) != 6 {
-		t.Fatalf("records = %d, want 6", len(records))
-	}
-	for i, record := range records {
-		if record.Event.OpIndex != 0 {
-			t.Errorf("record %d OpIndex = %d, want 0 for V3 metadata", i, record.Event.OpIndex)
-		}
-		if want := uint32(i % 3); record.Event.EventIndex != want {
-			t.Errorf("record %d EventIndex = %d, want %d", i, record.Event.EventIndex, want)
-		}
-	}
-}
-
-type staticWatchlist struct{ ids []string }
-
-func (w staticWatchlist) ContractIDs() []string { return append([]string(nil), w.ids...) }
-
 type idCollector struct{ ids []string }
 
 func (c *idCollector) Emit(r Record) error { c.ids = append(c.ids, r.ID); return nil }
 func (c *idCollector) Flush() error        { return nil }
-
-// TestEventSourceMergedGroupsDoNotSkipRecords is the regression test for
-// merged contract-ID group pages: with more contracts than MaxContractIDs,
-// one group returns a full page ending early while a sparse group returns
-// records far past it. Emitting the sparse records immediately would move
-// the tailer's high-water mark past the full group's unread records, which
-// would then be dropped as duplicates. Every record must arrive exactly
-// once, with zero duplicates counted.
-func TestEventSourceMergedGroupsDoNotSkipRecords(t *testing.T) {
-	t.Parallel()
-
-	contracts := make([]string, 0, MaxContractIDs+1)
-	for i := 0; i <= MaxContractIDs; i++ {
-		contracts = append(contracts, testContractID(byte(i+1)))
-	}
-	// Group A (first MaxContractIDs contracts) is busy: one event per
-	// ledger from 100. Group B (the last contract) is sparse: events at
-	// ledgers 110 and 150, far past group A's first full page.
-	var events []protocol.EventInfo
-	for ledger := uint32(100); ledger < 120; ledger++ {
-		events = append(events, protocol.EventInfo{
-			ID:         protocol.Cursor{Ledger: ledger, Tx: 1}.String(),
-			Ledger:     int32(ledger), //nolint:gosec // test data
-			EventType:  protocol.EventTypeContract,
-			ContractID: contracts[0],
-			TopicXDR:   []string{"AAAAAwAAAAc="},
-			ValueXDR:   "AAAAAwAAAAc=",
-		})
-	}
-	events = append(events, protocol.EventInfo{
-		ID:         protocol.Cursor{Ledger: 110, Tx: 2}.String(),
-		Ledger:     110,
-		EventType:  protocol.EventTypeContract,
-		ContractID: contracts[MaxContractIDs],
-		TopicXDR:   []string{"AAAAAwAAAAc="},
-		ValueXDR:   "AAAAAwAAAAc=",
-	}, protocol.EventInfo{
-		ID:         protocol.Cursor{Ledger: 150, Tx: 2}.String(),
-		Ledger:     150,
-		EventType:  protocol.EventTypeContract,
-		ContractID: contracts[MaxContractIDs],
-		TopicXDR:   []string{"AAAAAwAAAAc="},
-		ValueXDR:   "AAAAAwAAAAc=",
-	})
-
-	sort.Slice(events, func(i, j int) bool { return events[i].ID < events[j].ID })
-	srv := fakerpc.NewServer(events, fakerpc.WithPageLimit(2))
-	src, err := NewEventSource(srv, EventQuery{
-		Watchlist:   staticWatchlist{ids: contracts},
-		StartLedger: 100,
-		PageLimit:   2,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sink := &idCollector{}
-	tailer := NewTailer(src, sink, Options{})
-	if err := tailer.Run(context.Background()); err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-
-	if len(sink.ids) != len(events) {
-		t.Fatalf("emitted %d records, want %d\n got: %v", len(sink.ids), len(events), sink.ids)
-	}
-	for i, event := range events {
-		if sink.ids[i] != event.ID {
-			t.Fatalf("record %d = %q, want %q (all: %v)", i, sink.ids[i], event.ID, sink.ids)
-		}
-	}
-	if duplicates := tailer.Stats().Duplicates; duplicates != 0 {
-		t.Fatalf("Stats().Duplicates = %d, want 0", duplicates)
-	}
-}

@@ -396,6 +396,10 @@ Accepted by `events`, `serve`, `transactions`, `ledgers`, `operations`,
 | `max-record-retries` | `PRISM_MAX_RECORD_RETRIES` | all streaming commands |
 | `max-retries` | `PRISM_MAX_RETRIES` | all streaming commands |
 | `metrics-addr` | `PRISM_METRICS_ADDR` | all streaming commands |
+| `metrics-port` | `PRISM_METRICS_PORT` | all streaming commands |
+| `pprof-port` | `PRISM_PPROF_PORT` | all commands |
+| `serve-auth-token` | `PRISM_SERVE_AUTH_TOKEN` | `serve` |
+| `tls-client-ca` | `PRISM_TLS_CLIENT_CA` | `serve` |
 | `nats-jetstream` | `PRISM_NATS_JETSTREAM` | all streaming commands |
 | `nats-subject` | `PRISM_NATS_SUBJECT` | all streaming commands |
 | `output-file` | `PRISM_OUTPUT_FILE` | all streaming commands |
@@ -405,6 +409,7 @@ Accepted by `events`, `serve`, `transactions`, `ledgers`, `operations`,
 | `pg-dsn-file` | `PRISM_PG_DSN_FILE` | all streaming commands |
 | `poll` | `PRISM_POLL` | all streaming commands |
 | `prune-after` | `PRISM_PRUNE_AFTER` | all streaming commands |
+| `checkpoint-interval` | `PRISM_CHECKPOINT_INTERVAL` | all streaming commands |
 | `prune-interval` | `PRISM_PRUNE_INTERVAL` | all streaming commands |
 | `prune-keep` | `PRISM_PRUNE_KEEP` | all streaming commands |
 | `prune-max-age` | `PRISM_PRUNE_MAX_AGE` | all streaming commands |
@@ -437,6 +442,7 @@ Accepted by `events`, `serve`, `transactions`, `ledgers`, `operations`,
 | `sink-nats-file` | `PRISM_SINK_NATS_FILE` | all streaming commands |
 | `sink-parquet-dir` | `PRISM_SINK_PARQUET_DIR` | all streaming commands |
 | `sink-pubsub-topic` | `PRISM_SINK_PUBSUB_TOPIC` | all streaming commands |
+| `pubsub-ordering` | `PRISM_PUBSUB_ORDERING` | all streaming commands |
 | `sink-region` | `PRISM_SINK_REGION` | all streaming commands |
 | `sink-sns-topic` | `PRISM_SINK_SNS_TOPIC` | all streaming commands |
 | `sink-sqs-queue` | `PRISM_SINK_SQS_QUEUE` | all streaming commands |

@@ -2,10 +2,12 @@ package stream
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +23,14 @@ const DefaultHealthStaleAfter = 30 * time.Second
 
 // defaultHealthNamespace prefixes every metric the health server exposes.
 const defaultHealthNamespace = "prism"
+
+// RPCVersionInfo holds the upstream RPC server, captive-core, and protocol
+// versions discovered at startup via getVersionInfo.
+type RPCVersionInfo struct {
+	RPCVersion         string `json:"rpcVersion,omitempty"`
+	CaptiveCoreVersion string `json:"captiveCoreVersion,omitempty"`
+	ProtocolVersion    uint32 `json:"protocolVersion,omitempty"`
+}
 
 // HealthSnapshot is the state the probe endpoints report.
 type HealthSnapshot struct {
@@ -53,6 +63,8 @@ type HealthSnapshot struct {
 	LastError string
 	// UpdatedAt is when the monitor was last refreshed.
 	UpdatedAt time.Time
+	// RPCInfo holds the RPC and protocol versions reported at startup.
+	RPCInfo RPCVersionInfo
 }
 
 // HealthMonitorOptions configures a HealthMonitor.
@@ -88,6 +100,7 @@ type HealthMonitor struct {
 	active        bool
 	lastError     string
 	updatedAt     time.Time
+	rpcInfo       RPCVersionInfo
 }
 
 // NewHealthMonitor returns a monitor configured by opts.
@@ -166,6 +179,14 @@ func (m *HealthMonitor) SetError(err error) {
 	m.updatedAt = m.clock.Now()
 }
 
+// SetRPCVersionInfo records the upstream RPC, captive-core, and protocol
+// versions discovered at startup.
+func (m *HealthMonitor) SetRPCVersionInfo(info RPCVersionInfo) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.rpcInfo = info
+}
+
 // Snapshot returns the current health of the stream.
 func (m *HealthMonitor) Snapshot() HealthSnapshot {
 	m.mu.Lock()
@@ -181,6 +202,7 @@ func (m *HealthMonitor) Snapshot() HealthSnapshot {
 		Active:        m.active,
 		LastError:     m.lastError,
 		UpdatedAt:     m.updatedAt,
+		RPCInfo:       m.rpcInfo,
 	}
 	if m.latestLedger > m.currentLedger {
 		snapshot.Lag = m.latestLedger - m.currentLedger
@@ -373,17 +395,36 @@ func (s *HealthServer) Handler() http.Handler {
 	return mux
 }
 
-// handleHealthz answers the liveness probe.
+type healthzResponse struct {
+	Status             string `json:"status"`
+	Alive              bool   `json:"alive"`
+	Reason             string `json:"reason,omitempty"`
+	RPCVersion         string `json:"rpcVersion,omitempty"`
+	CaptiveCoreVersion string `json:"captiveCoreVersion,omitempty"`
+	ProtocolVersion    uint32 `json:"protocolVersion,omitempty"`
+}
+
+// handleHealthz answers the liveness probe with JSON including any known RPC
+// and protocol versions.
 func (s *HealthServer) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	if !allowRead(w, r) {
 		return
 	}
 	snapshot := s.monitor.Snapshot()
-	if !snapshot.Alive {
-		writePlain(w, http.StatusServiceUnavailable, "stuck: the stream has stopped making progress")
-		return
+	payload := healthzResponse{
+		Status:             "ok",
+		Alive:              snapshot.Alive,
+		RPCVersion:         snapshot.RPCInfo.RPCVersion,
+		CaptiveCoreVersion: snapshot.RPCInfo.CaptiveCoreVersion,
+		ProtocolVersion:    snapshot.RPCInfo.ProtocolVersion,
 	}
-	writePlain(w, http.StatusOK, "ok")
+	status := http.StatusOK
+	if !snapshot.Alive {
+		status = http.StatusServiceUnavailable
+		payload.Status = "stuck"
+		payload.Reason = "stuck: the stream has stopped making progress"
+	}
+	writeJSON(w, status, payload)
 }
 
 // handleReadyz answers the readiness probe.
@@ -439,6 +480,17 @@ func (s *HealthServer) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(&b, "# TYPE %s_stream_latest_ledger gauge\n", namespace)
 	fmt.Fprintf(&b, "%s_stream_latest_ledger %d\n", namespace, snapshot.LatestLedger)
 
+	if snapshot.RPCInfo.RPCVersion != "" || snapshot.RPCInfo.CaptiveCoreVersion != "" || snapshot.RPCInfo.ProtocolVersion > 0 {
+		fmt.Fprintf(&b, "# HELP %s_rpc_info RPC server version, captive-core version and protocol version.\n", namespace)
+		fmt.Fprintf(&b, "# TYPE %s_rpc_info gauge\n", namespace)
+		fmt.Fprintf(&b, "%s_rpc_info{rpc_version=%s,captive_core_version=%s,protocol_version=%s} 1\n",
+			namespace,
+			promLabelQuote(snapshot.RPCInfo.RPCVersion),
+			promLabelQuote(snapshot.RPCInfo.CaptiveCoreVersion),
+			promLabelQuote(strconv.FormatUint(uint64(snapshot.RPCInfo.ProtocolVersion), 10)),
+		)
+	}
+
 	if _, err := w.Write([]byte(b.String())); err != nil {
 		return
 	}
@@ -453,6 +505,41 @@ func allowRead(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	return true
+}
+
+// writeJSON writes a JSON response with the given status code.
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		writePlain(w, http.StatusInternalServerError, "failed to encode health response")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	if _, err := w.Write(append(data, '\n')); err != nil {
+		return
+	}
+}
+
+// promLabelQuote renders a Prometheus label value with backslash, double-quote
+// and newline escaping.
+func promLabelQuote(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '\\':
+			b.WriteString(`\\`)
+		case '"':
+			b.WriteString(`\"`)
+		case '\n':
+			b.WriteString(`\n`)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }
 
 // writePlain writes a short text response.

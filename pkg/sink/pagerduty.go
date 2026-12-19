@@ -44,6 +44,7 @@ type PagerDutyOptions struct {
 	Timeout    time.Duration
 	MaxRetries int
 	QueueSize  int
+	OnError    func(error)
 }
 
 // PagerDutySink dispatches alert notifications to PagerDuty Events API v2.
@@ -113,21 +114,9 @@ func NewPagerDutySink(opts PagerDutyOptions) (*PagerDutySink, error) {
 
 func (s *PagerDutySink) worker() {
 	defer s.wg.Done()
-	for {
-		select {
-		case <-s.ctx.Done():
-			return
-		case alert, ok := <-s.queue:
-			if !ok {
-				return
-			}
-			if err := s.Dispatch(context.Background(), alert); err != nil {
-				select {
-				case <-s.ctx.Done():
-					return
-				default:
-				}
-			}
+	for alert := range s.queue {
+		if err := s.Dispatch(s.ctx, alert); err != nil && s.opts.OnError != nil {
+			s.opts.OnError(err)
 		}
 	}
 }
@@ -262,6 +251,9 @@ func (s *PagerDutySink) DispatchAsync(alert AlertNotification) bool {
 	case s.queue <- alert:
 		return true
 	default:
+		if s.opts.OnError != nil {
+			s.opts.OnError(fmt.Errorf("pagerduty: alert queue full, dropped rule %q", alert.RuleName))
+		}
 		return false
 	}
 }
@@ -298,7 +290,7 @@ func (s *PagerDutySink) Close() error {
 	close(s.queue)
 	s.closeMu.Unlock()
 
-	s.cancel()
 	s.wg.Wait()
+	s.cancel()
 	return nil
 }

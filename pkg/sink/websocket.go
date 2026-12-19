@@ -20,15 +20,25 @@ import (
 // See docs/tutorials/web_streaming_sse_websocket.md for the subscription
 // protocol and browser examples.
 type WebSocket struct {
-	hub         *broadcastHub
-	mu          sync.Mutex
-	connections map[*websocket.Conn]struct{}
-	closed      bool
+	hub          *broadcastHub
+	mu           sync.Mutex
+	connections  map[*websocket.Conn]struct{}
+	closed       bool
+	authToken    string
+	onAuthReject func()
 }
 
 // NewWebSocket constructs a bounded, concurrent WebSocket sink.
 func NewWebSocket() *WebSocket {
 	return &WebSocket{hub: newBroadcastHub(0), connections: make(map[*websocket.Conn]struct{})}
+}
+
+// SetAuth requires Authorization: Bearer <token> on the WebSocket handshake.
+// An empty token disables authentication. onReject, when set, is called for
+// each rejected request so the caller can count it in metrics.
+func (s *WebSocket) SetAuth(token string, onReject func()) {
+	s.authToken = token
+	s.onAuthReject = onReject
 }
 
 // Emit implements stream.Sink.
@@ -86,6 +96,10 @@ func (s *subscriptions) match(r stream.Record) bool {
 func (s *WebSocket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/events" && r.URL.Path != "/ws" {
 		http.NotFound(w, r)
+		return
+	}
+	if !authorizedHTTP(r, s.authToken) {
+		rejectHTTP(w, s.onAuthReject)
 		return
 	}
 	u := websocket.Upgrader{HandshakeTimeout: 5 * time.Second}

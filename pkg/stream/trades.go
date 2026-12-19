@@ -168,8 +168,8 @@ func extractPathPaymentTrades(tx *Transaction, ledger uint32, closeTime time.Tim
 	if tx.ResultMetaXDR != "" {
 		var meta xdr.TransactionMeta
 		if xdr.SafeUnmarshalBase64(tx.ResultMetaXDR, &meta) == nil {
-			for i, indexed := range sorobanContractEvents(&meta) {
-				trade, ok := sorobanSwapTrade(indexed.event, tx.Hash, indexed.opIndex)
+			for i, extracted := range collectMetaEvents(meta) {
+				trade, ok := sorobanSwapTrade(extracted.event, tx.Hash, extracted.opIndex)
 				if !ok {
 					continue
 				}
@@ -178,14 +178,6 @@ func extractPathPaymentTrades(tx *Transaction, ledger uint32, closeTime time.Tim
 		}
 	}
 	return out, nil
-}
-
-// sorobanContractEvents returns the contract events in transaction metadata
-// with their operation indices. Transaction-level fee events in V4 metadata
-// are not contract events and are excluded; see contractEventsFromMeta.
-func sorobanContractEvents(meta *xdr.TransactionMeta) []indexedEvent {
-	events, _ := contractEventsFromMeta(meta)
-	return events
 }
 
 // sorobanSwapTrade recognizes the common Soroban swap event shape:
