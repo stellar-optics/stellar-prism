@@ -27,6 +27,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -75,11 +76,11 @@ func getE2EMock() (*prismtest.MockServer, string, uint32) {
 						TransactionHash:  e2eMockHash,
 						Status:           protocol.TransactionStatusSuccess,
 						Ledger:           e2eMockLedger,
-						CreatedAt:        1700000100,
 						ApplicationOrder: 1,
 						EnvelopeXDR:      envXDR,
 						ResultXDR:        resXDR,
 					},
+					LedgerCloseTime: 1700000100,
 				},
 			},
 			LatestLedger: 120,
@@ -91,13 +92,13 @@ func getE2EMock() (*prismtest.MockServer, string, uint32) {
 				TransactionHash:  e2eMockHash,
 				Status:           protocol.TransactionStatusSuccess,
 				Ledger:           e2eMockLedger,
-				CreatedAt:        1700000100,
 				ApplicationOrder: 1,
 				EnvelopeXDR:      envXDR,
 				ResultXDR:        resXDR,
 			},
-			LatestLedger: 120,
-			OldestLedger: 90,
+			LatestLedger:    120,
+			OldestLedger:    90,
+			LedgerCloseTime: 1700000100,
 		})
 
 		e2eMockServer = prismtest.NewMockServer(mock)
@@ -117,6 +118,8 @@ const (
 	e2eFriendbotEnv = "PRISM_E2E_FRIENDBOT_URL"
 	// e2eComposeEnv overrides the compose file used to start the node.
 	e2eComposeEnv = "PRISM_E2E_COMPOSE_FILE"
+	// e2eLogDirEnv, when set, receives container logs on suite failure.
+	e2eLogDirEnv = "PRISM_E2E_LOG_DIR"
 
 	// defaultE2ERPCURL is where Quickstart publishes Soroban RPC.
 	defaultE2ERPCURL = "http://127.0.0.1:8000/soroban/rpc"
@@ -138,14 +141,16 @@ func TestMain(m *testing.M) {
 	os.Exit(runE2E(m))
 }
 
-func runE2E(m *testing.M) int {
+func runE2E(m *testing.M) (code int) {
+	compose := ""
 	if os.Getenv(e2eRPCURLEnv) == "" {
-		compose := os.Getenv(e2eComposeEnv)
+		compose = os.Getenv(e2eComposeEnv)
 		if compose == "" {
 			compose = filepath.Join("testdata", "e2e", "docker-compose.yml")
 		}
 		if err := composeUp(compose); err != nil {
 			fmt.Fprintf(os.Stderr, "e2e: starting the local network: %v\n", err)
+			dumpContainerLogs(compose)
 			return 1
 		}
 		defer func() {
@@ -157,9 +162,40 @@ func runE2E(m *testing.M) int {
 
 	if err := waitForNetwork(e2eRPCURL(), e2eReadyTimeout); err != nil {
 		fmt.Fprintf(os.Stderr, "e2e: %v\n", err)
+		dumpContainerLogs(compose)
 		return 1
 	}
-	return m.Run()
+	code = m.Run()
+	if code != 0 {
+		dumpContainerLogs(compose)
+	}
+	return code
+}
+
+// dumpContainerLogs writes the Quickstart container's logs to
+// $PRISM_E2E_LOG_DIR/quickstart.log before the deferred composeDown removes it.
+// It is best effort: logging failures must never hide the test failure.
+func dumpContainerLogs(compose string) {
+	dir := strings.TrimSpace(os.Getenv(e2eLogDirEnv))
+	if dir == "" || compose == "" {
+		return
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		fmt.Fprintf(os.Stderr, "e2e: creating log directory: %v\n", err)
+		return
+	}
+	cmd := composeCommand("-f", compose, "logs", "--no-color")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		out = append(out, []byte(fmt.Sprintf("\ne2e: docker compose logs: %v\n", err))...)
+	}
+	if writeErr := os.WriteFile(filepath.Join(dir, "quickstart.log"), out, 0o644); writeErr != nil {
+		fmt.Fprintf(os.Stderr, "e2e: writing container logs: %v\n", writeErr)
+	}
+	ps := composeCommand("-f", compose, "ps")
+	if psOut, psErr := ps.CombinedOutput(); psErr == nil {
+		_ = os.WriteFile(filepath.Join(dir, "quickstart-ps.txt"), psOut, 0o644)
+	}
 }
 
 func e2eRPCURL() string {

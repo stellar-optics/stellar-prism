@@ -80,6 +80,9 @@ Accepted by every command.
 | `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
 | `--wire-log-max-body` | int | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-sample-rate` | float | `1` | fraction of traces to sample, between 0 and 1 |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--sse` | string | — | alias for --serve-sse |
 | `--ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
@@ -613,6 +616,8 @@ Default `--page-size`: **100**.
 | `--change` | strings | — | change type to include: created, updated, removed or restored (default: all) |
 | `--contract` | strings | — | contract ID to watch; repeatable |
 | `--entry` | strings | — | entry type to include: contract_data, contract_code or ttl (default: all) |
+| `--key` | strings | — | contract data storage key to include, as a base64 XDR ScVal; repeatable |
+| `--skip-unknown-meta` | bool | — | skip transactions whose result meta uses an unknown future TransactionMeta version instead of failing |
 | `--ttl-warning-ledgers` | string | `1000` | remaining TTL threshold for warnings: ledger count or duration such as `7d` (5s per ledger; `0` disables) |
 | `--ttl-warning-persistent-ledgers` | string | — | remaining TTL threshold for persistent entries; overrides `--ttl-warning-ledgers` |
 | `--ttl-warning-temporary-ledgers` | string | — | remaining TTL threshold for temporary entries; overrides `--ttl-warning-ledgers` |
@@ -688,6 +693,7 @@ Default `--page-size`: **100**.
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--pair` | string | — | asset pair filter in ASSET/ASSET form |
+| `--asset-pair` | string | — | alias for `--pair` |
 
 ```console
 prism trades --pair XLM/USDC --follow

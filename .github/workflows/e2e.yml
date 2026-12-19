@@ -1,0 +1,116 @@
+name: E2E
+
+on:
+  schedule:
+    # Nightly against the pinned Quickstart tag.
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+  pull_request:
+    types: [labeled]
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  GO_VERSION: "1.26"
+  # The pinned tag is also the docker-compose default; the latest job below
+  # overrides it to detect upstream drift early.
+  PRISM_E2E_PINNED_IMAGE: stellar/quickstart:v23.0.0
+
+jobs:
+  e2e:
+    name: E2E (pinned Quickstart)
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.label.name == 'e2e'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Run E2E suite
+        env:
+          PRISM_E2E_IMAGE: ${{ env.PRISM_E2E_PINNED_IMAGE }}
+          PRISM_E2E_LOG_DIR: artifacts
+        run: |
+          mkdir -p artifacts
+          set -o pipefail
+          make test-e2e 2>&1 | tee artifacts/prism-e2e.log
+
+      - name: Upload failure logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-pinned-logs
+          path: artifacts/
+          if-no-files-found: ignore
+
+      - name: Open or update nightly tracking issue
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Nightly E2E failure (pinned Quickstart)"
+          body=$(printf 'The nightly E2E suite failed.\n\n- Run: %s\n- Image: %s\n- Artifact: e2e-pinned-logs\n' "$RUN_URL" "$PRISM_E2E_IMAGE")
+          existing=$(gh issue list --state open --search "$title in:title" --limit 1 --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi
+
+  e2e-latest:
+    name: E2E (Quickstart latest, drift check)
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.label.name == 'e2e'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Allowed to fail: this job exists to report upstream changes early, not
+    # to block the pinned suite.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Run E2E suite against latest
+        env:
+          PRISM_E2E_IMAGE: stellar/quickstart:latest
+          PRISM_E2E_LOG_DIR: artifacts
+        run: |
+          mkdir -p artifacts
+          set -o pipefail
+          make test-e2e 2>&1 | tee artifacts/prism-e2e-latest.log
+
+      - name: Upload failure logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-latest-logs
+          path: artifacts/
+          if-no-files-found: ignore
+
+      - name: Report latest drift
+        if: failure()
+        run: |
+          echo "::warning title=Quickstart latest drift::The E2E suite failed against stellar/quickstart:latest; inspect the e2e-latest-logs artifact."
+          {
+            echo "### Quickstart latest drift"
+            echo
+            echo "The E2E suite failed against \`stellar/quickstart:latest\`. The pinned tag remains the release gate; inspect \`e2e-latest-logs\` for the upstream change."
+          } >> "$GITHUB_STEP_SUMMARY"
