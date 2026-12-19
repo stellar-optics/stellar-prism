@@ -41,6 +41,7 @@ while IFS= read -r file; do
   # Offline RPC and command fixtures.
   [[ "$file" =~ ^testdata/(.+/)?[^/]+\.(txt|json|xdr|ndjson)$ ]] && continue
   [[ "$file" =~ ^internal/(.+/)?testdata/.+\.(txt|json|xdr|ndjson|yml|yaml)$ ]] && continue
+  [[ "$file" =~ ^pkg/(.+/)?testdata/.+\.(txt|json|xdr|ndjson|yml|yaml)$ ]] && continue
 
   # No JavaScript/TypeScript source anywhere.
   case "$file" in
