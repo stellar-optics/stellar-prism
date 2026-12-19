@@ -31,7 +31,7 @@ TLS, and deployment hardening.
 | Flag | Alias | Description |
 |---|---|---|
 | `--serve-sse <address>` | `--sse` | Serve SSE at `http://<address>/events`; keeps 1,024 records for replay |
-| `--ws <address>` | — | Serve WebSockets at `http://<address>/ws` or `http://<address>/events` |
+| `--serve-ws <address>` | `--ws` | Serve WebSockets at `http://<address>/ws` or `http://<address>/events` |
 | `--serve-grpc <address>` | — | Serve the gRPC `prism.v1.PrismStream` API |
 | `--serve-auth-token <token>` | — | Require `Authorization: Bearer <token>` (or set `PRISM_SERVE_AUTH_TOKEN`) |
 | `--tls-cert` / `--tls-key` | — | Serve HTTPS/WSS with the given certificate pair |
@@ -89,11 +89,10 @@ fields**, produced by `recordMessage` in
 [`broadcast.go`](../../pkg/sink/broadcast.go).
 
 > [!NOTE]
-> Filtering is performed by the CLI before a record reaches the broadcaster.
-> The HTTP query string is not used by either handler. In particular,
-> `http://localhost:8080/events?contract=CABC...&topic=...` does **not** filter
-> the SSE feed in this version: add `--contract` / `--topic` to `prism serve`,
-> or filter in the browser as shown below.
+> Filtering happens in two places. The `prism serve` flags filter the stream
+> before it reaches either broadcaster. In addition, the SSE handler accepts
+> `?contract=` and `?topic=` query parameters, and WebSocket clients can send
+> subscription messages after connecting. See the transport sections below.
 
 ---
 
@@ -132,10 +131,29 @@ data: {"kind":"event","id":"0000000000005400-0000000003","ledger":5400,"contract
 - There is no SSE `event:` field and no `retry:` directive. A `: ping` comment
   is sent every 15 seconds to keep idle connections alive.
 
-### Client-side filtering
+### Server-side query filters
 
-Because query parameters are ignored, filter the decoded record yourself when
-you cannot control the server flags:
+The SSE handler narrows each connection with `contract` and `topic` query
+parameters:
+
+```text
+GET /events?contract=CABC...&contract=CDEF...&topic=transfer
+```
+
+- Values are ORed within a category and ANDed across categories.
+- `topic` matches either an exact base64 ScVal segment or the decoded symbol or
+  string text, so `?topic=transfer` works without base64-encoding it.
+- A connection with no filters receives every record the server broadcasts.
+
+```js
+const es = new EventSource(
+  "http://localhost:8080/events?contract=CABC...&topic=transfer",
+);
+es.onmessage = (event) => render(JSON.parse(event.data));
+```
+
+If you need filters that the server does not know, keep filtering in the
+browser as a fallback:
 
 ```js
 const contract = "CABC...";
@@ -150,9 +168,6 @@ es.onmessage = (event) => {
   render(record);
 };
 ```
-
-For a large fan-out, prefer server-side `--contract` and `--topic` so the
-records are not sent to clients that will discard them.
 
 ### Resuming with `Last-Event-ID`
 
@@ -256,7 +271,19 @@ subscription restricts the feed.
 
 ### Subscription protocol
 
-Send JSON text messages with two string fields:
+Send JSON text messages. The interactive action shape supports subscribing,
+unsubscribing, resetting, and listing the active filters:
+
+```json
+{ "action": "subscribe", "contract": "CABC..." }
+{ "action": "subscribe", "topic": "transfer" }
+{ "action": "subscribe", "contracts": ["CABC...", "CDEF..."], "topics": ["transfer"] }
+{ "action": "unsubscribe", "contract": "CABC..." }
+{ "action": "reset" }
+{ "action": "list" }
+```
+
+The original shape is still accepted:
 
 ```json
 { "subscribe": "contract", "id": "CABC..." }
@@ -266,18 +293,21 @@ Send JSON text messages with two string fields:
 { "subscribe": "topic", "id": "AAAAAQAAAAA=" }
 ```
 
-- `subscribe` must be exactly `"contract"` or `"topic"`; `id` must be non-empty.
-- An accepted subscription is acknowledged with
-  `{"subscribed":"contract","id":"CABC..."}`.
+- `action` is `subscribe`, `unsubscribe`, `reset`/`clear`, or `list`. A message
+  with only `contract`, `topic`, `contracts`, or `topics` is treated as a
+  subscribe request.
+- An accepted subscription is acknowledged with `action`, `added`, and the
+  active filter lists, for example
+  `{"action":"subscribe","added":1,"subscribed":"contract","contract":"CABC...","activeContracts":["CABC..."],"activeTopics":[]}`.
 - An invalid message is answered with `{"error":"..."}`. A malformed JSON
   message or wrong JSON types close the socket.
-- Up to 128 subscriptions per connection.
-- Contract IDs are matched exactly. Topic IDs are **exact base64 ScVal
-  segments** from `topicsXdr`, matched in any topic position.
+- Up to 128 active subscriptions per connection. A request that would exceed
+  the limit is rejected without partially applying.
+- Contract IDs are matched exactly. Topics match an exact base64 ScVal segment
+  or the decoded symbol/string text, in any topic position.
 - Subscriptions within a category are ORed; contract and topic categories are
   ANDed. Once any subscription exists, non-event records are not delivered.
-- There is **no unsubscribe message** in this version. To change a
-  subscription, close the socket and open a new one.
+  `reset` returns the connection to receiving every record.
 
 Each delivered event is a WebSocket text message containing the same compact
 NDJSON object as SSE, without the `id:` / `data:` wrapper:
@@ -357,7 +387,7 @@ export function WebSocketFeed({
 | Browser API | `EventSource` | `WebSocket` |
 | Reconnect | Automatic in `EventSource` | Implement in the client |
 | Missed events | Up to 1,024 replayed via `Last-Event-ID` | None |
-| Filtering | CLI flags or client code | Dynamic `subscribe` messages |
+| Filtering | CLI flags, `?contract=`/`?topic=`, or client code | Dynamic `subscribe`/`unsubscribe` messages |
 | Same-origin | Browser allows cross-origin `EventSource` | Same-origin required by the default upgrader |
 
 Use SSE for dashboards and simple feeds where automatic reconnect and replay

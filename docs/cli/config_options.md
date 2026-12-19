@@ -339,6 +339,7 @@ These work at the top level of the file for every command.
 | `serve-grpc` | `PRISM_SERVE_GRPC` | all commands |
 | `serve-sse` | `PRISM_SERVE_SSE` | all commands |
 | `sse` | `PRISM_SSE` | all commands |
+| `serve-ws` | `PRISM_SERVE_WS` | all commands |
 | `wire-log` | `PRISM_WIRE_LOG` | all commands |
 | `wire-log-max-body` | `PRISM_WIRE_LOG_MAX_BODY` | all commands |
 | `ws` | `PRISM_WS` | all commands |

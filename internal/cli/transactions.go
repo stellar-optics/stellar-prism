@@ -147,7 +147,7 @@ start the next run where the last one stopped.`,
 	cmd.Flags().BoolVar(&detectConflicts, "detect-conflicts", false,
 		"annotate Soroban transactions with same-ledger read/write footprint conflicts")
 	registerFlagCompletion(cmd, "status", stream.TxStatusSuccess, stream.TxStatusFailed)
-	registerFlagCompletion(cmd, "gap-strategy", string(stream.GapFail), string(stream.GapResume))
+	registerFlagCompletion(cmd, "gap-strategy", string(stream.GapFail), string(stream.GapResume), string(stream.GapArchive))
 
 	return cmd
 }

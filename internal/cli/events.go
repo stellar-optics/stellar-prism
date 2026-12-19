@@ -47,6 +47,11 @@ type streamFlags struct {
 	batchTimeout     time.Duration
 	gapStrategy      string
 	maxGapRecoveries int
+	// gapArchiveURL is the history archive used by --gap-strategy archive.
+	gapArchiveURL string
+	// gapArchiveMode selects how archive ledgers become records: "ledger"
+	// emits one ledger record per ledger, and "events" extracts Soroban events.
+	gapArchiveMode string
 	// pgDSN enables durable cursors in PostgreSQL. Empty means off, subject
 	// to the environment default resolved in runStream.
 	pgDSN   string
@@ -262,9 +267,13 @@ func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
 	cmd.Flags().DurationVar(&s.batchTimeout, "batch-timeout", 250*time.Millisecond,
 		"flush a batch after this long (0 means only the record count triggers)")
 	cmd.Flags().StringVar(&s.gapStrategy, "gap-strategy", string(stream.GapFail),
-		`what to do when retention pruned records: "fail" (exit 2) or "resume" from the oldest retained ledger`)
+		`what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive`)
 	cmd.Flags().IntVar(&s.maxGapRecoveries, "max-gap-recoveries", 0,
-		"limit how many times --gap-strategy resume may skip ahead (0 means no limit)")
+		"limit how many times --gap-strategy resume or archive may recover (0 means no limit)")
+	cmd.Flags().StringVar(&s.gapArchiveURL, "archive-url", "",
+		"base URL or filesystem path of the Stellar History Archive used by --gap-strategy archive")
+	cmd.Flags().StringVar(&s.gapArchiveURL, "gap-archive-url", "",
+		"alias for --archive-url")
 	cmd.Flags().BoolVar(&s.quiet, "quiet", false,
 		"suppress diagnostic output on stderr; only emit final exit code")
 	cmd.Flags().BoolVar(&s.stats, "stats", false,
@@ -416,8 +425,12 @@ func (s *streamFlags) validate(cmd *cobra.Command) error {
 	if _, _, err := s.rewindDistance(); err != nil {
 		return err
 	}
-	if _, err := stream.ParseGapStrategy(s.gapStrategy); err != nil {
+	strategy, err := stream.ParseGapStrategy(s.gapStrategy)
+	if err != nil {
 		return err
+	}
+	if strategy == stream.GapArchive && strings.TrimSpace(s.gapArchiveURL) == "" {
+		return fmt.Errorf("--gap-strategy archive requires --archive-url")
 	}
 	if s.batch {
 		if s.batchSize < 0 {
@@ -907,6 +920,13 @@ func (s *streamFlags) options(stderr io.Writer, quiet bool) (stream.Options, err
 	if err != nil {
 		return stream.Options{}, err
 	}
+	var archive *stream.ArchiveGapRecoveryProvider
+	if strategy == stream.GapArchive {
+		archive = stream.NewArchiveGapRecoveryProvider(s.gapArchiveURL)
+		if s.gapArchiveMode == "events" {
+			archive.UseEventRecords()
+		}
+	}
 
 	// Determine effective quiet mode: flag overrides the quiet parameter.
 	effectiveQuiet := s.quiet || quiet
@@ -937,6 +957,7 @@ func (s *streamFlags) options(stderr io.Writer, quiet bool) (stream.Options, err
 		Adaptive:           s.adaptive,
 		GapStrategy:        strategy,
 		MaxGapRecoveries:   s.maxGapRecoveries,
+		GapArchive:         archive,
 		CheckpointMode:     s.state.checkpointMode,
 		CheckpointInterval: s.checkpointInterval,
 		OnRetry: func(attempt int, delay time.Duration, err error) {
@@ -1002,6 +1023,8 @@ func newEventsCmd(g *globalFlags, stdout, stderr io.Writer) *cobra.Command {
 		specPath         string
 		watchlistFile    string
 	)
+
+	sf.gapArchiveMode = "events"
 
 	cmd := &cobra.Command{
 		Use:   "events",
@@ -1283,7 +1306,7 @@ start the next run where the last one stopped.`,
 		"maximum events per second to emit (0 disables)")
 	sf.register(cmd, stream.DefaultPageLimit)
 	registerFlagCompletion(cmd, "type", "contract", "system", "diagnostic")
-	registerFlagCompletion(cmd, "gap-strategy", string(stream.GapFail), string(stream.GapResume))
+	registerFlagCompletion(cmd, "gap-strategy", string(stream.GapFail), string(stream.GapResume), string(stream.GapArchive))
 
 	return cmd
 }
@@ -1345,7 +1368,7 @@ start the next run where the last one stopped.`,
 	cmd.Flags().BoolVar(&consensus, "consensus", false, "extract signed consensus value and close delta diagnostics (headers do not prove quorum health)")
 	cmd.Flags().StringSliceVar(&expected, "expected-validator", nil, "expected value signer address; repeatable, requires --consensus")
 	sf.register(cmd, stream.DefaultLedgerPageLimit)
-	registerFlagCompletion(cmd, "gap-strategy", string(stream.GapFail), string(stream.GapResume))
+	registerFlagCompletion(cmd, "gap-strategy", string(stream.GapFail), string(stream.GapResume), string(stream.GapArchive))
 	return cmd
 }
 
@@ -1907,13 +1930,19 @@ func runStream(
 			}
 		}
 		if startFrom == 0 {
-			// Starting "now" means asking the server where now is; the
-			// RPC requires a concrete start ledger.
-			latest, err := latestLedger(ctx, client)
-			if err != nil {
-				return err
+			if client == nil {
+				// Push sources such as Horizon start at cursor=now and do not
+				// need an RPC head ledger.
+				startFrom = 1
+			} else {
+				// Starting "now" means asking the server where now is; the
+				// RPC requires a concrete start ledger.
+				latest, err := latestLedger(ctx, client)
+				if err != nil {
+					return err
+				}
+				startFrom = latest
 			}
-			startFrom = latest
 		}
 	}
 

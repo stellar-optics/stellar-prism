@@ -33,6 +33,9 @@ type Stats struct {
 	Gaps int
 	// Recovered counts gaps the stream skipped past under GapResume.
 	Recovered int
+	// Backfilled counts records recovered from a history archive under
+	// GapArchive.
+	Backfilled int
 	// Sampled counts records dropped by deterministic sampling.
 	Sampled int
 	// RateLimited counts records dropped by the token bucket rate limiter.
@@ -124,6 +127,10 @@ type Options struct {
 	// MaxGapRecoveries bounds how many times GapResume may skip ahead. Zero
 	// means no bound.
 	MaxGapRecoveries int
+	// GapArchive is the history archive provider used when GapStrategy is
+	// archive. The provider's records are emitted before live RPC polling
+	// resumes at the oldest retained ledger.
+	GapArchive *ArchiveGapRecoveryProvider
 	// OnGap, when set, is called for every detected gap.
 	OnGap func(GapEvent)
 	// Process transforms a complete ledger's records before they are emitted.
@@ -387,6 +394,9 @@ type Tailer struct {
 	// immediateCheckpoint is true when the sink opts into emit-time
 	// checkpoints because its Emit is already durable.
 	immediateCheckpoint bool
+	// archiveLimitReached records that the record limit was satisfied while
+	// emitting archive records, so the run finishes after recovery.
+	archiveLimitReached bool
 }
 
 // DefaultCheckpointInterval is how often a stream flushes and checkpoints
@@ -435,6 +445,8 @@ func NewTailer(src Source, sink Sink, opts Options) *Tailer {
 	} else {
 		t.checkpointInterval = opts.CheckpointInterval
 	}
+	t.recovery.Archive = opts.GapArchive
+	t.recovery.EmitArchive = t.emitArchiveRecords
 	t.lastCheckpoint = opts.Clock.Now()
 	if ic, ok := sink.(ImmediateCheckpointer); ok && ic.ImmediateCheckpoint() {
 		t.immediateCheckpoint = true
@@ -592,7 +604,7 @@ func (t *Tailer) Run(ctx context.Context) (err error) {
 
 		if gapErr != nil {
 			t.stats.Gaps++
-			recovered, recoverErr := t.recovery.Handle(t.src, gapErr)
+			recovered, recoverErr := t.recovery.HandleContext(ctx, t.src, gapErr)
 			if recoverErr != nil {
 				t.releaseBatchRecords(batch)
 				return recoverErr
@@ -600,7 +612,11 @@ func (t *Tailer) Run(ctx context.Context) (err error) {
 			if recovered {
 				t.releaseBatchRecords(batch)
 				t.stats.Recovered = t.recovery.Recovered()
+				t.stats.Backfilled = t.recovery.Backfilled()
 				t.cursor = ""
+				if t.archiveLimitReached {
+					return t.finish(nil)
+				}
 				continue
 			}
 		}
@@ -1345,6 +1361,32 @@ func (t *Tailer) flushPending() []Record {
 		return t.reseq.Flush()
 	}
 	return t.reorder.Flush()
+}
+
+// emitArchiveRecords delivers a complete, ordered archive backfill. The
+// reorder buffer is flushed afterwards because the archive records may end
+// inside a ledger whose successor has not been fetched yet.
+func (t *Tailer) emitArchiveRecords(records []Record) error {
+	if len(records) == 0 {
+		return nil
+	}
+	sortRecords(records)
+	done, _, err := t.emit(context.Background(), Batch{Records: records})
+	if err != nil {
+		return err
+	}
+	if done {
+		t.archiveLimitReached = true
+		return nil
+	}
+	done, _, err = t.emitReady(context.Background(), t.flushPending())
+	if err != nil {
+		return err
+	}
+	if done {
+		t.archiveLimitReached = true
+	}
+	return nil
 }
 
 // emit writes a batch's records, suppressing any the server replayed, and
