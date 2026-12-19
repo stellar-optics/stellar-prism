@@ -751,6 +751,40 @@ func TestNewWithOptionsComposesTransportAndHeaders(t *testing.T) {
 	}
 }
 
+func FuzzParseHeaders(f *testing.F) {
+	for _, seed := range []string{
+		"Authorization: Bearer token",
+		"X-Request-Id: abc,def",
+		"X-Test:",
+		"",
+		": invalid",
+		"Bad Header: value",
+		"X-Control: value\r\nInjected: yes",
+		"X-Test: \x00",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, raw string) {
+		if len(raw) > 8192 {
+			t.Skip()
+		}
+		headers, err := rpc.ParseHeaders([]string{raw})
+		if err != nil {
+			return
+		}
+		for name, values := range headers {
+			if !strings.EqualFold(name, http.CanonicalHeaderKey(name)) {
+				t.Fatalf("header name %q is not canonical", name)
+			}
+			for _, value := range values {
+				if strings.ContainsAny(value, "\r\n") {
+					t.Fatalf("header value %q contains a newline", value)
+				}
+			}
+		}
+	})
+}
+
 func TestNewWithOptionsRejectsInvalidProxyURL(t *testing.T) {
 	t.Parallel()
 
