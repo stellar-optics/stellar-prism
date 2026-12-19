@@ -3,7 +3,7 @@
 # repository's documented allowlist. Run from the repository root.
 set -euo pipefail
 
-allowed_top_dirs=".github cmd docs internal pkg proto schema testdata"
+allowed_top_dirs=".github cmd deploy docs internal pkg proto schema testdata"
 failed=0
 
 fail() {
