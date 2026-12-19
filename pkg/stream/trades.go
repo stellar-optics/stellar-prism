@@ -186,8 +186,10 @@ func sorobanContractEvents(meta *xdr.TransactionMeta) []xdr.ContractEvent {
 		events = append(events, meta.V3.SorobanMeta.Events...)
 	}
 	if meta.V == 4 && meta.V4 != nil {
-		for _, event := range meta.V4.Events {
-			events = append(events, event.Event)
+		// Protocol 23 TransactionMetaV4 stores contract events per operation;
+		// V4.Events holds transaction-level events instead.
+		for _, op := range meta.V4.Operations {
+			events = append(events, op.Events...)
 		}
 	}
 	return events

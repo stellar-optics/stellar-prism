@@ -9,11 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
+	"github.com/spf13/cobra"
 	lensformat "github.com/stellar-optics/stellar-xdr-lens/pkg/lens/format"
 
-	"github.com/spf13/cobra"
 	"github.com/stellar-optics/stellar-prism/pkg/sink"
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
 )
@@ -185,9 +186,8 @@ func filterDLQEntries(entries []sink.DLQEntry, stage, sinceStr, recordID string)
 
 		// Filter by since ledger
 		if sinceStr != "" && entry.Record != nil {
-			var ledger uint32
-			fmt.Sscanf(sinceStr, "%d", &ledger)
-			if entry.Record.Sequence < ledger {
+			ledger, err := strconv.ParseUint(sinceStr, 10, 32)
+			if err == nil && entry.Record.Sequence < uint32(ledger) {
 				continue
 			}
 		}
@@ -256,7 +256,12 @@ func runDLQReplay(ctx context.Context, g *globalFlags, dr *dlqReplayFlags, stdou
 				replayed++
 				continue
 			}
-			recordJSON, _ := sink.MarshalRecord(*entry.Record, false)
+			recordJSON, err := sink.MarshalRecord(*entry.Record, false)
+			if err != nil {
+				fmt.Fprintf(stderr, "dry-run: could not encode record %s: %v\n", entry.Record.ID, err)
+				failed++
+				continue
+			}
 			fmt.Fprintf(stderr, "dry-run: would emit record %s: %s\n", entry.Record.ID, string(recordJSON))
 			replayed++
 			continue

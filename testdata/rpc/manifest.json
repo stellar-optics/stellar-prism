@@ -1,0 +1,95 @@
+{
+  "captured": "2026-12-18",
+  "fixtures": {
+    "p22_failed_contract_call": {
+      "captured": "2026-12-18",
+      "description": "P22 failed Soroban invoke_host_function with diagnostic events",
+      "get_transactions": "p22_failed_contract_call.transactions.json",
+      "ledger": 58760086,
+      "protocol_version": 22,
+      "source": "Stellar Mainnet (archive RPC getLedgers ledgers 58760086)"
+    },
+    "p22_fee_bump": {
+      "captured": "2026-12-18",
+      "description": "P22 successful fee-bump classic payment with CAP-67 transfer event",
+      "get_events": "p22_fee_bump.events.json",
+      "get_transactions": "p22_fee_bump.transactions.json",
+      "ledger": 58760000,
+      "protocol_version": 22,
+      "source": "Stellar Mainnet (archive RPC getLedgers ledgers 58760000)"
+    },
+    "p22_path_payment": {
+      "captured": "2026-12-18",
+      "description": "P22 classic path-payment trade with claim atoms and transfer events",
+      "get_events": "p22_path_payment.events.json",
+      "get_transactions": "p22_path_payment.transactions.json",
+      "ledger": 58760000,
+      "protocol_version": 22,
+      "source": "Stellar Mainnet (archive RPC getLedgers ledgers 58760000)"
+    },
+    "p22_soroban_transfer": {
+      "captured": "2026-12-18",
+      "description": "P22 Soroban InvokeHostFunction emitting Stellar Asset Contract transfer events",
+      "get_events": "p22_soroban_transfer.events.json",
+      "get_transactions": "p22_soroban_transfer.transactions.json",
+      "ledger": 58760000,
+      "protocol_version": 22,
+      "source": "Stellar Mainnet (archive RPC getLedgers ledgers 58760000)"
+    },
+    "p23_auto_restore": {
+      "captured": "2026-12-18",
+      "description": "P23 InvokeHostFunction with CAP-66 automatic restoration (archivedSorobanEntries and restored ledger changes)",
+      "get_events": "p23_auto_restore.events.json",
+      "get_transactions": "p23_auto_restore.transactions.json",
+      "ledger": 58850001,
+      "protocol_version": 23,
+      "source": "Stellar Mainnet (archive RPC getLedgers ledgers 58850001)"
+    },
+    "p23_classic_payment": {
+      "captured": "2026-12-18",
+      "description": "P23 classic payment emitting a CAP-67 transfer event",
+      "get_events": "p23_classic_payment.events.json",
+      "get_transactions": "p23_classic_payment.transactions.json",
+      "ledger": 58762520,
+      "protocol_version": 23,
+      "source": "Stellar Mainnet (archive RPC getLedgers ledgers 58762520)"
+    },
+    "p23_evictions": {
+      "captured": "2026-12-18",
+      "description": "P23 ledger with 594 evicted keys; also exercises getLedgers and fee-stats",
+      "get_ledgers": "p23_evictions.ledgers.json",
+      "get_transactions": "p23_evictions.transactions.json",
+      "ledger": 58774256,
+      "protocol_version": 23,
+      "source": "Stellar Mainnet (archive RPC getLedgers ledgers 58774256)"
+    },
+    "p23_failed_contract_call": {
+      "captured": "2026-12-18",
+      "description": "P23 failed Soroban invoke_host_function with diagnostic events",
+      "get_transactions": "p23_failed_contract_call.transactions.json",
+      "ledger": 58762551,
+      "protocol_version": 23,
+      "source": "Stellar Mainnet (archive RPC getLedgers ledgers 58762551)"
+    },
+    "p23_fee_bump": {
+      "captured": "2026-12-18",
+      "description": "P23 successful fee-bump payment emitting a CAP-67 transfer event",
+      "get_events": "p23_fee_bump.events.json",
+      "get_transactions": "p23_fee_bump.transactions.json",
+      "ledger": 58762520,
+      "protocol_version": 23,
+      "source": "Stellar Mainnet (archive RPC getLedgers ledgers 58762520)"
+    },
+    "p23_swap": {
+      "captured": "2026-12-18",
+      "description": "P23 Soroban AMM swaps emitting swap contract events and trades",
+      "get_events": "p23_swap.events.json",
+      "get_transactions": "p23_swap.transactions.json",
+      "ledger": 58763038,
+      "protocol_version": 23,
+      "source": "Stellar Mainnet (archive RPC getLedgers ledgers 58763038)"
+    }
+  },
+  "note": "Real mainnet ledger fixtures captured across the Protocol 22 to Protocol 23 boundary. getLedgers responses are direct archive RPC responses. getTransactions and getEvents responses contain real transaction, result, metadata and contract-event XDR from the same ledger metadata, selected to cover each streaming source. Format follows stellar-xdr-lens testdata/manifest.json where possible.",
+  "source": "Stellar Mainnet (archive RPC getLedgers; transactions and events reconstructed from real LedgerCloseMeta)"
+}
