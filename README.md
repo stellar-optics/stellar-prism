@@ -1,61 +1,60 @@
 # DEX Trades and AMM Swaps
 
-`prism trades` streams decentralized-exchange activity from the Stellar network and normalizes each executed path payment or Soroban swap into a **trade record**. It covers these sources:
+`prism trades` streams exchange activity from Stellar and normalizes each
+record it recognizes into a **trade record**. It reads two sources today:
 
 | Source | Where it comes from | Amount units |
 |---|---|---|
-| Classic path payments | Claim atoms in `path_payment_strict_send` and `path_payment_strict_receive` results | Decimal strings (7 decimal places) |
-| Classic AMM (liquidity pools) | `ClaimAtomTypeLiquidityPool` claim atoms inside a path-payment result | Decimal strings (7 decimal places) |
-| Soroban swaps | Contract events whose topics are `swap` (or `swapped`), trader, input asset, output asset | **Raw token units** |
+| Classic path payments | `PathPaymentStrictSend` and `PathPaymentStrictReceive` results in `getTransactions` | Decimal (7 dp) |
+| Soroban swaps | Contract events whose topics start with `swap` or `swapped`, followed by trader, input asset and output asset | **Raw token units** |
 
-`prism` emits one trade record per path-payment operation and one per recognized Soroban swap event. Classic offer-book fills outside path payments are not normalized today; see the [roadmap](#5-roadmap).
+Classic order-book operations (`ManageSellOffer`, `ManageBuyOffer`,
+`CreatePassiveSellOffer`) and liquidity-pool claim atoms are **not** emitted as
+separate trade records. Path-payment results include claimed offers and pool
+atoms in the operation's aggregate amounts; reserve-delta validation and a
+pool ID field are not implemented yet.
 
 ```bash
 prism trades --pair XLM/USDC --follow
+prism trades --asset-pair XLM/USDC --follow   # alias for --pair
 ```
-
-The pair filter flag is `--pair`. `--asset-pair` is not registered.
 
 ---
 
 ## 1. Trade record structure
 
-`--json` emits newline-delimited JSON (NDJSON), one object per line. Human output prints one line per trade using the same fields.
+Each detected trade produces one record. Human output prints one line per
+trade; `--json` emits newline-delimited JSON (NDJSON), one object per line.
 
 ### Fields
 
+`--json` wraps the trade payload with the common record header (`kind`, `id`,
+`ledger`, `time`). The payload fields are:
+
 | JSON key | Type | Description |
 |---|---|---|
-| `kind` | string | Always `trade` |
-| `id` | string | Record ID in `<ledger>-<tx index>-<op index>` zero-padded form |
 | `ledger` | number | Ledger sequence the trade closed in |
-| `time` | string | Close time in UTC RFC 3339 format; omitted when unknown |
-| `protocol` | string | `classic` or `soroban` |
 | `tx` | string | Hash of the transaction that produced the trade |
-| `trader` | string, optional | Account or contract address of the trader; omitted when unknown |
-| `maker` | string, optional | Seller account of the first matching order-book claim atom; omitted when none |
-| `taker` | string, optional | Operation source account (or transaction source); for Soroban swaps, the trader |
+| `protocol` | string | `classic` for path payments, `soroban` for swap events |
 | `operation` | string | `path_payment_strict_send`, `path_payment_strict_receive`, or `swap` |
-| `assetIn` | string, optional | Sold asset: `XLM`, `CODE:ISSUER`, or a contract/account address for Soroban swaps |
-| `amountIn` | string, optional | Amount of `assetIn`, as a decimal string for classic trades and a raw integer string for Soroban swaps |
-| `amountUnit` | string, optional | Present as `raw token units` on Soroban swap records |
-| `assetOut` | string, optional | Bought asset |
-| `amountOut` | string, optional | Amount of `assetOut` |
-| `price` | string, optional | `amountOut / amountIn` formatted as a decimal string with 8 decimal places |
-| `opIndex` | number | Operation index for classic trades; event index for Soroban swaps |
+| `trader` | string \| omitted | Operation source account, or the trader address in a Soroban event |
+| `maker` | string \| omitted | First order-book seller claim atom, when present |
+| `taker` | string \| omitted | Account that submitted the operation |
+| `assetIn` | string \| omitted | Input asset, as `CODE:ISSUER`, `XLM`, or a contract address |
+| `amountIn` | string \| omitted | Input amount (`7 dp` for classic, raw token units for Soroban) |
+| `amountUnit` | string \| omitted | `raw token units` for Soroban records |
+| `assetOut` | string \| omitted | Output asset |
+| `amountOut` | string \| omitted | Output amount |
+| `price` | string \| omitted | `amountOut / amountIn`, formatted to 8 decimal places |
+| `opIndex` | number | Operation index, or the event index for Soroban swaps |
 
-Amounts are strings so 7-decimal precision and large raw `i128` values survive `jq` without loss. `liquidity_pool_id` is **not** a field in the current output; see the [roadmap](#5-roadmap).
-
-The exact NDJSON output is covered by the golden files
-[`trade_path_payment.json`](pkg/sink/testdata/trade_path_payment.json) and
-[`trade_soroban.json`](pkg/sink/testdata/trade_soroban.json), exercised by
-`pkg/sink/trades_golden_test.go`.
+Amounts are strings so 7-decimal precision and large raw `i128` values survive
+`jq`.
 
 ### Human output
 
 ```text
-2026-01-01T00:00:00Z  ledger 42  classic path_payment_strict_send  2.0000000 XLM -> 1.9500000 XLM  price 0.97500000  trader G...
-2026-01-01T00:00:00Z  ledger 43  soroban swap  100 C... -> 250 C...  price 2.50000000  trader G...  (raw token units)
+2026-12-17T00:00:00Z  ledger 51234567  classic path_payment_strict_send  2.0000000 XLM -> 1.9500000 XLM  price 0.97500000  trader G...
 ```
 
 ### JSON (NDJSON)
@@ -65,8 +64,7 @@ prism trades --pair XLM/USDC --json
 ```
 
 ```json
-{"kind":"trade","id":"0000000042-000002-000000","ledger":42,"time":"2026-01-01T00:00:00Z","protocol":"classic","tx":"abc","trader":"G...","taker":"G...","operation":"path_payment_strict_send","assetIn":"XLM","amountIn":"2.0000000","assetOut":"XLM","amountOut":"1.9500000","price":"0.97500000","opIndex":0}
-{"kind":"trade","id":"0000000043-000001-000000","ledger":43,"time":"2026-01-01T00:00:00Z","protocol":"soroban","tx":"tx","trader":"G...","taker":"G...","operation":"swap","assetIn":"C...","amountIn":"100","amountUnit":"raw token units","assetOut":"C...","amountOut":"250","price":"2.50000000","opIndex":0}
+{"kind":"trade","id":"00051234567-000002-000000","ledger":51234567,"time":"2026-12-17T00:00:00Z","protocol":"classic","tx":"a1b2...","trader":"G...","taker":"G...","operation":"path_payment_strict_send","assetIn":"XLM","amountIn":"2.0000000","assetOut":"XLM","amountOut":"1.9500000","price":"0.97500000","opIndex":0}
 ```
 
 ---
@@ -79,61 +77,70 @@ Restrict the stream to a single market:
 prism trades --pair XLM/USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN --follow
 ```
 
-Pair syntax and matching:
+Pair syntax:
 
-- `XLM` matches the native lumen. Use `XLM`; `native` is not an alias in the pair filter.
-- `CODE:ISSUER` matches a credit asset exactly (case-insensitive).
-- A bare credit code such as `USDC` matches **any issuer** whose asset code is `USDC`, because matching accepts a `CODE:` prefix. Results can therefore include look-alike assets; always include the issuer when you need one token.
-- Matching ignores direction: `XLM/USDC` matches trades in both directions.
-- Pool-ID filtering (`--pool`) is not implemented yet and is listed in the [roadmap](#5-roadmap).
+- `XLM` or `native` is the native lumen.
+- `CODE:ISSUER` is a credit asset. Include the issuer: many accounts issue
+  tokens called `USDC`.
+- A bare code (`XLM/USDC`) matches any issuer of that code. Results can
+  therefore include look-alike assets; use `CODE:ISSUER` for an exact market.
+- The match ignores direction: `XLM/USDC` matches trades in both directions.
+
+There is no pool-ID filter (`--pool`) yet; see the roadmap below.
 
 ---
 
 ## 3. How trades are detected
 
-### 3.1 Classic path-payment trades
+### 3.1 Classic path payments
 
-`prism` inspects the claim atoms returned by these operations:
+`PathPaymentStrictSendResult.Success.Offers` and
+`PathPaymentStrictReceiveResult.Success.Offers` carry claim atoms
+(`ClaimAtomTypeOrderBook`, legacy `ClaimAtomTypeV0`, or
+`ClaimAtomTypeLiquidityPool`). `prism` emits one trade record per successful
+path-payment operation:
 
-- `PathPaymentStrictSendResult.Success.Offers`
-- `PathPaymentStrictReceiveResult.Success.Offers`
+- `assetIn` / `amountIn` come from the operation's send asset/amount (strict
+  receive sums the claim atoms' sold amounts).
+- `assetOut` / `amountOut` come from the executed result.
+- `maker` is the first order-book seller claim atom, when one is present.
+- `price` is `amountOut / amountIn` rounded to 8 decimals.
 
-For each successful path-payment operation it emits **one** record. `assetIn` and `assetOut` are the operation's send and destination assets. `amountIn` is the send amount for strict send, or the sum of the claim atoms' `AmountSold` for strict receive. `amountOut` is the final amount received. `seller`/`maker` is the first order-book claim atom's seller when there is one. `price` is `amountOut / amountIn`, formatted as a decimal string with 8 decimal places.
+A path payment can cross several markets internally, but prism currently
+aggregates it into one record per operation, not one per hop.
 
-Classic `ManageSellOffer`, `ManageBuyOffer`, and `CreatePassiveSellOffer` fills are not normalized into trade records today. A multi-hop path payment still produces one record for the operation, not one per hop.
+### 3.2 Soroban swap events
 
-### 3.2 AMM liquidity-pool trades
+Soroban AMMs do not produce claim atoms. `prism` recognizes contract events
+whose topics are:
 
-A path payment can include `ClaimAtomTypeLiquidityPool` claim atoms. `prism` includes their `AmountSold` in the strict-receive `amountIn` total, but it does not currently emit a separate `liquidity_pool` source, set `liquidity_pool_id`, or set the pool ID as `seller`. It also does not cross-check pool reserve changes in ledger metadata or emit reserve fields. These are roadmap items.
-
-### 3.3 Soroban swap events
-
-Soroban AMMs don't produce claim atoms. `prism` recognizes contract events whose topics are:
-
+```text
+["swap" | "swapped", <trader address>, <input asset address>, <output asset address>]
 ```
-["swap", <trader address>, <input asset>, <output asset>]
-```
 
-or the same shape with `"swapped"` as the event name. The event data must be a vector of two integers: input amount and output amount. The trader can be an account (`G...`) or contract (`C...`) address; the input and output assets are rendered as their address strings.
+and whose data is a two-element vector holding the input and output amounts.
+They become records with `protocol: "soroban"`, `trader` = trader,
+`assetIn` = input asset, `assetOut` = output asset. The emitting contract ID is
+not copied into the trade payload today.
 
-They become records with `protocol: "soroban"`, `operation: "swap"`, `trader` and `taker` set to the trader, `assetIn`/`amountIn` set to the input asset and amount, and `assetOut`/`amountOut` set to the output asset and amount. Contract event schemas are application-defined, so unrecognized layouts are ignored.
-
-**Amounts stay in raw token units.** `prism` doesn't look up each contract's `decimals()`, so a 7-decimal SAC token shows `1000000000` for 100 units. Scale them yourself (see the recipes below). The emitting contract ID and a liquidity pool ID are not stored in the record.
+**Amounts stay in raw token units.** `prism` does not look up each contract's
+`decimals()`, so a 7-decimal SAC token shows `1000000000` for 100 units. Scale
+them yourself (see the recipes below).
 
 ---
 
 ## 4. jq recipes
 
-Soroban swaps only:
+Only Soroban trades:
 
 ```bash
 prism trades --json | jq -c 'select(.protocol=="soroban")'
 ```
 
-Decimal price from the string:
+Decimal price from the string price:
 
 ```bash
-prism trades --pair XLM/USDC --json | jq -r '"\(.ledger) \(.price|tonumber)"'
+prism trades --pair XLM/USDC --json | jq -r '"\(.ledger) \(.price)"'
 ```
 
 Scale a 7-decimal Soroban token's raw amounts:
@@ -143,7 +150,7 @@ prism trades --json | jq -c 'select(.protocol=="soroban")
   | .amountIn = ((.amountIn|tonumber) / 1e7) | .amountOut = ((.amountOut|tonumber) / 1e7)'
 ```
 
-Large trades only (more than 10,000 XLM sold):
+Large trades only (more than 10,000 XLM sent):
 
 ```bash
 prism trades --pair XLM/USDC --json --follow | jq -c 'select(.assetIn=="XLM" and (.amountIn|tonumber) > 10000)'
@@ -153,21 +160,20 @@ prism trades --pair XLM/USDC --json --follow | jq -c 'select(.assetIn=="XLM" and
 
 ## 5. Roadmap
 
-- Normalize liquidity-pool claim atoms into their own source with `liquidity_pool_id`
-- Pool-ID filter (`--pool <id>`)
-- Reserve-delta validation and reserve fields for AMM trades
-- Offer-book fills from `ManageSellOffer`, `ManageBuyOffer`, and `CreatePassiveSellOffer`
-- Per-hop trade records for multi-hop path payments
-- Decimal scaling for Soroban amounts via each token contract's `decimals()`
-- Recording the emitting contract ID for Soroban swaps
-- OHLC / candle aggregation
+- Emit one trade record per order-book or liquidity-pool claim atom, with
+  seller/pool fields and a `liquidity_pool_id`.
+- Reserve-delta validation for liquidity-pool claim atoms.
+- Pool-ID filter (`--pool`).
+- Decimal scaling for Soroban amounts via each token contract's `decimals()`.
+- OHLC / candle aggregation.
 
-Unimplemented items are also tracked in [docs/roadmap.md](docs/roadmap.md).
+See [docs/roadmap.md](docs/roadmap.md) for the project-wide roadmap.
 
 ---
 
 ## 6. Documentation
 
+- [Protocol Compatibility Guide (Protocol 23+, meta versions and IDs)](docs/reference/protocol_compatibility.md)
 - [CLI Command Reference](docs/cli/command_reference.md)
 - [Configuration Options](docs/cli/config_options.md)
 - [Architecture Overview](docs/architecture.md)

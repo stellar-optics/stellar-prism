@@ -115,7 +115,7 @@ prism transactions \
   --kafka-partition-by tx
 ```
 
-Use `--ha-lease-file /shared/nfs/prism.lock` for active-passive failover across two `prism` instances without duplicating downstream Kafka messages.
+Use `--ha-lease-file /shared/nfs/prism.lock` for active-passive failover across two `prism` instances without duplicating downstream Kafka messages. For the full HA deployment hardening checklist (TLS, secret handling, file modes, NetworkPolicy), see [the security hardening guide](../security/hardening.md).
 
 ### 3. Replacing `/payments` Listeners
 

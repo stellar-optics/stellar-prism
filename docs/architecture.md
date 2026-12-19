@@ -716,6 +716,10 @@ A standby is alive but not ready: it is waiting for the lease, not serving.
 The health monitor is told about the change through the election's `OnChange`
 callback, so `/healthz` keeps answering 200 while `/readyz` answers 503.
 
+For hardening an HA deployment (listeners, TLS, secrets, file modes, systemd
+and Kubernetes examples), see
+[docs/security/hardening.md](security/hardening.md).
+
 ## Liveness and readiness probes (`pkg/stream/health.go`)
 
 `--health-port` serves the three endpoints a container orchestrator asks
@@ -812,6 +816,21 @@ diagnosable after the fact rather than only while it is failing.
 `internal/cli/telemetry.go` owns the flag lifecycle. The provider is flushed
 and shut down on the way out with a five-second bound, so an unreachable
 collector cannot hold a finished command open.
+
+### Push metrics (`--otel-metrics`)
+
+The same `--otel-endpoint` also enables OTLP/HTTP metrics by default;
+`--otel-metrics=false` keeps traces only. `pkg/sink/telemetry.go` publishes the
+operational instruments the Prometheus sink exposes (records, events, errors,
+gaps, retries, processed count, ledger latency, ledger lag, RPC latency, queue
+depth and highest ledger sequence) with OTel names, units and attributes. The
+CLI wires the tailer's `OnProgress`, `OnFetchLatency`, `OnRetry` and `OnGap`
+hooks into the adapter, so `pkg/stream` keeps no metric-exporter dependency.
+Traces and metrics share one resource carrying `service.name=prism`,
+`service.version` and `network` (`NewTelemetryResource`).
+
+Metadata-version behaviour across Protocol 23+ is documented in
+[reference/protocol_compatibility.md](reference/protocol_compatibility.md).
 
 ## Graceful drain (`Tailer.Drain`)
 

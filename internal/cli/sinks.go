@@ -110,6 +110,7 @@ type sinkFlags struct {
 	alertPagerDutyRoutingKey string
 	alertPagerDutyEndpoint   string
 	metrics                  *sink.Prometheus
+	otelMetrics              *sink.OTelMetrics
 	constructedSinks         []io.Closer
 }
 
@@ -482,6 +483,9 @@ func (s *sinkFlags) addTo(base stream.Sink, decode bool, onAsyncError func(error
 		if s.metrics != nil {
 			s.metrics.RecordError("sink")
 		}
+		if s.otelMetrics != nil {
+			s.otelMetrics.RecordError("sink")
+		}
 		if onAsyncError != nil {
 			onAsyncError(err)
 		}
@@ -669,6 +673,11 @@ func (s *sinkFlags) addTo(base stream.Sink, decode bool, onAsyncError func(error
 			User:      s.clickhouseUser,
 			Password:  s.clickhousePassword,
 			BatchSize: s.clickhouseBatchSize,
+			OnDrop: func(kind stream.Kind) {
+				if s.metrics != nil {
+					s.metrics.RecordDropped(string(kind))
+				}
+			},
 		})
 		if chErr != nil {
 			return nil, chErr

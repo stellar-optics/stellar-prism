@@ -114,6 +114,7 @@ prism storage [flags]
   -h, --help                                      help for storage
       --json                                      emit NDJSON, one record per line
       --kafka-brokers strings                     Kafka broker addresses (comma-separated); requires --kafka-topic
+      --kafka-headers                             attach prism-* metadata headers to Kafka messages (default true)
       --kafka-partition-by string                 Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID (default "contract")
       --kafka-topic string                        publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers
       --key strings                               contract data storage key to include, as a base64 XDR ScVal; repeatable (AAAAFA== is the instance key)
@@ -190,6 +191,7 @@ prism storage [flags]
       --sink-syslog string                        alias for --syslog-address
       --sink-zmq string                           deprecated alias for --sink-zmq-pub
       --sink-zmq-pub string                       bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc)
+      --skip-unknown-meta                         skip transactions whose result meta uses an unknown future TransactionMeta version instead of failing
       --state-file string                         record cursor metadata in this file, so a later run can resume from it
       --state-kms-key-id string                   the key to use in the key management service (an ARN for AWS, a resource name for GCP)
       --state-kms-provider string                 encrypt the state file with a key management service: "aws" or "gcp"
@@ -240,7 +242,8 @@ prism storage [flags]
       --insecure-skip-network-check   skip RPC network passphrase validation
       --metrics-port int              serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence)
       --network string                expected Stellar network: testnet, mainnet, futurenet, or standalone (default "testnet")
-      --otel-endpoint string          OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing)
+      --otel-endpoint string          OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry)
+      --otel-metrics                  export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set (default true)
       --otel-sample-rate float        fraction of traces to sample, between 0 and 1 (default 1)
       --pprof-port int                serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables)
       --rpc-max-lag uint32            maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing (default 10)

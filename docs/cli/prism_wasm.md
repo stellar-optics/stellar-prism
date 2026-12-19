@@ -114,6 +114,7 @@ prism wasm [flags]
       --include-failed                            include uploads and creations from failed transactions
       --json                                      emit NDJSON, one record per line
       --kafka-brokers strings                     Kafka broker addresses (comma-separated); requires --kafka-topic
+      --kafka-headers                             attach prism-* metadata headers to Kafka messages (default true)
       --kafka-partition-by string                 Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID (default "contract")
       --kafka-topic string                        publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers
       --kms-key-id string                         alias for --state-kms-key-id: the key to use in the key management service
@@ -237,7 +238,8 @@ prism wasm [flags]
       --insecure-skip-network-check   skip RPC network passphrase validation
       --metrics-port int              serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence)
       --network string                expected Stellar network: testnet, mainnet, futurenet, or standalone (default "testnet")
-      --otel-endpoint string          OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing)
+      --otel-endpoint string          OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry)
+      --otel-metrics                  export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set (default true)
       --otel-sample-rate float        fraction of traces to sample, between 0 and 1 (default 1)
       --pprof-port int                serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables)
       --rpc-max-lag uint32            maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing (default 10)

@@ -917,3 +917,26 @@ func TestExtractEventsDoubleCall(t *testing.T) {
 	// Run under race detector to verify no data races
 	t.Parallel()
 }
+
+func v4ContractEvent(symbol string) xdr.ContractEvent {
+	sym := xdr.ScSymbol(symbol)
+	data := xdr.Int64(1)
+	contractID := xdr.ContractId{0x2a}
+	return xdr.ContractEvent{
+		Ext:        xdr.ExtensionPoint{V: 0},
+		ContractId: &contractID,
+		Type:       xdr.ContractEventTypeContract,
+		Body: xdr.ContractEventBody{
+			V: 0,
+			V0: &xdr.ContractEventV0{
+				Topics: []xdr.ScVal{{Type: xdr.ScValTypeScvSymbol, Sym: &sym}},
+				Data:   xdr.ScVal{Type: xdr.ScValTypeScvI64, I64: &data},
+			},
+		},
+	}
+}
+
+type idCollector struct{ ids []string }
+
+func (c *idCollector) Emit(r Record) error { c.ids = append(c.ids, r.ID); return nil }
+func (c *idCollector) Flush() error        { return nil }

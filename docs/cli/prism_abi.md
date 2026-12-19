@@ -58,7 +58,8 @@ prism abi <contract-id> [flags]
       --insecure-skip-network-check   skip RPC network passphrase validation
       --metrics-port int              serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence)
       --network string                expected Stellar network: testnet, mainnet, futurenet, or standalone (default "testnet")
-      --otel-endpoint string          OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing)
+      --otel-endpoint string          OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry)
+      --otel-metrics                  export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set (default true)
       --otel-sample-rate float        fraction of traces to sample, between 0 and 1 (default 1)
       --pprof-port int                serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables)
       --rpc-max-lag uint32            maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing (default 10)
@@ -82,6 +83,7 @@ prism abi <contract-id> [flags]
 ### SEE ALSO
 
 * [prism](prism.md)	 - Tail, filter and decode live Stellar and Soroban data
+* [prism abi diff](prism_abi_diff.md)	 - Compare two contract ABIs and classify breaking changes
 * [prism abi encode](prism_abi_encode.md)	 - Encode human-readable arguments as base64 ScVals
 * [prism abi inspect](prism_abi_inspect.md)	 - Inspect a contract ABI as markdown or JSON
 

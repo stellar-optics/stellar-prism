@@ -14,7 +14,8 @@ Accepted by every command.
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
@@ -68,7 +69,8 @@ prism abi <contract-id> [flags]
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
@@ -103,6 +105,61 @@ prism abi <contract-id> [flags]
   prism abi CBGSB... --spec ./target/wasm32-unknown-unknown/release/c.wasm
 ```
 
+#### prism abi diff
+
+Resolve two contract specs, compare them, and report added, removed and
+changed functions, struct fields, union variants, enum variants, error codes
+and events. Each change is classified as compatible or breaking for consumers
+of prism's decoded output.
+
+Each side can be a contract ID (its current on-chain WASM), a WASM hash
+(64 hex characters), or a local .wasm / spec .json file. When a side needs
+RPC, the client is opened only for that lookup.
+
+Exit code 2 means at least one breaking change was found, so the command can
+gate CI.
+
+```text
+prism abi diff <old> <new> [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--json` | bool | — | emit the diff as JSON |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+
+```console
+prism abi diff ./old.wasm ./new.wasm
+  prism abi diff CBGSB... CBGSC...
+  prism abi diff <old-wasm-hash> <new-wasm-hash> --json
+```
+
 #### prism abi encode
 
 Encode --arg name=value pairs against a function's spec types and print
@@ -124,7 +181,8 @@ prism abi encode <contract-id> <function> [flags]
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
@@ -177,7 +235,8 @@ prism abi inspect <contract-id> [flags]
 | `--json` | bool | — | emit the ABI inspection as JSON |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
@@ -296,6 +355,7 @@ prism aggregate [flags]
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
+| `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
@@ -312,7 +372,8 @@ prism aggregate [flags]
 | `--nats-jetstream` | bool | — | wait for JetStream publish acknowledgements |
 | `--nats-subject` | string | `stellar.events.{{.ContractID}}.{{.Topic0}}` | NATS subject template using .ContractID, .Topic0, .ID or .Ledger |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--output-file` | string | — | append records to this file instead of stdout |
 | `--page-size` | uint | `200` | how many records to request per RPC call |
@@ -479,7 +540,8 @@ prism audit [file|--] [flags]
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
@@ -542,7 +604,8 @@ prism audit-verify [file|--] [flags]
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--print-public-key` | bool | — | print the PEM public key the trail is signed with |
@@ -628,7 +691,8 @@ prism benchmark [flags]
 | `--nats-jetstream` | bool | — | wait for JetStream publish acknowledgements |
 | `--nats-subject` | string | `stellar.events.{{.ContractID}}.{{.Topic0}}` | NATS subject template using .ContractID, .Topic0, .ID or .Ledger |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--parquet-codec` | string | `snappy` | Parquet compression codec: snappy, zstd, gzip, or uncompressed |
 | `--parquet-dir` | string | — | alias for --sink-parquet-dir |
@@ -745,7 +809,8 @@ prism completion [bash|zsh|fish|powershell]
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
@@ -857,6 +922,7 @@ prism contracts [flags]
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
+| `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
@@ -873,7 +939,8 @@ prism contracts [flags]
 | `--nats-subject` | string | `stellar.events.{{.ContractID}}.{{.Topic0}}` | NATS subject template using .ContractID, .Topic0, .ID or .Ledger |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
 | `--network-passphrase` | string | `Test SDF Network ; September 2015` | network passphrase for contract ID derivation |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--output-file` | string | — | append records to this file instead of stdout |
 | `--page-size` | uint | `100` | how many records to request per RPC call |
@@ -1104,6 +1171,7 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
+| `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
@@ -1120,7 +1188,8 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--nats-jetstream` | bool | — | wait for JetStream publish acknowledgements |
 | `--nats-subject` | string | `stellar.events.{{.ContractID}}.{{.Topic0}}` | NATS subject template using .ContractID, .Topic0, .ID or .Ledger |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--output-file` | string | — | append records to this file instead of stdout |
 | `--page-size` | uint | `100` | how many records to request per RPC call |
@@ -1318,7 +1387,8 @@ prism dlq replay <file|dir> [flags]
 | `--nats-jetstream` | bool | — | wait for JetStream publish acknowledgements |
 | `--nats-subject` | string | `stellar.events.{{.ContractID}}.{{.Topic0}}` | NATS subject template using .ContractID, .Topic0, .ID or .Ledger |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--parquet-codec` | string | `snappy` | Parquet compression codec: snappy, zstd, gzip, or uncompressed |
 | `--parquet-dir` | string | — | alias for --sink-parquet-dir |
@@ -1425,7 +1495,8 @@ prism doctor [flags]
 | `--kafka-topic` | string | — | Kafka topic for sink connectivity |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pg-dsn` | string | — | alias for --timescale-dsn (also @/path/to/file or --pg-dsn-file) |
 | `--pg-dsn-file` | string | — | read the value of --pg-dsn from this file (keeps the secret off the command line) |
@@ -1579,6 +1650,7 @@ prism events [flags]
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
+| `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
@@ -1595,7 +1667,8 @@ prism events [flags]
 | `--nats-jetstream` | bool | — | wait for JetStream publish acknowledgements |
 | `--nats-subject` | string | `stellar.events.{{.ContractID}}.{{.Topic0}}` | NATS subject template using .ContractID, .Topic0, .ID or .Ledger |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--output-file` | string | — | append records to this file instead of stdout |
 | `--page-size` | uint | `200` | how many records to request per RPC call |
@@ -1838,6 +1911,7 @@ prism fee-stats [flags]
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
+| `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
@@ -1853,7 +1927,8 @@ prism fee-stats [flags]
 | `--nats-jetstream` | bool | — | wait for JetStream publish acknowledgements |
 | `--nats-subject` | string | `stellar.events.{{.ContractID}}.{{.Topic0}}` | NATS subject template using .ContractID, .Topic0, .ID or .Ledger |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--output-file` | string | — | append records to this file instead of stdout |
 | `--page-size` | uint | `50` | how many records to request per RPC call |
@@ -2000,7 +2075,8 @@ prism gendocs [man|markdown]
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
@@ -2057,7 +2133,8 @@ prism generate-types --contract CDLZF... --out ./events_gen.go [flags]
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--out` | string | — | output file path (required) |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
@@ -2112,7 +2189,8 @@ prism health [flags]
 | `--max-ledger-age` | duration | `1m0s` | treat the endpoint as unhealthy when its latest ledger is older than this |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
@@ -2234,6 +2312,7 @@ prism ledgers [flags]
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
+| `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
@@ -2249,7 +2328,8 @@ prism ledgers [flags]
 | `--nats-jetstream` | bool | — | wait for JetStream publish acknowledgements |
 | `--nats-subject` | string | `stellar.events.{{.ContractID}}.{{.Topic0}}` | NATS subject template using .ContractID, .Topic0, .ID or .Ledger |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--output-file` | string | — | append records to this file instead of stdout |
 | `--page-size` | uint | `50` | how many records to request per RPC call |
@@ -2458,6 +2538,7 @@ prism operations [flags]
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
+| `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
@@ -2473,7 +2554,8 @@ prism operations [flags]
 | `--nats-jetstream` | bool | — | wait for JetStream publish acknowledgements |
 | `--nats-subject` | string | `stellar.events.{{.ContractID}}.{{.Topic0}}` | NATS subject template using .ContractID, .Topic0, .ID or .Ledger |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--output-file` | string | — | append records to this file instead of stdout |
 | `--page-size` | uint | `100` | how many records to request per RPC call |
@@ -2602,8 +2684,16 @@ prism operations --type payment --type invoke_host_function --follow
 
 ### prism replay
 
-Download and parse historical ledger close metadata directly from Stellar
-history archive buckets (GZ/XDR files) offline, without contacting live RPC nodes.
+Download and parse a Stellar history archive directly, offline, without
+contacting live RPC nodes.
+
+History archives do not contain ledger close metadata. Each checkpoint's
+ledger-*.xdr.gz (LedgerHeaderHistoryEntry), transactions-*.xdr.gz
+(TransactionHistoryEntry) and results-*.xdr.gz
+(TransactionHistoryResultEntry) files are decoded as the types they
+actually contain and emitted as ledger and transaction records. For
+ledger close metadata (events, Soroban meta), use a SEP-54 datastore
+instead: prism events --datastore-url ...
 
 Historical records can be streamed to stdout or fanned out into any configured sink
 (Parquet, ClickHouse, PostgreSQL, Kafka, etc.).
@@ -2653,7 +2743,8 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--nats-jetstream` | bool | — | wait for JetStream publish acknowledgements |
 | `--nats-subject` | string | `stellar.events.{{.ContractID}}.{{.Topic0}}` | NATS subject template using .ContractID, .Topic0, .ID or .Ledger |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--parquet-codec` | string | `snappy` | Parquet compression codec: snappy, zstd, gzip, or uncompressed |
 | `--parquet-dir` | string | — | alias for --sink-parquet-dir |
@@ -2766,7 +2857,8 @@ prism rewind [flags]
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
@@ -2879,6 +2971,7 @@ prism serve [flags]
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
+| `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
@@ -2896,7 +2989,8 @@ prism serve [flags]
 | `--nats-jetstream` | bool | — | wait for JetStream publish acknowledgements |
 | `--nats-subject` | string | `stellar.events.{{.ContractID}}.{{.Topic0}}` | NATS subject template using .ContractID, .Topic0, .ID or .Ledger |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--output-file` | string | — | append records to this file instead of stdout |
 | `--page-size` | uint | `200` | how many records to request per RPC call |
@@ -3109,6 +3203,7 @@ prism simulate [flags]
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
+| `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
@@ -3124,7 +3219,8 @@ prism simulate [flags]
 | `--nats-jetstream` | bool | — | wait for JetStream publish acknowledgements |
 | `--nats-subject` | string | `stellar.events.{{.ContractID}}.{{.Topic0}}` | NATS subject template using .ContractID, .Topic0, .ID or .Ledger |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--output-file` | string | — | append records to this file instead of stdout |
 | `--page-size` | uint | `1` | how many records to request per RPC call |
@@ -3346,6 +3442,7 @@ prism storage [flags]
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
+| `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--key` | stringSlice | — | contract data storage key to include, as a base64 XDR ScVal; repeatable (AAAAFA== is the instance key) |
@@ -3362,7 +3459,8 @@ prism storage [flags]
 | `--nats-jetstream` | bool | — | wait for JetStream publish acknowledgements |
 | `--nats-subject` | string | `stellar.events.{{.ContractID}}.{{.Topic0}}` | NATS subject template using .ContractID, .Topic0, .ID or .Ledger |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--output-file` | string | — | append records to this file instead of stdout |
 | `--page-size` | uint | `100` | how many records to request per RPC call |
@@ -3434,6 +3532,7 @@ prism storage [flags]
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
+| `--skip-unknown-meta` | bool | — | skip transactions whose result meta uses an unknown future TransactionMeta version instead of failing |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
@@ -3524,6 +3623,7 @@ prism trades [flags]
 | `--amqp-url` | string | — | AMQP 0-9-1 broker URL, e.g. amqp://guest:guest@localhost:5672/; requires --amqp-queue (default $PRISM_AMQP_URL; credentials can come from @/path/to/file or --amqp-url-file) |
 | `--amqp-url-file` | string | — | read the value of --amqp-url from this file (keeps the secret off the command line) |
 | `--archive-url` | string | — | base URL or filesystem path of the Stellar History Archive used by --gap-strategy archive |
+| `--asset-pair` | string | — | alias for --pair |
 | `--backfill-workers` | int | `1` | fetch historical pages concurrently with this many workers when --from is set (1 means sequential) |
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
@@ -3577,6 +3677,7 @@ prism trades [flags]
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
+| `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
@@ -3592,7 +3693,8 @@ prism trades [flags]
 | `--nats-jetstream` | bool | — | wait for JetStream publish acknowledgements |
 | `--nats-subject` | string | `stellar.events.{{.ContractID}}.{{.Topic0}}` | NATS subject template using .ContractID, .Topic0, .ID or .Ledger |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--output-file` | string | — | append records to this file instead of stdout |
 | `--page-size` | uint | `100` | how many records to request per RPC call |
@@ -3821,6 +3923,7 @@ prism transactions [flags]
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
+| `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
@@ -3837,7 +3940,8 @@ prism transactions [flags]
 | `--nats-jetstream` | bool | — | wait for JetStream publish acknowledgements |
 | `--nats-subject` | string | `stellar.events.{{.ContractID}}.{{.Topic0}}` | NATS subject template using .ContractID, .Topic0, .ID or .Ledger |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--output-file` | string | — | append records to this file instead of stdout |
 | `--page-size` | uint | `100` | how many records to request per RPC call |
@@ -3997,7 +4101,8 @@ prism tx <hash> [flags]
 | `--json` | bool | — | emit the summary as JSON |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
@@ -4042,7 +4147,8 @@ prism version [flags]
 | `--json` | bool | — | print build metadata as JSON |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
@@ -4156,6 +4262,7 @@ prism wasm [flags]
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
+| `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
@@ -4172,7 +4279,8 @@ prism wasm [flags]
 | `--nats-subject` | string | `stellar.events.{{.ContractID}}.{{.Topic0}}` | NATS subject template using .ContractID, .Topic0, .ID or .Ledger |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
 | `--network-passphrase` | string | `Test SDF Network ; September 2015` | network passphrase used to derive contract IDs |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--output-file` | string | — | append records to this file instead of stdout |
 | `--page-size` | uint | `100` | how many records to request per RPC call |
@@ -4330,7 +4438,8 @@ prism wasm disasm <contract-id> [flags]
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
@@ -4376,7 +4485,8 @@ prism wasm dump <contract-id> [flags]
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
-| `--otel-endpoint` | string | — | OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing) |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--output` | string | — | file to write the verified bytecode to (required) |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
