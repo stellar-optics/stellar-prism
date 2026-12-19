@@ -181,6 +181,7 @@ prism trades --pair XLM/USDC --json --follow | jq -c 'select(.sold_asset=="nativ
 - [Performance Tuning and Profiling](docs/performance/tuning_and_profiling.md)
 - [KMS and State File Encryption](docs/security/kms_and_state_encryption.md)
 - [Authoring Custom Sinks](docs/contributing/authoring_custom_sinks.md)
+- [Streaming and Indexing Glossary](docs/reference/glossary.md)
 
 ---
 

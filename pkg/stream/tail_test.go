@@ -1099,3 +1099,48 @@ func TestTailProgressReorderBufferCountsAsUndelivered(t *testing.T) {
 		t.Errorf("page 2 progress = %+v (lag=%d), want CurrentLedger=100 LastEmittedLedger=100 Lag=1", updates[1], updates[1].Lag())
 	}
 }
+
+func TestTailArchiveRecoveryBackfillsThenResumesLiveRPC(t *testing.T) {
+	t.Parallel()
+
+	events := fakerpc.MakeEvents(1000, 30)
+	srv := fakerpc.NewServer(events,
+		fakerpc.WithPageLimit(5),
+		fakerpc.WithScript(map[int]fakerpc.Behaviour{
+			1: {OldestLedger: 1010},
+		}),
+	)
+	src, err := stream.NewEventSource(srv, stream.EventQuery{StartLedger: 1000, PageLimit: 5})
+	if err != nil {
+		t.Fatalf("NewEventSource() error = %v", err)
+	}
+
+	archiveDir := t.TempDir()
+	writeArchiveCheckpoint(t, archiveDir, 1023, []uint32{1005, 1006, 1007, 1008, 1009})
+	archive := stream.NewArchiveGapRecoveryProvider(archiveDir)
+
+	sink := &collector{}
+	var gaps []stream.GapEvent
+	tl := stream.NewTailer(src, sink, stream.Options{
+		Clock:       newFakeClock(),
+		GapStrategy: stream.GapArchive,
+		GapArchive:  archive,
+		OnGap:       func(event stream.GapEvent) { gaps = append(gaps, event) },
+	})
+	if err := tl.Run(context.Background()); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+
+	archiveIDs := []string{archiveLedgerRecordID(1005), archiveLedgerRecordID(1006), archiveLedgerRecordID(1007), archiveLedgerRecordID(1008), archiveLedgerRecordID(1009)}
+	want := append(idsOf(events[:5]), archiveIDs...)
+	want = append(want, idsOf(events[10:])...)
+	assertStreamInvariants(t, sink.ids, want)
+
+	stats := tl.Stats()
+	if stats.Gaps != 1 || stats.Recovered != 1 || stats.Backfilled != 5 {
+		t.Fatalf("Stats() = %+v, want 1 gap, 1 recovery, 5 backfilled", stats)
+	}
+	if len(gaps) != 1 || !gaps[0].Recovered || gaps[0].Backfilled != 5 {
+		t.Fatalf("OnGap events = %+v, want one recovery with 5 backfilled records", gaps)
+	}
+}
