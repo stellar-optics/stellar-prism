@@ -23,7 +23,7 @@ func TestProtocolCompatSorobanEventsFromMetaV3AndV4(t *testing.T) {
 			SorobanMeta: &xdr.SorobanTransactionMeta{Events: []xdr.ContractEvent{event}},
 		},
 	}
-	if got := sorobanContractEvents(&v3); len(got) != 1 {
+	if got := collectMetaEvents(v3); len(got) != 1 {
 		t.Errorf("V3 soroban events = %d, want 1", len(got))
 	}
 	v4 := xdr.TransactionMeta{
@@ -35,7 +35,7 @@ func TestProtocolCompatSorobanEventsFromMetaV3AndV4(t *testing.T) {
 			},
 		},
 	}
-	if got := sorobanContractEvents(&v4); len(got) != 2 {
+	if got := collectMetaEvents(v4); len(got) != 2 {
 		t.Errorf("V4 soroban events = %d, want 2", len(got))
 	}
 }

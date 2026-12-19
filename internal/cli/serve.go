@@ -45,7 +45,7 @@ func newServeCmd(g *globalFlags, stdout, stderr io.Writer) *cobra.Command {
 	run := cmd.RunE
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		if g.serveSSE == "" && g.serveWS == "" && g.serveGRPC == "" {
-			return fmt.Errorf("serve requires --sse, --ws or --serve-grpc")
+			return fmt.Errorf("serve requires --serve-sse, --serve-ws or --serve-grpc")
 		}
 		return superviseServe(cmd.Context(), maxRestarts, stderr, func() error {
 			return run(cmd, args)
@@ -165,12 +165,12 @@ func startBroadcasts(ctx context.Context, g *globalFlags, out stream.Sink, stder
 	}
 	var endpoints []endpoint
 	if g.serveSSE != "" {
-		s := sink.NewSSE()
+		s := sink.NewSseServerSink()
 		s.SetAuth(authToken, g.onAuthReject)
 		endpoints = append(endpoints, endpoint{g.serveSSE, s, s, s.Close})
 	}
 	if g.serveWS != "" {
-		s := sink.NewWebSocket()
+		s := sink.NewWebSocketServerSink()
 		s.SetAuth(authToken, g.onAuthReject)
 		endpoints = append(endpoints, endpoint{g.serveWS, s, s, s.Close})
 	}

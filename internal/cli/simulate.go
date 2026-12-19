@@ -53,6 +53,6 @@ requirements and diagnostic events. Simulation failures are included verbatim.`,
 	sf.register(cmd, 1)
 	cmd.Flags().StringVar(&envelope, "tx-envelope", "", "base64 TransactionEnvelope to simulate")
 	cmd.Flags().StringVar(&envelope, "envelope", "", "alias for --tx-envelope")
-	registerFlagCompletion(cmd, "gap-strategy", string(stream.GapFail), string(stream.GapResume))
+	registerFlagCompletion(cmd, "gap-strategy", string(stream.GapFail), string(stream.GapResume), string(stream.GapArchive))
 	return cmd
 }
