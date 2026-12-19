@@ -166,7 +166,7 @@ type Event struct {
 	// available. RPC getEvents currently omits this trace and leaves it zero.
 	CallDepth int
 	// ParentContractID identifies the immediate caller when known.
-	ParentContractID string
+	ParentContractID string `json:"parentContract,omitempty"`
 	// InvocationPath lists the contract IDs from the root invocation to the
 	// contract that emitted this event, when known.
 	InvocationPath []string

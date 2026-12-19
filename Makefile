@@ -18,7 +18,7 @@ bench:
 	go test -run '^$' -bench 'FiftyThousandEvents' -benchmem ./pkg/stream
 
 lint:
-	golangci-lint run
+	go tool golangci-lint run ./...
 
 fmt:
 	go fmt ./...

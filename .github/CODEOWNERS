@@ -1,0 +1,14 @@
+# Default owners for the repository.
+* @stellar-optics/maintainers
+
+# Streaming core, RPC adapter and public API.
+/pkg/ @stellar-optics/maintainers
+/internal/ @stellar-optics/maintainers
+/cmd/ @stellar-optics/maintainers
+
+# Build, CI and repository policy.
+/.github/ @stellar-optics/maintainers
+/go.mod @stellar-optics/maintainers
+/go.sum @stellar-optics/maintainers
+/Makefile @stellar-optics/maintainers
+/.golangci.yml @stellar-optics/maintainers
