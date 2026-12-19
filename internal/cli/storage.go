@@ -10,12 +10,13 @@ import (
 
 func newStorageCmd(g *globalFlags, stdout, stderr io.Writer) *cobra.Command {
 	var (
-		sf          streamFlags
-		contractIDs []string
-		changeTypes []string
-		entryTypes  []string
-		keys        []string
-		ttlWarning  ttlWarningFlags
+		sf              streamFlags
+		contractIDs     []string
+		changeTypes     []string
+		entryTypes      []string
+		keys            []string
+		skipUnknownMeta bool
+		ttlWarning      ttlWarningFlags
 	)
 
 	cmd := &cobra.Command{
@@ -59,10 +60,11 @@ start the next run where the last one stopped.`,
 				return err
 			}
 			baseQuery := stream.StorageChangeQuery{
-				ContractIDs: contractIDs,
-				ChangeTypes: changeTypes,
-				EntryTypes:  entryTypes,
-				Keys:        keys,
+				ContractIDs:     contractIDs,
+				ChangeTypes:     changeTypes,
+				EntryTypes:      entryTypes,
+				Keys:            keys,
+				SkipUnknownMeta: skipUnknownMeta,
 			}
 			if err := ttlWarning.apply(cmd, &baseQuery); err != nil {
 				return err
@@ -98,6 +100,8 @@ start the next run where the last one stopped.`,
 		"entry type to include: contract_data, contract_code or ttl (default: all)")
 	cmd.Flags().StringSliceVar(&keys, "key", nil,
 		"contract data storage key to include, as a base64 XDR ScVal; repeatable (AAAAFA== is the instance key)")
+	cmd.Flags().BoolVar(&skipUnknownMeta, "skip-unknown-meta", false,
+		"skip transactions whose result meta uses an unknown future TransactionMeta version instead of failing")
 	registerTTLWarningFlags(cmd, &ttlWarning)
 	sf.register(cmd, stream.DefaultStorageChangePageLimit)
 

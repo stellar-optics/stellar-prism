@@ -1563,6 +1563,11 @@ func runStream(
 		sf.sinks.metricsAddr = fmt.Sprintf("127.0.0.1:%d", g.metricsPort)
 	}
 
+	// Publish OpenTelemetry metrics through the same hooks and sink seam as
+	// the Prometheus metrics sink. The adapter is a push-side mirror; it
+	// never changes what the output sink receives.
+	sf.sinks.otelMetrics = g.otelMetricsSink
+
 	var out stream.Sink
 	if sf.aggregate {
 		// Aggregation replaces per-event output with periodic window
@@ -1591,6 +1596,9 @@ func runStream(
 			return specErr
 		}
 		out = specOut
+	}
+	if g.otelMetricsSink != nil {
+		out = &otelMetricsSinkWrapper{Sink: out, metrics: g.otelMetricsSink}
 	}
 	alertEngine, alertErr := sf.sinks.buildAlertEngine(func(deliveryErr error) {
 		if sf.sinks.metrics != nil {
@@ -1781,6 +1789,7 @@ func runStream(
 	// or a footer refresh must show the lag of the newest poll even when that
 	// poll emitted nothing.
 	metrics := sf.sinks.metrics
+	otelMetrics := g.otelMetricsSink
 	if metrics != nil {
 		metrics.SetBuildInfo(currentBuildInfo())
 	}
@@ -1803,12 +1812,47 @@ func runStream(
 				}
 			}
 		}
+		if otelMetrics != nil {
+			otelMetrics.SetLedgerLag(int64(progress.Lag()))
+			if queueReporter != nil {
+				otelMetrics.SetQueueDepth(int64(queueReporter.QueueDepth()))
+			}
+		}
+	}
+	onFetchLatency := opts.OnFetchLatency
+	if metrics != nil || otelMetrics != nil {
+		opts.OnFetchLatency = func(d time.Duration) {
+			if onFetchLatency != nil {
+				onFetchLatency(d)
+			}
+			if metrics != nil {
+				metrics.ObserveRPCLatency(d)
+			}
+			if otelMetrics != nil {
+				otelMetrics.ObserveRPCLatency(d)
+			}
+		}
+	}
+	if otelMetrics != nil {
+		onRetry := opts.OnRetry
+		opts.OnRetry = func(attempt int, delay time.Duration, retryErr error) {
+			otelMetrics.RecordRetry()
+			if onRetry != nil {
+				onRetry(attempt, delay, retryErr)
+			}
+		}
+		onGap := opts.OnGap
+		opts.OnGap = func(event stream.GapEvent) {
+			otelMetrics.RecordGap()
+			if onGap != nil {
+				onGap(event)
+			}
+		}
 	}
 	if metrics != nil {
 		if rpcInfo != nil {
 			metrics.SetRPCInfo(rpcInfo.RPCVersion, rpcInfo.CaptiveCoreVersion, rpcInfo.ProtocolVersion)
 		}
-		opts.OnFetchLatency = metrics.ObserveRPCLatency
 	}
 
 	// The lease makes this instance the leader or a standby. Only the leader

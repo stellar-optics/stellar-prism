@@ -75,6 +75,84 @@ func TestNewOTLPTraceExporterAcceptsEndpointForms(t *testing.T) {
 	}
 }
 
+func TestNewOTLPMetricExporterAcceptsEndpointForms(t *testing.T) {
+	endpoints := []string{
+		"localhost:4318",
+		"http://localhost:4318",
+		"http://localhost:4318/v1/traces",
+		"http://localhost:4318/v1/metrics",
+		"https://collector.example/custom/path?tenant=prism",
+	}
+	for _, endpoint := range endpoints {
+		t.Run(endpoint, func(t *testing.T) {
+			exporter, err := newOTLPMetricExporter(context.Background(), endpoint)
+			if err != nil {
+				t.Fatalf("newOTLPMetricExporter(%q) error = %v", endpoint, err)
+			}
+			_ = exporter.Shutdown(context.Background())
+		})
+	}
+}
+
+// TestParseOTLPEndpointDerivesMetricsPath checks one --otel-endpoint can serve
+// both signals: a /v1/traces path is rewritten for metrics, a base URL gets the
+// metrics default, and a bare host:port uses plaintext HTTP.
+func TestParseOTLPEndpointDerivesMetricsPath(t *testing.T) {
+	tests := []struct {
+		endpoint string
+		metrics  bool
+		host     string
+		path     string
+		insecure bool
+	}{
+		{endpoint: "localhost:4318", metrics: false, host: "localhost:4318", path: "/v1/traces", insecure: true},
+		{endpoint: "localhost:4318", metrics: true, host: "localhost:4318", path: "/v1/metrics", insecure: true},
+		{endpoint: "http://localhost:4318", metrics: true, host: "localhost:4318", path: "/v1/metrics", insecure: true},
+		{endpoint: "http://localhost:4318/v1/traces", metrics: true, host: "localhost:4318", path: "/v1/metrics", insecure: true},
+		{endpoint: "https://collector.example/v1/metrics", metrics: true, host: "collector.example", path: "/v1/metrics", insecure: false},
+	}
+	for _, tc := range tests {
+		defaultPath := defaultOTLPPath
+		if tc.metrics {
+			defaultPath = defaultOTLPMetricsPath
+		}
+		got, err := parseOTLPEndpoint(tc.endpoint, defaultPath, tc.metrics)
+		if err != nil {
+			t.Fatalf("parseOTLPEndpoint(%q) error = %v", tc.endpoint, err)
+		}
+		if got.host != tc.host || got.path != tc.path || got.insecure != tc.insecure {
+			t.Errorf("parseOTLPEndpoint(%q) = %+v, want host=%q path=%q insecure=%v",
+				tc.endpoint, got, tc.host, tc.path, tc.insecure)
+		}
+	}
+}
+
+// TestNewTelemetryResourceCarriesServiceIdentity covers the resource shared by
+// traces and metrics: service.name is prism, and version and network are
+// present when configured.
+func TestNewTelemetryResourceCarriesServiceIdentity(t *testing.T) {
+	res, err := NewTelemetryResource("v1.2.3", "standalone")
+	if err != nil {
+		t.Fatalf("NewTelemetryResource() error = %v", err)
+	}
+	attrs := make(map[string]string)
+	for _, kv := range res.Attributes() {
+		attrs[string(kv.Key)] = kv.Value.AsString()
+	}
+	for key, want := range map[string]string{
+		"service.name":    ServiceName,
+		"service.version": "v1.2.3",
+		"network":         "standalone",
+	} {
+		if got := attrs[key]; got != want {
+			t.Errorf("resource attribute %q = %q, want %q", key, got, want)
+		}
+	}
+	if ServiceName != "prism" {
+		t.Errorf("ServiceName = %q, want prism", ServiceName)
+	}
+}
+
 func TestRecordAttributesIdentifyTheRecord(t *testing.T) {
 	record := Record{
 		ID:       "00000000000000000042",
