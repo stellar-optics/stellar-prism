@@ -58,6 +58,7 @@ internal/cli/         cobra commands — thin wrappers over pkg/stream
   completion.go       bash/zsh/fish/powershell script generation
   config.go           Viper-based configuration file resolution (~/.config/prism/config.yaml, .prism.yaml)
   config_test.go      unit tests for config resolution
+  config_apply.go     fills unset flags from PRISM_* variables and config files (flag > env > file > default)
   abi_resolve.go      contract WASM lookup and embedded-spec parsing
   state.go            the cursor journal, the pruner, and the resume point
   runtime.go          the health server, the lease and the state key source
@@ -93,8 +94,9 @@ pkg/stream/
   clock.go            Clock and Backoff, both injectable
   topic_pattern.go    client-side topic matching over decoded text
   demux.go            per-contract fan-out, queues + one goroutine each
-  time_window.go      --since → approximate start ledger
-  backoff.go          AdaptivePoller for --adaptive follow waits
+  time_window.go      --since → approximate start ledger; SlidingWindowBuffer for --aggregate
+  watchlist.go        WatchlistFilter: hot-reloaded --watchlist contract set
+  backoff.go          AdaptivePoller, the --adaptive fallback before close times are known
   state_file.go       durable cursor: atomic, file-backed stream position
 pkg/sink/
   ndjson.go           NDJSON, one object per line
@@ -243,14 +245,19 @@ and `Stats.Gaps` / `Stats.Recovered` count it. `--max-gap-recoveries` bounds
 how many times a stream may skip ahead. A source without `Rewinder` cannot
 resume and fails exactly as it would under the default policy.
 
+The operator-facing side, covering diagnosing a gap, re-anchoring each kind
+of cursor store, backfilling from a longer-retention provider, and preventing
+lag from turning into a gap, is in
+[docs/troubleshooting/streaming_gaps_and_lag.md](troubleshooting/streaming_gaps_and_lag.md).
+
 ### Durable cursors (`--state-file`)
 
 Exactly-once across restarts would need a transaction spanning the sink and
 the cursor store, which a CLI writing to stdout cannot have. What prism can
 have is much better than nothing, and `--state-file <path>` turns it on: the
-stream position is persisted after **every successfully emitted record**, so
-a restart resumes where the previous run stopped and the restart window
-narrows from "the whole run" to "one interrupted record".
+stream position is persisted with **flush-aligned checkpoints**, so a restart
+resumes from the last position whose records were flushed to the sink and
+never from records still sitting in a buffer.
 
 The position is one small, versioned JSON document (see
 `pkg/stream/state_file.go`):
@@ -259,35 +266,76 @@ The position is one small, versioned JSON document (see
 {"version":1,"source":"events","ledger":3966820,"paging_token":"…","last_id":"…","updated_at":"2026-10-20T12:00:00Z"}
 ```
 
-Four rules carry the weight:
+Six rules carry the weight:
 
-**1. The file is written after the emit, never before.** It can therefore
-never run ahead of the stream: a crash between the two re-emits exactly the
-interrupted record on restart, and the restored high-water mark (`last_id`)
-suppresses anything the previous run already delivered.
+**1. The position is committed only after a successful flush.** Positions
+emitted since the last successful `Flush` (or `FlushContext`) are held in
+memory. A buffered sink — webhook batches, cloud chunks, Elasticsearch,
+ClickHouse, Kafka, Parquet, an async fanout — may still hold records after
+`Emit` returns, so writing the state file then would let a crash resume past
+records that were never delivered. The tailer flushes first and commits the
+position only when the flush returns nil. Unbuffered sinks whose `Emit` is
+already durable (stdout NDJSON and human output) opt into immediate
+checkpoints through the `ImmediateCheckpointer` interface.
 
-**2. Writes are atomic.** Each save writes a complete snapshot to a
-temporary file in the same directory, fsyncs it, and renames it over the
-destination, so a reader only ever sees a complete snapshot — the previous
-state or the new one, never a torn file. A crash before the rename reverts
-to the previous position, which can only re-emit, never skip: at-least-once
-holds unconditionally.
+**2. Checkpoints are coalesced at page boundaries and on a timer.** A
+flush-and-checkpoint runs at each fully emitted page boundary, and at most
+every `--checkpoint-interval` (default 5s) when no boundary arrives, so an
+idle or slowly advancing stream still commits. A graceful shutdown and
+drain also flush and persist the final position. A busy stream therefore
+writes the state file once per page/flush, not once per record.
 
-**3. The saved position wins, visibly.** On startup the tailer resumes from
+**3. The restored high-water mark keeps de-duplication across the restart.**
+`last_id` is reloaded into the tailer, so a server that replays the tail of
+the stream to a freshly restarted client — which the RPC docs warn to expect
+— is still suppressed, exactly as within a single run. A buffered sink that
+crashes before flushing resumes from the last flushed position and re-emits
+the buffered records, which is the at-least-once contract.
+
+**4. Writes are atomic.** Each save writes a complete snapshot to a
+temporary file in the same directory, fsyncs it, renames it over the
+destination, and fsyncs the parent directory, so a reader only ever sees a
+complete snapshot — the previous state or the new one, never a torn file —
+and the directory entry survives a power loss. A crash before the rename
+reverts to the previous position, which can only re-emit, never skip:
+at-least-once holds unconditionally.
+
+**5. The saved position wins, visibly.** On startup the tailer resumes from
 the stored paging token, and the CLI notes on stderr when that overrides an
 explicit `--from`. A state file written by a different stream is refused
 rather than misapplied, and a token the Source cannot interpret fails the
 run before any request is made.
 
-**4. The restored high-water mark keeps de-duplication across the restart.**
-`last_id` is reloaded into the tailer, so a server that replays the tail of
-the stream to a freshly restarted client — which the RPC docs warn to expect
-— is still suppressed, exactly as within a single run.
+**6. The same rule applies to cursor stores and HA handover.**
+`Options.Store` and the HA `LeaderResume` cursor are committed only after a
+successful flush too, so a standby taking over never starts past records
+that the previous leader only buffered.
 
 Persistence is synchronous and file-backed: no goroutines, no open
 descriptors between writes, nothing to clean up when the stream terminates
-or is interrupted. The cost is one small fsync per record, which is the
-price of the guarantee; a poll-only RPC keeps the record rate modest.
+or is interrupted. Coalescing reduces the cost from one small fsync per
+record to one per page/flush/checkpoint interval, which is what keeps a busy
+contract or backfill from being limited by the state file.
+
+### Write-ahead log (`--wal-dir`)
+
+When `--wal-dir <dir>` is set, `pkg/stream/wal.go` places an append-only
+write-ahead log (`pending.jsonl`) between the tailer and the sink to make
+in-flight pages durable across crashes:
+
+1. **Append a page, once.** For each ready page of records, `WAL.AppendBatch`
+   writes all records in the page to the open journal handle and performs a
+   single `fsync` per page (never per record).
+2. **Deliver, flush, commit.** After journaling, the tailer emits the page to
+   the sink, flushes the sink, and calls `WAL.Commit` (truncate + `fsync`) so
+   committed records cannot reappear after a subsequent crash.
+3. **Crash recovery and torn writes.** On restart, `Tailer.Run` calls
+   `WAL.Replay` before fetching new pages. Any uncommitted page is delivered
+   to the sink, flushed, and committed, advancing `lastID` so subsequent RPC
+   fetches suppress already-delivered records. If the process was killed
+   mid-write leaving a truncated final line, `Replay` logs a warning,
+   truncates the partial tail, and replays all preceding complete records;
+   corruption in the middle of the journal still fails fast.
 
 ### Backpressure
 
@@ -394,7 +442,10 @@ the output sink. The text it matches against is derived from the same lens
 envelope `--json` prints, so a pattern tuned against `--json` output works
 unchanged here — and filtering lives at the sink seam rather than inside the
 tailer, so the delivery guarantee and cursor mechanics are untouched by
-output shaping.
+output shaping. Exact and simple prefix segments are indexed together in a
+compiled Aho-Corasick matcher, while regular expressions and complex globs keep
+their existing regexp behavior. Client-side pattern sets are not constrained
+by the server-side topic-filter limit.
 
 ### Expression filter rules
 
@@ -404,12 +455,13 @@ The engine is stateless: compilation happens before the stream starts, and
 `Match` is a pure function of the record. That keeps the evaluator offline-
 first and trivially testable without a network or a process.
 
-Supported context fields are `value`, `topics`, `contract`, `type`, `tx`,
-`ledger`, `txIndex` and `opIndex`. `value` and `topics` are decoded from XDR
-through lens, so `value.amount`, `topics[0].symbol` and nested map fields are
-all reachable. Operators follow Go syntax: arithmetic (`+`, `-`, `*`, `/`, `%`),
-comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`), boolean logic (`&&`, `||`, `!`),
-indexing (`topics[0]`) and parentheses.
+Supported context fields are `value`, `topics` (or `topic`), `contract`,
+`type`, `tx`, `ledger`, `txIndex` and `opIndex`. `value` and topics are decoded
+from XDR through lens, so `value.amount`, `topics[0].symbol`, the shorthand
+`topic[0]`, and nested map fields are all reachable. Operators follow Go syntax:
+arithmetic (`+`, `-`, `*`, `/`, `%`), comparison (`==`, `!=`, `<`, `<=`, `>`,
+`>=`), boolean logic (`&&`, `||`, `!`), indexing and parentheses.
+`contains(container, value)` checks for a substring, list item or object key.
 
 The rule engine wraps one or more compiled `stream.ExpressionFilter` predicates.
 Each predicate is matched in order; a record that any rule rejects is dropped,
@@ -444,30 +496,53 @@ so a fanout run terminates with no leaked goroutines and a joined error.
 
 `--dedup-window N` wraps the event sink in `stream.DedupSink`, which
 suppresses a record whose fingerprint was already emitted within the last `N`
-keys. The window is a fixed-size ring (`dedup.go`): the oldest key is evicted
-when a new one arrives, so memory is bounded by count rather than by traffic
-or elapsed time, and a hot contract cannot grow it without bound. A zero
-window disables the wrapper entirely.
+keys. The default is 10,000; a zero window disables the wrapper entirely. The
+window is a fixed-size ring (`dedup.go`): the oldest key is evicted when a new
+one arrives, so memory is bounded by count rather than by traffic or elapsed
+time, and a hot contract cannot grow it without bound.
 
 The fingerprint prefers the server's event ID, because a re-poll after a
 reconnect replays the same ID while two genuinely distinct events can carry
 byte-identical topics and values. Records without an ID fall back to a
 content hash over the event locator and payload. De-duplication lives at the
 sink seam, like pattern filtering, so the cursor still advances across a
-suppressed record and the tailer's delivery guarantee is unchanged.
+suppressed record and the tailer's delivery guarantee is unchanged. An
+intentional rewind clears the cache so replayed records can be delivered again.
+
+For key/hash computation details, `--dedup-window` memory sizing formulas,
+and window selection guidelines, see
+[docs/architecture/deduplication_internals.md](architecture/deduplication_internals.md).
 
 ### Adaptive polling
 
-`--adaptive` replaces the fixed `--poll` wait with an `AdaptivePoller`
-(backoff.go) whose only signal is how many new ledgers closed during the last
-wait: at least one means the wait matched or beat the ledger cadence, so
-shorten; zero means mostly dead time, so lengthen. With no cadence parameter
-at all that rule converges on oscillating around the real close rate, tracking
-a network it is never told about — and the stretchy bounds (`--min-poll`-less
-defaults 1s..30s) keep the invariant: never faster than Min, never slower
-than Max. Jitter spreads each returned wait over its lower half so several
-prism instances do not poll in phase. The tuner is one number in one
-goroutine, so its tests run deterministically — no wall-clock flakiness.
+`--adaptive` replaces the fixed `--poll` wait with a ledger close estimator
+(`LedgerCloseEstimator` in tail.go). Stellar closes a ledger roughly every
+5s, but validator voting delays and load spikes stretch that to 8s or more
+for runs of ledgers, so the estimator keeps an exponential moving average of
+observed close intervals over the last ~10 ledgers (smoothing factor 2/11)
+and schedules each poll for when the next ledger should first be served:
+
+    sleep = (lastClose + emaInterval + margin) - now - estimatedRpcLatency
+
+clamped to 500ms..10s. `lastClose` is the server-reported
+`latestLedgerCloseTime` (carried on `Batch.LatestCloseTime` from getEvents,
+getLedgers and getTransactions) or, for sources without it, the time the
+advance was observed. `estimatedRpcLatency` is an EMA of fetch round trips.
+`margin` self-tunes for RPC ingestion lag and the one-second granularity of
+close times: it grows on each poll that arrives before its ledger and shrinks
+slowly on polls that find exactly one new ledger. An overdue ledger is retried
+from 500ms, doubling per consecutive empty poll up to one interval. In a
+simulated two hours of fluctuating 4-9s closes this cuts empty polls by about
+95% against the ledger-count poller (see
+`TestLedgerCloseEstimatorReducesEmptyPolls`).
+
+Until the head has advanced once there is no interval to predict from, so the
+`AdaptivePoller` (backoff.go) drives the wait: its only signal is how many new
+ledgers closed during the last wait, shortening when at least one did and
+lengthening on dead time within 1s..30s. It also remains the poller for
+sources that report no head ledger at all. Both run in the tailer's single
+goroutine and are tested deterministically against a fake clock.
+
 ### Parallel historical backfill
 
 `--backfill-workers N` (with an explicit `--from`) uses `Drainer` instead of
@@ -494,7 +569,8 @@ or returned as a `*GapError` under the default policy.
 The first non-cancellation error cancels every sibling; `Wait` blocks until
 all workers have returned and then cancels the shared context. A caller
 cancellation is a clean stop, not an error. `Drainer.Run` waits for every
-worker on every path, including sink failure and limit exhaustion, soa terminated backfill cannot leak goroutines or leave a worker writing to a
+worker on every path, including sink failure and limit exhaustion, so
+a terminated backfill cannot leak goroutines or leave a worker writing to a
 closed sink.
 
 The rewind watcher in `internal/cli/rewind.go` is the only other goroutine the
@@ -517,8 +593,9 @@ With more than one URL, `internal/cli` builds a `stream.Pool` instead of a
 single `rpc.Client`, so every command gains failover without knowing about it.
 
 - Calls are distributed **round-robin** across healthy endpoints.
-- A retryable failure marks the endpoint unhealthy and puts it in a cooldown
-  (default 30s); the same call is retried on the next endpoint.
+- A retryable failure marks the endpoint unhealthy and applies an exponential
+  cooldown (500ms initial, 30s cap, jittered); the same call is retried on the
+  next endpoint.
 - Permanent errors (`rpc.Permanent`) stop failover immediately — retrying a
   malformed cursor on another backend cannot help.
 - When **every** endpoint is cooling down, the one closest to recovery is
@@ -529,7 +606,9 @@ single `rpc.Client`, so every command gains failover without knowing about it.
   Pool never leaks a goroutine.
 
 Options: `WithHealthInterval` (0 disables the probe), `WithHealthTimeout`,
-`WithFailureCooldown`, `WithClientFactory` (tests inject fakes).
+`WithBackoff`, `WithFailureCooldown`, `WithClientFactory` (tests inject fakes).
+CLI tuning and rate-limit behavior are covered in
+[docs/guides/rpc_pooling_and_failover.md](guides/rpc_pooling_and_failover.md).
 
 ## Debug wire log (`--wire-log`)
 
@@ -693,6 +772,46 @@ nothing listening or running. `internal/cli.ProfilerFactory` is the seam: the
 binary supplies the real implementation, while tests use a fake to assert the
 flag wiring and cleanup without opening a socket.
 
+For reading profiles, the `sync.Pool` usage in the hot path and
+`GOGC`/`GOMEMLIMIT` guidance for containers, see
+[docs/performance/tuning_and_profiling.md](performance/tuning_and_profiling.md).
+
+## Distributed tracing (`--otel-endpoint`)
+
+`--otel-endpoint` exports OpenTelemetry traces over OTLP/HTTP, so a run can be
+followed through the polling loop, the filtering pipeline and each sink:
+
+```sh
+prism events --contract CBGSB... --follow \
+  --otel-endpoint http://localhost:4318/v1/traces \
+  --otel-sample-rate 1
+```
+
+The endpoint may be a full URL — Jaeger, Datadog, Honeycomb and other backends
+accept OTLP directly — or a bare `host:port`, which is treated as plaintext
+HTTP for a local collector. `--otel-sample-rate` keeps a fraction of traces
+between 0 and 1 and defaults to 1. An empty endpoint, the default, disables
+tracing: nothing is collected and no exporter is started.
+
+A trace mirrors the work the stream does:
+
+| Span | Parent | What it measures |
+| --- | --- | --- |
+| `poll_page` | the run | one RPC fetch and its response parsing |
+| `filter_event` | `poll_page` | topic and contract matching for one record |
+| `sink_write` | `poll_page` | one external sink write; a fanout emits one per destination |
+
+Spans carry the ledger sequence, the contract ID, the event type and the
+transaction hash, so a trace can be selected by the contract or transaction an
+operator cares about. A failed fetch or sink write is recorded as an exception
+with `Error` span status, which is what makes an intermittent destination
+diagnosable after the fact rather than only while it is failing.
+
+`pkg/stream/telemetry.go` owns provider setup and the record attributes;
+`internal/cli/telemetry.go` owns the flag lifecycle. The provider is flushed
+and shut down on the way out with a five-second bound, so an unreachable
+collector cannot hold a finished command open.
+
 ## Graceful drain (`Tailer.Drain`)
 
 On SIGTERM or Ctrl-C, prism stops scheduling new RPC calls and then gives
@@ -836,6 +955,10 @@ Passing more than one source is an error rather than a silently ignored flag:
 an operator who believes the file is encrypted with a passphrase must never
 end up with a file encrypted with something else.
 
+The operator guide, with KMS key setup, the exact AWS and GCP IAM
+permissions, key rotation and the tamper-detection model, is
+[docs/security/kms_and_state_encryption.md](security/kms_and_state_encryption.md).
+
 ## Derived transaction streams
 
 Soroban RPC has no dedicated endpoints for storage mutations or deployments.
@@ -848,8 +971,12 @@ guarantee apply unchanged.
 `StorageChangeSource` decodes `ResultMetaXDR` and emits one record per
 contract-related ledger entry mutation: `contract_data`, `contract_code` or
 `ttl`, with change type `created` / `updated` / `removed` / `restored`.
-Filters (`--contract`, `--change`, `--entry`) are validated up front so a
-typo fails immediately rather than streaming nothing.
+Filters (`--contract`, `--change`, `--entry`, `--key`) are validated up front
+so a typo fails immediately rather than streaming nothing. `--key` matches
+contract data by its storage key (a base64 XDR ScVal; `AAAAFA==` is the
+instance key). The record schema, durability types, state diffing and TTL
+projections are covered in
+[docs/guides/storage_change_streaming.md](guides/storage_change_streaming.md).
 
 ### WASM uploads and deployments (`prism wasm`)
 
@@ -1265,6 +1392,7 @@ path; the reported `events/op` makes the scale explicit, and the custom
 | `BenchmarkDedupSinkFiftyThousandEvents` | fingerprinting plus the bounded de-duplication ring |
 | `BenchmarkReorderBufferFiftyThousandEvents` | per-ledger sorting and release |
 | `BenchmarkEventKeyFiftyThousandEvents` | the de-duplication key itself |
+| `BenchmarkEventPipelineAllocations` | RPC event mapping, ID de-duplication and pooled page buffers |
 
 The benchmarks use a fixed in-memory source and no wall-clock waits, so they
 make no network calls and produce the same record IDs on every run. `TestStreamingFiftyThousandEvents`
@@ -1280,7 +1408,8 @@ On the reference CI machine the raw tailer path is well above the target
 (roughly 1.4M events/s in a normal build, ~370 bytes/event); the dedup path is
 roughly 0.7M events/s at ~423 bytes/event. These numbers are diagnostics, not
 contracts — the contract is the test's 50,000 events/s floor and allocation
-ceiling.
+ceiling. Current baseline tables and a `benchstat` workflow are in
+[docs/benchmarks.md](benchmarks.md).
 
 ## Relationship to stellar-xdr-lens
 
@@ -1325,11 +1454,24 @@ unions, enums, error enums and events. Function parameters and return types are
 rendered in Soroban type syntax, and `--function` plus repeated `--arg` decodes
 actual base64 `ScVal` values through lens against the named parameters.
 
+`prism abi inspect <contract-id>` uses the same resolver and prints the full
+interface as plain Markdown tables (including argument docstrings) or, with
+`--json`, as a structured object for editors and other tooling. Both views are
+ANSI-free and keep the on-chain declaration order.
+
 `getLedgerEntries` is an optional capability (`rpc.LedgerEntriesClient`), not
 part of the streaming `rpc.Client` interface. That keeps the core interface
 small and avoids forcing stream-only fakes to implement a method they never
 use. Only the `abi` command takes this path; every streaming command remains
 independent of it.
+
+Stellar Asset Contract events are the exception to spec lookup: their five
+built-in token actions (`transfer`, `mint`, `clawback`, `burn`, and
+`set_authorized`) have fixed topic shapes, so `pkg/stream.DecodeSAC` recognises
+them from the event XDR alone. Addresses, stroop amounts (with seven-decimal
+fixed-point formatting), optional SEP-11 asset labels and `to_muxed_id` are
+decoded without fetching WASM; the human sink adds a `[token]` badge and a
+short summary while raw XDR and the NDJSON schema stay unchanged.
 
 ## Completions and generated documentation
 
@@ -1384,6 +1526,12 @@ whatever is buffered there; the CLI closes the sink it built. Decode XDR through
 the rest of the family — and report an undecodable payload inline rather than
 returning an error, so one malformed value cannot kill a long-running tail.
 
+The tailer persists the cursor as soon as `Emit` returns nil, so a sink that
+buffers must bound its buffer and block when it is full rather than drop or
+queue without limit. The full guide, covering the lifecycle, backpressure and
+concurrency rules, and a complete Redis Streams sink with offline tests, is
+[docs/contributing/authoring_custom_sinks.md](contributing/authoring_custom_sinks.md).
+
 ### Built-in sinks
 
 Every streaming command accepts the same optional output flags. They are off
@@ -1415,7 +1563,7 @@ key), `X-Prism-Timestamp` (Unix seconds) and, when a secret is configured,
 trusting a payload. The secret comes from `--webhook-secret` or
 `PRISM_WEBHOOK_SECRET`.
 
-Batching flushes at `--webhook-batch-size` records or `--webhook-timeout`
+Batching flushes at `--webhook-batch-size` records or `--webhook-batch-timeout`
 after the first buffered record, and on exit. Failures retry with exponential
 backoff from 100ms to 5s, ±20% jitter, honouring `Retry-After`; a 4xx other
 than 408/425/429 is treated as permanent. A failed batch stays buffered, so a
@@ -1507,14 +1655,30 @@ from `--nats-subject`; the template may use `.ContractID`, `.Topic0`, `.ID` and
 must contain nonempty publish tokens. Core NATS flushes after each publish;
 `--nats-jetstream` waits for a JetStream publish acknowledgement.
 
-#### ZeroMQ PUB (`--sink-zmq`, `pkg/sink/zeromq.go`)
+#### ZeroMQ PUB (`--sink-zmq-pub`, `pkg/sink/zeromq.go`)
 
-The ZeroMQ sink connects a PUB socket to `--sink-zmq` and sends each record as
-a multipart `[topic, JSON]` message. `--zmq-topic` uses the same template data
-as `--nats-subject`, which gives subscribers an efficient prefix-filterable
-first frame. PUB delivery is intentionally best-effort: a slow or disconnected
-subscriber can miss messages under ZeroMQ's high-water-mark semantics. Use
-NATS JetStream when publisher acknowledgements are required.
+The ZeroMQ sink **binds** a PUB socket at `--sink-zmq-pub` and sends each record
+as a multipart `[topic, JSON]` message. Both `tcp://127.0.0.1:5556` and
+`ipc:///tmp/prism.ipc` are supported; binding lets any number of local
+subscribers connect. The first frame defaults to the emitting contract ID (or
+the record ID for non-event records) so subscribers can filter by prefix, and
+`--zmq-topic` can render a different template from the same fields as
+`--nats-subject`. `--sink-zmq` remains as a deprecated alias. PUB delivery is
+intentionally best-effort: a slow or disconnected subscriber can miss messages
+under ZeroMQ's high-water-mark semantics. Use NATS JetStream when publisher
+acknowledgements are required.
+
+#### AWS SNS and SQS (`--sink-sqs-queue`, `--sink-sns-topic`, `pkg/sink/aws.go`)
+
+`AwsSqsSink` and `AwsSnsSink` push the same `--json` record to SQS or SNS.
+`--sink-region` overrides the SDK's default region resolution; credentials come
+from the SDK's normal environment/profile chain, never from command-line flags.
+A `Batcher` in front of each sink packs at most 10 messages into one API call,
+controlled by `--sink-aws-batch-size` and `--sink-aws-flush-interval`. Queue URLs
+and topic ARNs ending in `.fifo` get `MessageGroupId` (the contract ID, falling
+back to the record kind) and `MessageDeduplicationId` (the stable record ID) on
+every message. SQS is the choice for point-to-point work queues; SNS fans a
+message out to all subscribed endpoints.
 
 #### Audit trail (`--sink-audit`, `pkg/sink/audit_log.go`)
 

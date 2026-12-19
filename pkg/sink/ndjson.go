@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/stellar-optics/stellar-xdr-lens/pkg/lens"
@@ -30,6 +31,7 @@ import (
 // {type, value} envelope lens emits, so a jq expression written against
 // `lens decode --json` works unchanged here.
 type NDJSON struct {
+	mu      sync.Mutex
 	w       *bufio.Writer
 	enc     *json.Encoder
 	decode  bool
@@ -60,7 +62,10 @@ type eventLine struct {
 	ID               string            `json:"id"`
 	Ledger           uint32            `json:"ledger"`
 	Time             string            `json:"time,omitempty"`
+	Schema           string            `json:"schema,omitempty"`
 	Type             string            `json:"type,omitempty"`
+	Stage            string            `json:"stage,omitempty"`
+	Source           string            `json:"source,omitempty"`
 	ContractID       string            `json:"contract,omitempty"`
 	TxHash           string            `json:"tx,omitempty"`
 	TxIndex          uint32            `json:"txIndex"`
@@ -72,6 +77,16 @@ type eventLine struct {
 	Value            json.RawMessage   `json:"value,omitempty"`
 	TopicsXDR        []string          `json:"topicsXdr,omitempty"`
 	ValueXDR         string            `json:"valueXdr,omitempty"`
+	SpecName         string            `json:"specEvent,omitempty"`
+	SpecParams       []specParamLine   `json:"specParams,omitempty"`
+}
+
+type specParamLine struct {
+	Name     string          `json:"name"`
+	Type     string          `json:"type"`
+	Location string          `json:"location"`
+	Value    json.RawMessage `json:"value,omitempty"`
+	XDR      string          `json:"xdr,omitempty"`
 }
 
 // ledgerLine is the documented NDJSON shape for a ledger close.
@@ -81,6 +96,7 @@ type ledgerLine struct {
 	ID          string                   `json:"id"`
 	Ledger      uint32                   `json:"ledger"`
 	Time        string                   `json:"time,omitempty"`
+	Schema      string                   `json:"schema,omitempty"`
 	Hash        string                   `json:"hash,omitempty"`
 	Metadata    json.RawMessage          `json:"metadata,omitempty"`
 	MetadataXDR string                   `json:"metadataXdr,omitempty"`
@@ -96,6 +112,7 @@ type transactionLine struct {
 	Ledger        uint32                `json:"ledger"`
 	Time          string                `json:"time,omitempty"`
 	Hash          string                `json:"hash,omitempty"`
+	Schema        string                `json:"schema,omitempty"`
 	Index         uint32                `json:"index"`
 	Successful    bool                  `json:"successful"`
 	Status        string                `json:"status,omitempty"`
@@ -138,19 +155,28 @@ type operationLine struct {
 }
 
 type simulationLine struct {
-	Kind           string                     `json:"kind"`
-	ID             string                     `json:"id"`
-	Ledger         uint32                     `json:"ledger"`
-	Time           string                     `json:"time,omitempty"`
-	Error          string                     `json:"error,omitempty"`
-	ReturnValue    json.RawMessage            `json:"returnValue,omitempty"`
-	ReturnValueXDR string                     `json:"returnValueXdr,omitempty"`
-	Instructions   uint32                     `json:"instructions"`
-	DiskReadBytes  uint32                     `json:"diskReadBytes"`
-	WriteBytes     uint32                     `json:"writeBytes"`
-	MinResourceFee int64                      `json:"minResourceFee"`
-	Changed        []string                   `json:"changed,omitempty"`
-	Previous       *stream.SimulationSnapshot `json:"previous,omitempty"`
+	Schema                string                     `json:"schema,omitempty"`
+	Kind                  string                     `json:"kind"`
+	ID                    string                     `json:"id"`
+	Ledger                uint32                     `json:"ledger"`
+	Time                  string                     `json:"time,omitempty"`
+	Error                 string                     `json:"error,omitempty"`
+	ReturnValue           json.RawMessage            `json:"returnValue,omitempty"`
+	ReturnValueXDR        string                     `json:"returnValueXdr,omitempty"`
+	Instructions          uint32                     `json:"instructions"`
+	DiskReadBytes         uint32                     `json:"diskReadBytes"`
+	WriteBytes            uint32                     `json:"writeBytes"`
+	MinResourceFee        int64                      `json:"minResourceFee"`
+	ReadOnlyFootprint     []json.RawMessage          `json:"readOnlyFootprint,omitempty"`
+	ReadOnlyFootprintXDR  []string                   `json:"readOnlyFootprintXdr,omitempty"`
+	ReadWriteFootprint    []json.RawMessage          `json:"readWriteFootprint,omitempty"`
+	ReadWriteFootprintXDR []string                   `json:"readWriteFootprintXdr,omitempty"`
+	Auth                  []json.RawMessage          `json:"auth,omitempty"`
+	AuthXDR               []string                   `json:"authXdr,omitempty"`
+	Events                []json.RawMessage          `json:"events,omitempty"`
+	EventsXDR             []string                   `json:"eventsXdr,omitempty"`
+	Changed               []string                   `json:"changed,omitempty"`
+	Previous              *stream.SimulationSnapshot `json:"previous,omitempty"`
 }
 
 // failureLine is the documented NDJSON shape for a decoded failure.
@@ -195,60 +221,74 @@ type feeBumpLine struct {
 
 // storageChangeLine is the documented NDJSON shape for a storage mutation.
 type storageChangeLine struct {
-	Kind            string          `json:"kind"`
-	ID              string          `json:"id"`
-	Ledger          uint32          `json:"ledger"`
-	Time            string          `json:"time,omitempty"`
-	ChangeType      string          `json:"changeType,omitempty"`
-	EntryType       string          `json:"entryType,omitempty"`
-	ContractID      string          `json:"contract,omitempty"`
-	Durability      string          `json:"durability,omitempty"`
-	KeyHash         string          `json:"keyHash,omitempty"`
-	WASMHash        string          `json:"wasmHash,omitempty"`
-	Key             json.RawMessage `json:"key,omitempty"`
-	Entry           json.RawMessage `json:"entry,omitempty"`
-	Change          json.RawMessage `json:"change,omitempty"`
-	KeyXDR          string          `json:"keyXdr,omitempty"`
-	EntryXDR        string          `json:"entryXdr,omitempty"`
-	ChangeXDR       string          `json:"changeXdr,omitempty"`
-	LiveUntilLedger uint32          `json:"liveUntilLedger,omitempty"`
-	RemainingTTL    uint32          `json:"remainingTtl,omitempty"`
-	TTLWarning      bool            `json:"ttlWarning,omitempty"`
+	Kind                string          `json:"kind"`
+	ID                  string          `json:"id"`
+	Ledger              uint32          `json:"ledger"`
+	Time                string          `json:"time,omitempty"`
+	ChangeType          string          `json:"changeType,omitempty"`
+	EntryType           string          `json:"entryType,omitempty"`
+	ContractID          string          `json:"contract,omitempty"`
+	Durability          string          `json:"durability,omitempty"`
+	KeyHash             string          `json:"keyHash,omitempty"`
+	WASMHash            string          `json:"wasmHash,omitempty"`
+	Key                 json.RawMessage `json:"key,omitempty"`
+	Entry               json.RawMessage `json:"entry,omitempty"`
+	Change              json.RawMessage `json:"change,omitempty"`
+	KeyXDR              string          `json:"keyXdr,omitempty"`
+	EntryXDR            string          `json:"entryXdr,omitempty"`
+	ChangeXDR           string          `json:"changeXdr,omitempty"`
+	StructuralDiff      string          `json:"structuralDiff,omitempty"`
+	LiveUntilLedger     uint32          `json:"liveUntilLedger,omitempty"`
+	RemainingTTL        uint32          `json:"remainingTtl,omitempty"`
+	TTLWarning          bool            `json:"ttlWarning,omitempty"`
+	TTLWarningThreshold uint32          `json:"ttlWarningThreshold,omitempty"`
 }
 
 // wasmLine is the documented NDJSON shape for a deployment host function.
 type wasmLine struct {
-	Kind       string `json:"kind"`
-	ID         string `json:"id"`
-	Ledger     uint32 `json:"ledger"`
-	Time       string `json:"time,omitempty"`
-	Action     string `json:"action,omitempty"`
-	ContractID string `json:"contract,omitempty"`
-	WASMHash   string `json:"wasmHash,omitempty"`
-	WASMSize   int    `json:"wasmSize,omitempty"`
-	Executable string `json:"executable,omitempty"`
-	TxHash     string `json:"tx,omitempty"`
-	OpIndex    uint32 `json:"opIndex"`
-	Successful bool   `json:"successful"`
+	Kind               string  `json:"kind"`
+	ID                 string  `json:"id"`
+	Ledger             uint32  `json:"ledger"`
+	Time               string  `json:"time,omitempty"`
+	Action             string  `json:"action,omitempty"`
+	ContractID         string  `json:"contract,omitempty"`
+	WASMHash           string  `json:"wasmHash,omitempty"`
+	WASMSize           int     `json:"wasmSize,omitempty"`
+	WASMSizeLimitBytes uint32  `json:"wasmSizeLimitBytes,omitempty"`
+	WASMSizePercent    float64 `json:"wasmSizePercent,omitempty"`
+	WASMSizeWarning    bool    `json:"wasmSizeWarning,omitempty"`
+	WASMSizeExceeded   bool    `json:"wasmSizeExceeded,omitempty"`
+	Executable         string  `json:"executable,omitempty"`
+	TxHash             string  `json:"tx,omitempty"`
+	OpIndex            uint32  `json:"opIndex"`
+	Successful         bool    `json:"successful"`
 }
 
 // Emit implements stream.Sink.
 func (n *NDJSON) Emit(r stream.Record) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
 	if err := n.encode(r); err != nil {
 		return err
 	}
-	return n.Flush()
+	return n.flush()
 }
+
+// ImmediateCheckpoint reports that Emit flushes each record before it
+// returns, so the tailer may checkpoint immediately.
+func (n *NDJSON) ImmediateCheckpoint() bool { return true }
 
 // EmitBatch implements stream.BatchSink, writing a whole batch before a
 // single flush.
 func (n *NDJSON) EmitBatch(records []stream.Record) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
 	for _, r := range records {
 		if err := n.encode(r); err != nil {
 			return err
 		}
 	}
-	return n.Flush()
+	return n.flush()
 }
 
 func (n *NDJSON) encode(r stream.Record) error {
@@ -278,11 +318,26 @@ func (n *NDJSON) document(r stream.Record) (any, error) {
 			line.TxIndex = r.Event.TxIndex
 			line.OpIndex = r.Event.OpIndex
 			line.Type = r.Event.Type
+			line.Stage = r.Event.Stage
+			line.Source = r.Event.Source
 			line.ContractID = r.Event.ContractID
 			line.TxHash = r.Event.TxHash
 			line.CallDepth = r.Event.CallDepth
 			line.ParentContractID = r.Event.ParentContractID
 			line.InvocationPath = r.Event.InvocationPath
+			line.SpecName = r.Event.SpecName
+			for _, param := range r.Event.SpecParams {
+				entry := specParamLine{Name: param.Name, Type: param.Type, Location: param.Location, XDR: param.XDR}
+				if n.decode && param.XDR != "" {
+					raw, err := n.decodeXDR(param.XDR)
+					if err != nil {
+						return nil, err
+					}
+					entry.Value = raw
+					entry.XDR = ""
+				}
+				line.SpecParams = append(line.SpecParams, entry)
+			}
 
 			if n.decode {
 				for _, t := range r.Event.TopicXDR {
@@ -421,14 +476,56 @@ func (n *NDJSON) document(r stream.Record) (any, error) {
 			line.Ledger, line.Error = sim.Ledger, sim.Error
 			line.Instructions, line.DiskReadBytes, line.WriteBytes, line.MinResourceFee = sim.Instructions, sim.DiskReadBytes, sim.WriteBytes, sim.MinResourceFee
 			line.Changed, line.Previous = sim.Changed, sim.Previous
-			if n.decode && sim.ReturnValueXDR != "" {
-				raw, err := n.decodeXDR(sim.ReturnValueXDR)
+			if n.decode {
+				if len(sim.ReturnValueJSON) > 0 {
+					line.ReturnValue = sim.ReturnValueJSON
+				} else if sim.ReturnValueXDR != "" {
+					raw, err := n.decodeXDR(sim.ReturnValueXDR)
+					if err != nil {
+						return nil, err
+					}
+					line.ReturnValue = raw
+				}
+				line.Auth = sim.AuthJSON
+				if len(line.Auth) == 0 {
+					var err error
+					line.Auth, err = n.decodeXDRs(sim.AuthXDR)
+					if err != nil {
+						return nil, err
+					}
+				}
+				line.Events = sim.EventsJSON
+				if len(line.Events) == 0 {
+					var err error
+					line.Events, err = n.decodeXDRs(sim.EventsXDR)
+					if err != nil {
+						return nil, err
+					}
+				}
+				var err error
+				line.ReadOnlyFootprint, err = n.decodeXDRs(sim.ReadOnlyFootprint)
 				if err != nil {
 					return nil, err
 				}
-				line.ReturnValue = raw
+				line.ReadWriteFootprint, err = n.decodeXDRs(sim.ReadWriteFootprint)
+				if err != nil {
+					return nil, err
+				}
 			} else {
 				line.ReturnValueXDR = sim.ReturnValueXDR
+				if line.ReturnValueXDR == "" {
+					line.ReturnValue = sim.ReturnValueJSON
+				}
+				line.AuthXDR = sim.AuthXDR
+				if len(line.AuthXDR) == 0 {
+					line.Auth = sim.AuthJSON
+				}
+				line.EventsXDR = sim.EventsXDR
+				if len(line.EventsXDR) == 0 {
+					line.Events = sim.EventsJSON
+				}
+				line.ReadOnlyFootprintXDR = sim.ReadOnlyFootprint
+				line.ReadWriteFootprintXDR = sim.ReadWriteFootprint
 			}
 		}
 		payload = line
@@ -450,6 +547,8 @@ func (n *NDJSON) document(r stream.Record) (any, error) {
 			line.LiveUntilLedger = c.LiveUntilLedger
 			line.RemainingTTL = c.RemainingTTL
 			line.TTLWarning = c.TTLWarning
+			line.TTLWarningThreshold = c.TTLWarningThreshold
+			line.StructuralDiff = c.StructuralDiff
 			if n.decode {
 				if c.KeyXDR != "" {
 					raw, err := n.decodeXDR(c.KeyXDR)
@@ -492,6 +591,10 @@ func (n *NDJSON) document(r stream.Record) (any, error) {
 			line.ContractID = w.ContractID
 			line.WASMHash = w.WASMHash
 			line.WASMSize = w.WASMSize
+			line.WASMSizeLimitBytes = w.WASMSizeLimitBytes
+			line.WASMSizePercent = w.WASMSizePercent
+			line.WASMSizeWarning = w.WASMSizeWarning
+			line.WASMSizeExceeded = w.WASMSizeExceeded
 			line.Executable = w.Executable
 			line.TxHash = w.TxHash
 			line.OpIndex = w.OpIndex
@@ -635,8 +738,27 @@ func (n *NDJSON) decodeXDR(payload string) (json.RawMessage, error) {
 	return json.RawMessage(bytes.TrimSpace(buf.Bytes())), nil
 }
 
+func (n *NDJSON) decodeXDRs(values []string) ([]json.RawMessage, error) {
+	decoded := make([]json.RawMessage, 0, len(values))
+	for _, value := range values {
+		raw, err := n.decodeXDR(value)
+		if err != nil {
+			return nil, err
+		}
+		decoded = append(decoded, raw)
+	}
+	return decoded, nil
+}
+
 // Flush implements stream.Sink.
 func (n *NDJSON) Flush() error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.flush()
+}
+
+// flush writes buffered output. The caller must hold n.mu.
+func (n *NDJSON) flush() error {
 	if err := n.w.Flush(); err != nil {
 		return fmt.Errorf("ndjson: flush: %w", err)
 	}

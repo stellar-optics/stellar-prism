@@ -3,10 +3,12 @@ package sink
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/stellar-optics/stellar-xdr-lens/pkg/lens"
 	lensformat "github.com/stellar-optics/stellar-xdr-lens/pkg/lens/format"
@@ -21,6 +23,7 @@ import (
 // prism is identical to the same ScVal shown by `lens decode`. Only the
 // header is prism's own.
 type Human struct {
+	mu      sync.Mutex
 	w       *bufio.Writer
 	palette lensformat.Palette
 	tree    *lensformat.TreeFormatter
@@ -45,21 +48,29 @@ func NewHuman(w io.Writer, palette lensformat.Palette, compact bool) *Human {
 
 // Emit implements stream.Sink.
 func (h *Human) Emit(r stream.Record) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	if err := h.emitRecord(r); err != nil {
 		return err
 	}
-	return h.Flush()
+	return h.flush()
 }
+
+// ImmediateCheckpoint reports that Emit flushes each record before it
+// returns, so the tailer may checkpoint immediately.
+func (h *Human) ImmediateCheckpoint() bool { return true }
 
 // EmitBatch implements stream.BatchSink, writing a whole batch before a
 // single flush.
 func (h *Human) EmitBatch(records []stream.Record) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	for _, r := range records {
 		if err := h.emitRecord(r); err != nil {
 			return err
 		}
 	}
-	return h.Flush()
+	return h.flush()
 }
 
 func (h *Human) emitRecord(r stream.Record) error {
@@ -98,7 +109,19 @@ func (h *Human) emitRecord(r stream.Record) error {
 			return fmt.Errorf("human: fee stats record %s has no payload", r.ID)
 		}
 		f := r.FeeStats
-		if _, err := fmt.Fprintf(h.w, "%s  ledger %d  base fee %d stroops  base reserve %d stroops  fee pool %d  coins %d  avg fee 10/50 %.2f/%.2f  tx %d  Soroban resource/bid %d/%d\n", formatTime(r.Time), r.Sequence, f.BaseFee, f.BaseReserve, f.FeePool, f.CoinsInCirculation, f.AverageFee10, f.AverageFee50, f.Transactions, f.SorobanResourceFee, f.SorobanFeeBid); err != nil {
+		if _, err := fmt.Fprintf(h.w, "%s  ledger %d  base fee %d stroops  base reserve %d stroops  fee pool %d  coins %d  avg fee 10/50 %.2f/%.2f  tx %d  Soroban resource/bid %d/%d", formatTime(r.Time), r.Sequence, f.BaseFee, f.BaseReserve, f.FeePool, f.CoinsInCirculation, f.AverageFee10, f.AverageFee50, f.Transactions, f.SorobanResourceFee, f.SorobanFeeBid); err != nil {
+			return fmt.Errorf("human: write: %w", err)
+		}
+		if d := f.InclusionFeeCharged; d != nil {
+			if _, err := fmt.Fprintf(h.w, "  inclusion fee/op min/mode/p10/p50/p95 %d/%d/%d/%d/%d", d.Min, d.Mode, d.P10, d.P50, d.P95); err != nil {
+				return fmt.Errorf("human: write: %w", err)
+			}
+		}
+		surge := "no"
+		if f.SurgePricing {
+			surge = "yes (" + f.SurgeReason + ")"
+		}
+		if _, err := fmt.Fprintf(h.w, "  capacity %.0f%%  surge %s\n", f.CapacityUsage*100, surge); err != nil {
 			return fmt.Errorf("human: write: %w", err)
 		}
 	case stream.KindTrade:
@@ -190,10 +213,59 @@ func (h *Human) emitSimulation(r stream.Record) error {
 	if _, err := h.w.WriteString("\n"); err != nil {
 		return fmt.Errorf("human: write: %w", err)
 	}
-	if h.compact || sim.ReturnValueXDR == "" {
+	if h.compact {
 		return nil
 	}
-	return h.writePayload("return", sim.ReturnValueXDR)
+
+	payloads := []struct {
+		label  string
+		values []string
+	}{
+		{label: "return", values: []string{sim.ReturnValueXDR}},
+		{label: "auth", values: sim.AuthXDR},
+		{label: "diagnostic event", values: sim.EventsXDR},
+		{label: "read-only footprint", values: sim.ReadOnlyFootprint},
+		{label: "read-write footprint", values: sim.ReadWriteFootprint},
+	}
+	for _, payload := range payloads {
+		for i, value := range payload.values {
+			if value == "" {
+				continue
+			}
+			label := payload.label
+			if len(payload.values) > 1 {
+				label = fmt.Sprintf("%s[%d]", label, i)
+			}
+			if err := h.writePayload(label, value); err != nil {
+				return err
+			}
+		}
+	}
+	if sim.ReturnValueXDR == "" && len(sim.ReturnValueJSON) > 0 {
+		if _, err := fmt.Fprintf(h.w, "  return %s\n", sim.ReturnValueJSON); err != nil {
+			return fmt.Errorf("human: write return value: %w", err)
+		}
+	}
+	if len(sim.AuthXDR) == 0 {
+		if err := writeRawJSONPayloads(h.w, "auth", sim.AuthJSON); err != nil {
+			return err
+		}
+	}
+	if len(sim.EventsXDR) == 0 {
+		if err := writeRawJSONPayloads(h.w, "diagnostic event", sim.EventsJSON); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeRawJSONPayloads(w io.Writer, label string, values []json.RawMessage) error {
+	for i, value := range values {
+		if _, err := fmt.Fprintf(w, "  %s[%d] %s\n", label, i, value); err != nil {
+			return fmt.Errorf("human: write %s: %w", label, err)
+		}
+	}
+	return nil
 }
 
 func (h *Human) emitEvent(r stream.Record) error {
@@ -201,6 +273,11 @@ func (h *Human) emitEvent(r stream.Record) error {
 	e := r.Event
 	if e == nil {
 		return fmt.Errorf("human: event record %s has no payload", r.ID)
+	}
+
+	sac := e.SAC
+	if sac == nil {
+		sac = stream.DecodeSAC(e.TopicXDR, e.ValueXDR)
 	}
 
 	var b strings.Builder
@@ -229,7 +306,39 @@ func (h *Human) emitEvent(r stream.Record) error {
 	if _, err := h.w.WriteString(b.String()); err != nil {
 		return fmt.Errorf("human: write: %w", err)
 	}
+	if sac != nil {
+		if _, err := fmt.Fprintf(h.w, "  %s[token]%s %s%s%s\n",
+			p.Type, p.Reset, p.Key, sac.Summary(), p.Reset); err != nil {
+			return fmt.Errorf("human: write: %w", err)
+		}
+	}
 	if h.compact {
+		return nil
+	}
+
+	// A spec-decoded event renders its declared field names instead of the
+	// anonymous topic/value tuples; an unresolved spec leaves Typed nil and
+	// the wire shape below is used.
+	if e.Typed != nil {
+		var typed strings.Builder
+		for _, field := range e.Typed.Fields {
+			fmt.Fprintf(&typed, "%s%s%s%s = %s\n", indent, p.Key, field.Name, p.Reset, field.Value)
+		}
+		if _, err := h.w.WriteString(typed.String()); err != nil {
+			return fmt.Errorf("human: write: %w", err)
+		}
+		return nil
+	}
+	if e.SpecName != "" {
+		if _, err := fmt.Fprintf(h.w, "  %sevent %s%s\n", p.Key, e.SpecName, p.Reset); err != nil {
+			return fmt.Errorf("human: write: %w", err)
+		}
+		for _, param := range e.SpecParams {
+			label := fmt.Sprintf("%s  %s (%s) [%s]", indent, param.Name, param.Type, param.Location)
+			if err := h.writePayload(label, param.XDR); err != nil {
+				return err
+			}
+		}
 		return nil
 	}
 
@@ -484,6 +593,11 @@ func (h *Human) emitStorageChange(r stream.Record) error {
 	if _, err := h.w.WriteString(b.String()); err != nil {
 		return fmt.Errorf("human: write: %w", err)
 	}
+	if c.StructuralDiff != "" {
+		if _, err := fmt.Fprintf(h.w, "  %sdiff%s\n%s\n", p.Key, p.Reset, strings.TrimRight(c.StructuralDiff, "\n")); err != nil {
+			return fmt.Errorf("human: write diff: %w", err)
+		}
+	}
 	if h.compact {
 		return nil
 	}
@@ -504,6 +618,10 @@ func (h *Human) emitStorageChange(r stream.Record) error {
 		}
 	}
 	return nil
+}
+
+func wasmSizeSummary(size int, limit uint32, percent float64) string {
+	return fmt.Sprintf("%.1f KB / %.1f KB (%.1f%%)", float64(size)/1024, float64(limit)/1024, percent)
 }
 
 func (h *Human) emitWASMDeployment(r stream.Record) error {
@@ -538,9 +656,24 @@ func (h *Human) emitWASMDeployment(r stream.Record) error {
 	}
 
 	if w.WASMHash != "" {
-		if _, err := fmt.Fprintf(h.w, "  %swasm %s (%d bytes)%s\n",
-			p.Key, w.WASMHash, w.WASMSize, p.Reset); err != nil {
+		size := fmt.Sprintf("%d bytes", w.WASMSize)
+		if w.WASMSizeLimitBytes > 0 {
+			size = wasmSizeSummary(w.WASMSize, w.WASMSizeLimitBytes, w.WASMSizePercent)
+		}
+		if _, err := fmt.Fprintf(h.w, "  %swasm %s (%s)%s\n",
+			p.Key, w.WASMHash, size, p.Reset); err != nil {
 			return fmt.Errorf("human: write: %w", err)
+		}
+		if w.WASMSizeExceeded {
+			if _, err := fmt.Fprintf(h.w, "  %sWASM SIZE EXCEEDED: %s exceeds the network limit%s\n",
+				p.Remove, wasmSizeSummary(w.WASMSize, w.WASMSizeLimitBytes, w.WASMSizePercent), p.Reset); err != nil {
+				return fmt.Errorf("human: write: %w", err)
+			}
+		} else if w.WASMSizeWarning {
+			if _, err := fmt.Fprintf(h.w, "  %sWASM SIZE WARNING: %s of the network limit%s\n",
+				p.Note, wasmSizeSummary(w.WASMSize, w.WASMSizeLimitBytes, w.WASMSizePercent), p.Reset); err != nil {
+				return fmt.Errorf("human: write: %w", err)
+			}
 		}
 	}
 	if w.Executable != "" {
@@ -591,6 +724,13 @@ func (h *Human) writeIndented(s, indent string) error {
 
 // Flush implements stream.Sink.
 func (h *Human) Flush() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.flush()
+}
+
+// flush writes buffered output. The caller must hold h.mu.
+func (h *Human) flush() error {
 	if err := h.w.Flush(); err != nil {
 		return fmt.Errorf("human: flush: %w", err)
 	}

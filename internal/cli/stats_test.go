@@ -287,6 +287,7 @@ func TestEventsCommandStatsSurvivesDrainTimeout(t *testing.T) {
 // Ctrl-C stops the fetching, the drain flushes what is left, and the
 // deferred report prints the totals as the command exits.
 func TestEventsCommandStatsOnInterrupt(t *testing.T) {
+	skipWithoutUnixSignals(t)
 	// The signal is delivered to this process, so its disposition is
 	// claimed before anything else happens: without a handler the runtime
 	// would terminate the test binary.
@@ -315,7 +316,7 @@ func TestEventsCommandStatsOnInterrupt(t *testing.T) {
 	// its signal handler is already in place.
 	waitForOutput(t, stdout, `"ledger":1000`)
 
-	if err := syscall.Kill(syscall.Getpid(), syscall.SIGTERM); err != nil {
+	if err := sigtermSelf(); err != nil {
 		t.Fatalf("Kill() error = %v", err)
 	}
 

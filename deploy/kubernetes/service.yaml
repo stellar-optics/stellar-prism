@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: prism
+  labels:
+    app.kubernetes.io/name: prism
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: prism
+  ports:
+    - name: health
+      port: 8080
+      targetPort: health
+      protocol: TCP
+    - name: stream
+      port: 9090
+      targetPort: stream
+      protocol: TCP

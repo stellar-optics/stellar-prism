@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/stellar-optics/stellar-prism/pkg/buildinfo"
+	"github.com/stellar-optics/stellar-prism/pkg/rpc"
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
 )
 
@@ -52,15 +54,44 @@ type Prometheus struct {
 	buckets   []float64
 	now       func() time.Time
 
-	mu           sync.Mutex
-	records      map[string]uint64
-	events       map[string]uint64
-	errors       map[string]uint64
-	bucketCounts []uint64
-	latencySum   float64
-	latencyCount uint64
-	lastLedger   uint32
-	server       *metricsServer
+	mu             sync.Mutex
+	records        map[string]uint64
+	events         map[string]uint64
+	errors         map[string]uint64
+	bucketCounts   []uint64
+	latencySum     float64
+	latencyCount   uint64
+	lastLedger     uint32
+	authRejections uint64
+
+	// Events processed counts the records that reached this sink, which is
+	// the throughput an operator watches during ingestion.
+	eventsProcessed uint64
+	// ledgerLag is how many ledgers the stream is behind the chain head, as
+	// reported by the tailer after each poll.
+	ledgerLag int64
+	// queueDepth is how many records are buffered downstream and not yet
+	// delivered.
+	queueDepth int64
+	// rpcLatency is the histogram of upstream RPC call durations.
+	rpcLatencySum   float64
+	rpcLatencyCount uint64
+	rpcBuckets      []uint64
+
+	// rpcInfo records the upstream RPC version metadata exposed on
+	// prism_rpc_info.
+	rpcVersion         string
+	captiveCoreVersion string
+	protocolVersion    uint32
+	rpcInfoSet         bool
+
+	// rpcEndpoints holds the latest per-endpoint pool head, lag, and state.
+	rpcEndpoints []rpc.EndpointStatus
+
+	server *metricsServer
+	// buildInfo is the build identity reported by prism_build_info. When
+	// nil, the running binary's metadata is read from runtime/debug.
+	buildInfo *buildinfo.Info
 }
 
 // NewPrometheus validates opts and builds the sink, starting the /metrics
@@ -98,6 +129,7 @@ func NewPrometheus(opts PrometheusOptions) (*Prometheus, error) {
 		events:       make(map[string]uint64),
 		errors:       make(map[string]uint64),
 		bucketCounts: make([]uint64, len(buckets)+1), // last bucket is +Inf
+		rpcBuckets:   make([]uint64, len(buckets)+1),
 	}
 
 	if opts.ListenAddr != "" {
@@ -116,6 +148,7 @@ func (p *Prometheus) Emit(r stream.Record) error {
 	defer p.mu.Unlock()
 
 	p.observeLocked(r)
+	p.eventsProcessed++
 	return nil
 }
 
@@ -127,7 +160,76 @@ func (p *Prometheus) EmitBatch(records []stream.Record) error {
 	for _, r := range records {
 		p.observeLocked(r)
 	}
+	p.eventsProcessed += uint64(len(records))
 	return nil
+}
+
+// SetBuildInfo sets the build metadata reported by prism_build_info.
+func (p *Prometheus) SetBuildInfo(info buildinfo.Info) {
+	p.mu.Lock()
+	p.buildInfo = &info
+	p.mu.Unlock()
+}
+
+// SetLedgerLag records how many ledgers the stream is behind the chain head.
+// It is called from the tailer's progress hook, so a scrape always shows the
+// lag of the most recent poll even when no record was emitted.
+func (p *Prometheus) SetLedgerLag(ledgers int64) {
+	if ledgers < 0 {
+		ledgers = 0
+	}
+	p.mu.Lock()
+	p.ledgerLag = ledgers
+	p.mu.Unlock()
+}
+
+// SetQueueDepth records how many records are buffered but not yet delivered.
+func (p *Prometheus) SetQueueDepth(depth int64) {
+	if depth < 0 {
+		depth = 0
+	}
+	p.mu.Lock()
+	p.queueDepth = depth
+	p.mu.Unlock()
+}
+
+// SetRPCInfo records the upstream RPC version, captive-core version, and
+// protocol version exposed as labels on the prism_rpc_info gauge.
+func (p *Prometheus) SetRPCInfo(rpcVersion, captiveCoreVersion string, protocolVersion uint32) {
+	p.mu.Lock()
+	p.rpcVersion = rpcVersion
+	p.captiveCoreVersion = captiveCoreVersion
+	p.protocolVersion = protocolVersion
+	p.rpcInfoSet = true
+	p.mu.Unlock()
+}
+
+// SetRPCEndpoints records the latest per-endpoint ledger head, lag, and state
+// snapshot from an RPC failover pool.
+func (p *Prometheus) SetRPCEndpoints(statuses []rpc.EndpointStatus) {
+	copied := make([]rpc.EndpointStatus, len(statuses))
+	copy(copied, statuses)
+	p.mu.Lock()
+	p.rpcEndpoints = copied
+	p.mu.Unlock()
+}
+
+// ObserveRPCLatency records the duration of one upstream RPC call in the
+// prism_rpc_latency_seconds histogram.
+func (p *Prometheus) ObserveRPCLatency(d time.Duration) {
+	seconds := d.Seconds()
+	if seconds < 0 {
+		seconds = 0
+	}
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.rpcLatencySum += seconds
+	p.rpcLatencyCount++
+	start := sort.SearchFloat64s(p.buckets, seconds)
+	for i := start; i < len(p.rpcBuckets); i++ {
+		p.rpcBuckets[i]++
+	}
 }
 
 // Flush implements stream.Sink. Metrics are kept in memory, so there is
@@ -144,6 +246,14 @@ func (p *Prometheus) RecordError(stage string) {
 	}
 	p.mu.Lock()
 	p.errors[stage]++
+	p.mu.Unlock()
+}
+
+// RecordAuthRejection counts one rejected unauthenticated subscriber request
+// on a served SSE, WebSocket or gRPC endpoint.
+func (p *Prometheus) RecordAuthRejection() {
+	p.mu.Lock()
+	p.authRejections++
 	p.mu.Unlock()
 }
 
@@ -257,6 +367,13 @@ func (p *Prometheus) gather() string {
 		}
 	}
 
+	if p.authRejections > 0 {
+		name := p.namespace + "_auth_rejections_total"
+		fmt.Fprintf(&b, "# HELP %s Rejected unauthenticated subscriber requests.\n", name)
+		fmt.Fprintf(&b, "# TYPE %s counter\n", name)
+		fmt.Fprintf(&b, "%s %d\n", name, p.authRejections)
+	}
+
 	latency := p.namespace + "_ledger_latency_seconds"
 	fmt.Fprintf(&b, "# HELP %s Delay between a ledger closing and prism emitting it.\n", latency)
 	fmt.Fprintf(&b, "# TYPE %s histogram\n", latency)
@@ -271,6 +388,101 @@ func (p *Prometheus) gather() string {
 	fmt.Fprintf(&b, "# HELP %s Highest ledger sequence emitted.\n", sequence)
 	fmt.Fprintf(&b, "# TYPE %s gauge\n", sequence)
 	fmt.Fprintf(&b, "%s %d\n", sequence, p.lastLedger)
+
+	// The families below are the operational health surface documented for
+	// scraping: throughput, ledger lag, RPC latency and buffered work. They
+	// are always present, including at zero, so a dashboard does not have to
+	// special-case a stream that has not emitted yet.
+	processed := p.namespace + "_events_processed_total"
+	fmt.Fprintf(&b, "# HELP %s Records processed by the event pipeline.\n", processed)
+	fmt.Fprintf(&b, "# TYPE %s counter\n", processed)
+	fmt.Fprintf(&b, "%s %d\n", processed, p.eventsProcessed)
+
+	lag := p.namespace + "_ledger_lag_ledgers"
+	fmt.Fprintf(&b, "# HELP %s Ledgers between the stream position and the chain head.\n", lag)
+	fmt.Fprintf(&b, "# TYPE %s gauge\n", lag)
+	fmt.Fprintf(&b, "%s %d\n", lag, p.ledgerLag)
+
+	rpcLatency := p.namespace + "_rpc_latency_seconds"
+	fmt.Fprintf(&b, "# HELP %s Duration of upstream RPC calls.\n", rpcLatency)
+	fmt.Fprintf(&b, "# TYPE %s histogram\n", rpcLatency)
+	for i, boundary := range p.buckets {
+		fmt.Fprintf(&b, "%s_bucket{le=%q} %d\n", rpcLatency, formatFloat(boundary), p.rpcBuckets[i])
+	}
+	fmt.Fprintf(&b, "%s_bucket{le=\"+Inf\"} %d\n", rpcLatency, p.rpcBuckets[len(p.buckets)])
+	fmt.Fprintf(&b, "%s_sum %s\n", rpcLatency, formatFloat(p.rpcLatencySum))
+	fmt.Fprintf(&b, "%s_count %d\n", rpcLatency, p.rpcLatencyCount)
+
+	queue := p.namespace + "_queue_depth"
+	fmt.Fprintf(&b, "# HELP %s Records buffered but not yet delivered.\n", queue)
+	fmt.Fprintf(&b, "# TYPE %s gauge\n", queue)
+	fmt.Fprintf(&b, "%s %d\n", queue, p.queueDepth)
+
+	info := buildinfo.Read("")
+	if p.buildInfo != nil {
+		info = *p.buildInfo
+	}
+	build := p.namespace + "_build_info"
+	fmt.Fprintf(&b, "# HELP %s Build identity of the running prism binary.\n", build)
+	fmt.Fprintf(&b, "# TYPE %s gauge\n", build)
+	fmt.Fprintf(&b, "%s{version=%s,commit=%s,modified=%s,go_version=%s,go_stellar_sdk=%s,stellar_xdr_lens=%s} 1\n",
+		build,
+		promQuote(info.Version),
+		promQuote(info.Commit),
+		promQuote(strconv.FormatBool(info.Modified)),
+		promQuote(info.GoVersion),
+		promQuote(info.StellarGoSDK),
+		promQuote(info.StellarXDRLens))
+
+	if p.rpcInfoSet {
+		rpcInfo := p.namespace + "_rpc_info"
+		fmt.Fprintf(&b, "# HELP %s RPC server version, captive-core version and protocol version.\n", rpcInfo)
+		fmt.Fprintf(&b, "# TYPE %s gauge\n", rpcInfo)
+		fmt.Fprintf(&b, "%s{rpc_version=%s,captive_core_version=%s,protocol_version=%s} 1\n",
+			rpcInfo,
+			promQuote(p.rpcVersion),
+			promQuote(p.captiveCoreVersion),
+			promQuote(strconv.FormatUint(uint64(p.protocolVersion), 10)),
+		)
+	}
+
+	if len(p.rpcEndpoints) > 0 {
+		eps := make([]rpc.EndpointStatus, len(p.rpcEndpoints))
+		copy(eps, p.rpcEndpoints)
+		sort.Slice(eps, func(i, j int) bool { return eps[i].URL < eps[j].URL })
+
+		headMetric := p.namespace + "_rpc_endpoint_latest_ledger"
+		fmt.Fprintf(&b, "# HELP %s Latest ledger reported by each pooled RPC endpoint.\n", headMetric)
+		fmt.Fprintf(&b, "# TYPE %s gauge\n", headMetric)
+		for _, ep := range eps {
+			fmt.Fprintf(&b, "%s{endpoint=%s} %d\n", headMetric, promQuote(ep.URL), ep.LatestLedger)
+		}
+
+		lagMetric := p.namespace + "_rpc_endpoint_lag_ledgers"
+		fmt.Fprintf(&b, "# HELP %s Ledgers each pooled RPC endpoint trails the best known chain head.\n", lagMetric)
+		fmt.Fprintf(&b, "# TYPE %s gauge\n", lagMetric)
+		for _, ep := range eps {
+			fmt.Fprintf(&b, "%s{endpoint=%s} %d\n", lagMetric, promQuote(ep.URL), ep.Lag)
+		}
+
+		stateMetric := p.namespace + "_rpc_endpoint_state"
+		fmt.Fprintf(&b, "# HELP %s Current routing state of each pooled RPC endpoint (1 for active state, 0 otherwise).\n", stateMetric)
+		fmt.Fprintf(&b, "# TYPE %s gauge\n", stateMetric)
+		allStates := []rpc.EndpointState{
+			rpc.EndpointStateHealthy,
+			rpc.EndpointStateLagging,
+			rpc.EndpointStateUnhealthy,
+		}
+		for _, ep := range eps {
+			for _, st := range allStates {
+				v := 0
+				if ep.State == st {
+					v = 1
+				}
+				fmt.Fprintf(&b, "%s{endpoint=%s,state=%s} %d\n", stateMetric, promQuote(ep.URL), promQuote(string(st)), v)
+			}
+		}
+	}
 
 	return b.String()
 }

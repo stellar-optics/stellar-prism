@@ -2,9 +2,13 @@ package stream
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/stellar/go-stellar-sdk/xdr"
 
@@ -15,6 +19,15 @@ import (
 // change streams. It matches the transaction page size because changes are
 // extracted from transaction metadata.
 const DefaultStorageChangePageLimit = DefaultTransactionPageLimit
+
+// DefaultTTLWarningLedgers is the default remaining-ledger threshold below
+// which a TTL record is flagged as a warning.
+const DefaultTTLWarningLedgers uint32 = 1000
+
+// DefaultLedgerCloseTime is the average close time assumed when a TTL warning
+// threshold is given as a duration (for example "7d"). Stellar ledgers target
+// about five seconds.
+const DefaultLedgerCloseTime = 5 * time.Second
 
 // Storage change types exposed to filters and sinks.
 const (
@@ -45,6 +58,110 @@ type StorageChangeQuery struct {
 	// EntryTypes limits results to contract_data, contract_code or ttl.
 	// Empty means all three.
 	EntryTypes []string
+	// Keys limits results to contract data entries whose storage key is one
+	// of these base64 XDR ScVals, for example a Balance(address) map key or
+	// the contract instance key (AAAAFA==). Contract code and TTL entries
+	// have no ScVal key and are therefore omitted when this filter is set.
+	// See docs/guides/storage_change_streaming.md.
+	Keys []string
+	// TTLWarningLedgers is the remaining-ledger threshold for TTL entries.
+	// Zero uses DefaultTTLWarningLedgers unless TTLWarningLedgersSet is true.
+	TTLWarningLedgers uint32
+	// TTLWarningLedgersSet lets a caller configure an explicit zero threshold,
+	// which disables TTL warnings.
+	TTLWarningLedgersSet bool
+	// TTLWarningPersistentLedgers overrides TTLWarningLedgers for persistent
+	// entries. Zero falls back to TTLWarningLedgers unless the Set flag is true.
+	TTLWarningPersistentLedgers    uint32
+	TTLWarningPersistentLedgersSet bool
+	// TTLWarningTemporaryLedgers overrides TTLWarningLedgers for temporary
+	// entries. Zero falls back to TTLWarningLedgers unless the Set flag is true.
+	TTLWarningTemporaryLedgers    uint32
+	TTLWarningTemporaryLedgersSet bool
+}
+
+// ttlWarningThresholds holds the resolved thresholds used by a source.
+type ttlWarningThresholds struct {
+	defaultThreshold    uint32
+	persistentThreshold uint32
+	temporaryThreshold  uint32
+}
+
+// ParseTTLWarningLedgers parses a TTL warning threshold given either as a
+// non-negative ledger count ("1500") or as a duration ("7d", "36h"). A
+// duration is converted to ledgers using averageCloseTime; when that is zero
+// or negative, DefaultLedgerCloseTime is used. A zero count disables warnings.
+func ParseTTLWarningLedgers(value string, averageCloseTime time.Duration) (uint32, error) {
+	v := strings.TrimSpace(strings.ToLower(value))
+	if v == "" {
+		return 0, fmt.Errorf("empty TTL warning threshold")
+	}
+	if averageCloseTime <= 0 {
+		averageCloseTime = DefaultLedgerCloseTime
+	}
+	if days, ok := strings.CutSuffix(v, "d"); ok {
+		n, err := strconv.ParseUint(strings.TrimSpace(days), 10, 32)
+		if err != nil {
+			return 0, fmt.Errorf("%q: expected a whole number of days, such as 7d", value)
+		}
+		return ledgersForDuration(time.Duration(n)*24*time.Hour, averageCloseTime), nil
+	}
+	if n, err := strconv.ParseUint(v, 10, 32); err == nil {
+		return uint32(n), nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		return 0, fmt.Errorf("%q: expected a ledger count or duration such as 7d or 36h", value)
+	}
+	if d < 0 {
+		return 0, fmt.Errorf("%q must not be negative", value)
+	}
+	return ledgersForDuration(d, averageCloseTime), nil
+}
+
+func ledgersForDuration(d, averageCloseTime time.Duration) uint32 {
+	if d <= 0 {
+		return 0
+	}
+	ledgers := math.Ceil(float64(d) / float64(averageCloseTime))
+	if ledgers < 1 {
+		return 1
+	}
+	if ledgers > math.MaxUint32 {
+		return math.MaxUint32
+	}
+	return uint32(ledgers)
+}
+
+func resolveTTLWarningThresholds(q StorageChangeQuery) ttlWarningThresholds {
+	defaultThreshold := DefaultTTLWarningLedgers
+	if q.TTLWarningLedgersSet || q.TTLWarningLedgers != 0 {
+		defaultThreshold = q.TTLWarningLedgers
+	}
+	persistent := defaultThreshold
+	if q.TTLWarningPersistentLedgersSet || q.TTLWarningPersistentLedgers != 0 {
+		persistent = q.TTLWarningPersistentLedgers
+	}
+	temporary := defaultThreshold
+	if q.TTLWarningTemporaryLedgersSet || q.TTLWarningTemporaryLedgers != 0 {
+		temporary = q.TTLWarningTemporaryLedgers
+	}
+	return ttlWarningThresholds{
+		defaultThreshold:    defaultThreshold,
+		persistentThreshold: persistent,
+		temporaryThreshold:  temporary,
+	}
+}
+
+func (t ttlWarningThresholds) forDurability(durability string) uint32 {
+	switch durability {
+	case "persistent":
+		return t.persistentThreshold
+	case "temporary":
+		return t.temporaryThreshold
+	default:
+		return t.defaultThreshold
+	}
 }
 
 // StorageChangeSource streams contract-related ledger entry mutations by
@@ -58,6 +175,13 @@ type StorageChangeSource struct {
 	query   StorageChangeQuery
 	changes map[string]bool
 	entries map[string]bool
+	// keys holds the canonical base64 XDR of every --key filter value.
+	keys       map[string]bool
+	entryState map[string]string
+	// keyDurability maps a hex key hash to the durability of its target
+	// entry, so TTL records can apply the persistent or temporary threshold.
+	keyDurability map[string]string
+	thresholds    ttlWarningThresholds
 }
 
 // NewStorageChangeSource returns a Source over the given RPC client.
@@ -83,15 +207,74 @@ func NewStorageChangeSource(client rpc.Client, q StorageChangeQuery) (*StorageCh
 		return nil, fmt.Errorf("storage change source: %w", err)
 	}
 
+	keys, err := normalizeScValKeys(q.Keys)
+	if err != nil {
+		return nil, fmt.Errorf("storage change source: %w", err)
+	}
+
 	return &StorageChangeSource{
 		tx: NewTransactionSource(client, TransactionQuery{
 			StartLedger: q.StartLedger,
 			PageLimit:   q.PageLimit,
 		}),
-		query:   q,
-		changes: changes,
-		entries: entries,
+		query:         q,
+		changes:       changes,
+		entries:       entries,
+		keys:          keys,
+		entryState:    make(map[string]string),
+		keyDurability: make(map[string]string),
+		thresholds:    resolveTTLWarningThresholds(q),
 	}, nil
+}
+
+// normalizeScValKeys decodes every key filter as a base64 XDR ScVal and
+// re-encodes it, so two spellings of the same value (padding, whitespace)
+// compare equal and a malformed value is reported up front.
+func normalizeScValKeys(values []string) (map[string]bool, error) {
+	if len(values) == 0 {
+		return nil, nil
+	}
+	set := make(map[string]bool, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		var key xdr.ScVal
+		if err := xdr.SafeUnmarshalBase64(value, &key); err != nil {
+			return nil, fmt.Errorf("invalid --key %q: want a base64 XDR ScVal: %w", value, err)
+		}
+		canonical, err := xdr.MarshalBase64(key)
+		if err != nil {
+			return nil, fmt.Errorf("invalid --key %q: %w", value, err)
+		}
+		set[canonical] = true
+	}
+	if len(set) == 0 {
+		return nil, nil
+	}
+	return set, nil
+}
+
+// matchesKey reports whether a change passes the --key filter. Only contract
+// data entries carry an ScVal key, so every other entry type is rejected
+// while the filter is set.
+func (s *StorageChangeSource) matchesKey(change *xdr.LedgerEntryChange) (bool, error) {
+	if len(s.keys) == 0 {
+		return true, nil
+	}
+	key, err := change.LedgerKey()
+	if err != nil {
+		return false, fmt.Errorf("reading ledger key: %w", err)
+	}
+	if key.Type != xdr.LedgerEntryTypeContractData || key.ContractData == nil {
+		return false, nil
+	}
+	encoded, err := xdr.MarshalBase64(key.ContractData.Key)
+	if err != nil {
+		return false, fmt.Errorf("encoding storage key: %w", err)
+	}
+	return s.keys[encoded], nil
 }
 
 func normalizeSet(values []string, allowed ...string) (map[string]bool, error) {
@@ -128,6 +311,8 @@ func (s *StorageChangeSource) Name() string { return "storage_changes" }
 func (s *StorageChangeSource) Rewind(ledger uint32) {
 	s.query.StartLedger = ledger
 	s.tx.Rewind(ledger)
+	s.entryState = make(map[string]string)
+	s.keyDurability = make(map[string]string)
 }
 
 // CursorLedger implements Source.
@@ -145,9 +330,9 @@ func (s *StorageChangeSource) Fetch(ctx context.Context, cursor string) (Batch, 
 	out := Batch{
 		Records:    make([]Record, 0, len(batch.Records)),
 		NextCursor: batch.NextCursor,
-		Latest:     batch.Latest,
-		Oldest:     batch.Oldest,
-		Full:       batch.Full,
+		Latest:     batch.Latest, LatestCloseTime: batch.LatestCloseTime,
+		Oldest: batch.Oldest,
+		Full:   batch.Full,
 	}
 	for i := range batch.Records {
 		tx := batch.Records[i].Transaction
@@ -183,14 +368,37 @@ func (s *StorageChangeSource) extract(record *Record) ([]Record, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.recordDurability(groups)
 
 	var records []Record
+	transactionState := make(map[string]string)
+	touched := make(map[string]bool)
 	for _, group := range groups {
 		for i := range group {
 			change := &group[i]
 			if change.Type == xdr.LedgerEntryChangeTypeLedgerEntryState {
-				// State changes restate an entry the transaction read; they
-				// are not mutations and would duplicate the stream.
+				entry, ok := change.GetLedgerEntry()
+				if !ok {
+					continue
+				}
+				key, err := change.LedgerKey()
+				if err != nil {
+					return nil, fmt.Errorf("reading state ledger key: %w", err)
+				}
+				keyXDR, err := key.MarshalBinaryBase64()
+				if err != nil {
+					return nil, fmt.Errorf("encoding state ledger key: %w", err)
+				}
+				entryXDR, err := xdr.MarshalBase64(entry)
+				if err != nil {
+					return nil, fmt.Errorf("encoding state ledger entry: %w", err)
+				}
+				if !touched[keyXDR] {
+					transactionState[keyXDR] = entryXDR
+				}
+				if _, exists := s.entryState[keyXDR]; !exists {
+					s.entryState[keyXDR] = entryXDR
+				}
 				continue
 			}
 
@@ -201,7 +409,27 @@ func (s *StorageChangeSource) extract(record *Record) ([]Record, error) {
 			if !ok {
 				continue
 			}
+			previous, found := transactionState[payload.KeyXDR]
+			if found {
+				delete(transactionState, payload.KeyXDR)
+			} else {
+				previous, found = s.entryState[payload.KeyXDR]
+			}
+			if found {
+				payload.PreviousEntryXDR = previous
+			}
+			touched[payload.KeyXDR] = true
+			if payload.ChangeType == StorageChangeRemoved {
+				delete(s.entryState, payload.KeyXDR)
+			} else if payload.EntryXDR != "" {
+				s.entryState[payload.KeyXDR] = payload.EntryXDR
+			}
 			if !s.matches(payload) {
+				continue
+			}
+			if ok, err := s.matchesKey(change); err != nil {
+				return nil, err
+			} else if !ok {
 				continue
 			}
 			if payload.EntryType == StorageEntryTTL && payload.EntryXDR != "" {
@@ -211,7 +439,9 @@ func (s *StorageChangeSource) extract(record *Record) ([]Record, error) {
 					if payload.LiveUntilLedger > record.Sequence {
 						payload.RemainingTTL = payload.LiveUntilLedger - record.Sequence
 					}
-					payload.TTLWarning = payload.RemainingTTL < 1000
+					threshold := s.thresholds.forDurability(s.keyDurability[payload.KeyHash])
+					payload.TTLWarningThreshold = threshold
+					payload.TTLWarning = threshold > 0 && payload.RemainingTTL < threshold
 				}
 			}
 
@@ -226,6 +456,47 @@ func (s *StorageChangeSource) extract(record *Record) ([]Record, error) {
 		}
 	}
 	return records, nil
+}
+
+// recordDurability remembers the durability of every contract data or code
+// key in a transaction so TTL records can select a durability-specific
+// threshold. TTL entries identify their target only by key hash, which is the
+// SHA-256 of the target's LedgerKey XDR.
+func (s *StorageChangeSource) recordDurability(groups [][]xdr.LedgerEntryChange) {
+	for _, group := range groups {
+		for i := range group {
+			key, err := group[i].LedgerKey()
+			if err != nil {
+				continue
+			}
+			durability := ""
+			switch key.Type {
+			case xdr.LedgerEntryTypeContractData:
+				if key.ContractData == nil {
+					continue
+				}
+				switch key.ContractData.Durability {
+				case xdr.ContractDataDurabilityPersistent:
+					durability = "persistent"
+				case xdr.ContractDataDurabilityTemporary:
+					durability = "temporary"
+				}
+			case xdr.LedgerEntryTypeContractCode:
+				durability = "persistent"
+			default:
+				continue
+			}
+			if durability == "" {
+				continue
+			}
+			raw, err := key.MarshalBinary()
+			if err != nil {
+				continue
+			}
+			sum := sha256.Sum256(raw)
+			s.keyDurability[hex.EncodeToString(sum[:])] = durability
+		}
+	}
 }
 
 // metaChanges returns the ledger entry change groups of a transaction in

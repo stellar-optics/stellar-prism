@@ -79,6 +79,46 @@ func TestWebSocketSubscriptionsAndShutdown(t *testing.T) {
 		t.Fatal("emit after shutdown")
 	}
 }
+func TestWebSocketAuthRequiresBearerToken(t *testing.T) {
+	s := NewWebSocket()
+	rejections := 0
+	s.SetAuth("s3cret", func() { rejections++ })
+	server := httptest.NewServer(s)
+	defer server.Close()
+	defer s.Close()
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/events"
+
+	for _, auth := range []string{"", "Bearer wrong"} {
+		header := http.Header{}
+		if auth != "" {
+			header.Set("Authorization", auth)
+		}
+		conn, resp, err := websocket.DefaultDialer.Dial(wsURL, header)
+		if conn != nil {
+			_ = conn.Close()
+		}
+		if err == nil {
+			t.Fatalf("websocket dial with Authorization %q was accepted", auth)
+		}
+		if resp == nil || resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("Authorization %q: response = %v, want 401", auth, resp)
+		}
+		_ = resp.Body.Close()
+	}
+	if rejections != 2 {
+		t.Fatalf("rejections = %d, want 2", rejections)
+	}
+
+	conn, resp, err := websocket.DefaultDialer.Dial(wsURL, http.Header{"Authorization": []string{"Bearer s3cret"}})
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	if err != nil {
+		t.Fatalf("websocket dial with valid token: %v", err)
+	}
+	_ = conn.Close()
+}
+
 func TestWebSocketMalformedSubscriptionAndOrigin(t *testing.T) {
 	s := NewWebSocket()
 	server := httptest.NewServer(s)

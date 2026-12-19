@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"time"
 )
 
 // Batch is one page of records returned by a Source, together with the
@@ -17,6 +18,11 @@ type Batch struct {
 	NextCursor string
 	// Latest is the newest ledger the server has ingested.
 	Latest uint32
+	// LatestCloseTime is when Latest closed, when the server reports it. The
+	// adaptive poller uses it to measure real ledger close intervals instead
+	// of inferring them from when a poll happened to notice the head move.
+	// Zero means unknown.
+	LatestCloseTime time.Time
 	// Oldest is the oldest ledger the server still retains. Data before this
 	// point has been pruned and is unrecoverable — the only way a gap can
 	// occur.
@@ -61,7 +67,16 @@ type Source interface {
 // Sink applies natural backpressure to polling. That is deliberate: there is
 // no internal queue to grow without bound when a downstream consumer stalls.
 //
-// To add a new output format, implement this interface. See
+// The tailer persists the stream position as soon as Emit returns nil, so a
+// nil return is the sink taking responsibility for the record. A sink that
+// buffers internally should bound the buffer and block in Emit when it is
+// full rather than drop records, and deliver everything it holds in Flush.
+// A sink that owns connections or goroutines should also implement
+// io.Closer; the CLI calls Close after the final Flush.
+//
+// To add a new output format, implement this interface. The step-by-step
+// guide, including backpressure and concurrency rules and a complete Redis
+// Streams sink, is docs/contributing/authoring_custom_sinks.md; see also
 // docs/architecture.md.
 type Sink interface {
 	// Emit writes a single record.
@@ -69,6 +84,35 @@ type Sink interface {
 	// Flush releases any buffered output. It is called when the stream ends,
 	// including on cancellation.
 	Flush() error
+}
+
+// ContextSink is a Sink that accepts the caller's context.
+//
+// The tailer passes the context of the page being processed, so a sink that
+// creates trace spans can nest them under the poll_page span and see where a
+// record's time was actually spent. Sinks that do not implement it are still
+// supported: the tailer falls back to Emit and the sink's work appears in the
+// stream's own sink_write span instead.
+type ContextSink interface {
+	Sink
+	// EmitContext writes a single record. The context carries cancellation,
+	// deadlines and the active trace span.
+	EmitContext(ctx context.Context, r Record) error
+}
+
+// ContextFlusher is a Sink that accepts the caller's context when flushing.
+// The tailer uses it instead of Flush when available, so a cancellation or
+// drain deadline reaches the sink.
+type ContextFlusher interface {
+	FlushContext(ctx context.Context) error
+}
+
+// ImmediateCheckpointer is implemented by unbuffered sinks whose Emit is
+// already durable when it returns (for example NDJSON written to stdout and
+// flushed per record). Such a sink opts out of waiting for a batch flush
+// before the tailer checkpoints the position.
+type ImmediateCheckpointer interface {
+	ImmediateCheckpoint() bool
 }
 
 // SinkFunc adapts a plain function to the Sink interface, for tests and for
@@ -93,7 +137,13 @@ type WriterFlusher interface {
 //
 // This is the only way prism can lose records, and it is always reported
 // rather than silently skipped: a stream with an unannounced hole is worse
-// than one that stops.
+// than one that stops. The CLI exits with status 2 on a GapError.
+//
+// It happens when a consumer is stopped, or falls behind, for longer than the
+// RPC node's retention window. Diagnosis and recovery (--gap-strategy,
+// re-anchoring with --from, `prism rewind`, backfilling the missed range from
+// another provider) are covered step by step in
+// docs/troubleshooting/streaming_gaps_and_lag.md.
 type GapError struct {
 	// Source names the stream that gapped.
 	Source string
