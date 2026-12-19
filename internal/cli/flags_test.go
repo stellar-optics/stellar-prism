@@ -241,3 +241,22 @@ func TestStreamIDsShareOneStateFileAcrossRuns(t *testing.T) {
 		t.Errorf("rewind output %q does not name the stream", out)
 	}
 }
+
+func TestWebStreamingAndArchiveFlagsValidation(t *testing.T) {
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"events", "--gap-strategy", "archive"}, "--gap-strategy archive requires --archive-url"},
+		{[]string{"operations", "--source", "horizon"}, "--source horizon requires --follow"},
+		{[]string{"operations", "--source", "bogus", "--follow"}, "unknown --source"},
+		{[]string{"operations", "--source", "horizon", "--follow", "--since", "1h"}, "--since is resolved against Soroban RPC"},
+		{[]string{"operations", "--source", "horizon", "--follow", "--backfill-workers", "2"}, "--backfill-workers cannot be used"},
+	}
+	for _, tc := range tests {
+		_, _, err := run(t, tc.args...)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%v: error = %v, want %q", tc.args, err, tc.want)
+		}
+	}
+}
