@@ -20,9 +20,28 @@ The rule engine inspects each contract event or ledger close record against conf
 
 ### Configuration
 
-Telegram delivery is available as a Go library sink (`sink.NewTelegramSink`
-with `sink.TelegramOptions{Token, ChatID}`). The CLI does not register Telegram
-alert flags or config keys yet; wiring them up is tracked in the roadmap.
+#### CLI Flags
+```bash
+export PRISM_ALERT_TELEGRAM_TOKEN_FILE=/run/secrets/telegram-token
+prism events \
+  --contract CBGSB... \
+  --alert-rule 'name=LargeTransfer,severity=critical,expr=ledger > 0' \
+  --alert-telegram-token "@$PRISM_ALERT_TELEGRAM_TOKEN_FILE" \
+  --alert-telegram-chat-id "-1001234567890" \
+  --follow
+```
+
+The token stays in a file (or in the `PRISM_ALERT_TELEGRAM_TOKEN`
+environment variable) instead of appearing in shell history and process
+listings. Repeat `--alert-rule` to register multiple rules; each rule accepts
+`name`, `severity` (`info`, `warning`, `error`, or `critical`), `expr` (a
+`--filter-expr` expression), and an optional `description`.
+
+#### Configuration File (`.prism.yaml`)
+```yaml
+alert-telegram-token: "@/run/secrets/telegram-token"
+alert-telegram-chat-id: "-1001234567890"
+```
 
 ### Alert Notification Format
 Alerts delivered to Telegram are formatted in Telegram Markdown:
@@ -47,10 +66,20 @@ Transfer exceeded threshold of 100,000 tokens
 
 ### Configuration
 
-PagerDuty delivery is available as a Go library sink (`sink.NewPagerDutySink`
-with `sink.PagerDutyOptions{RoutingKey}`). The CLI does not register
-PagerDuty alert flags or config keys yet; wiring them up is tracked in the
-roadmap.
+#### CLI Flags
+```bash
+export PRISM_ALERT_PAGERDUTY_ROUTING_KEY_FILE=/run/secrets/pagerduty-routing-key
+prism events \
+  --contract CBGSB... \
+  --alert-rule 'name=LargeTransfer,severity=critical,expr=ledger > 0' \
+  --alert-pagerduty-routing-key "@$PRISM_ALERT_PAGERDUTY_ROUTING_KEY_FILE" \
+  --follow
+```
+
+#### Configuration File (`.prism.yaml`)
+```yaml
+alert-pagerduty-routing-key: "@/run/secrets/pagerduty-routing-key"
+```
 
 ### Severity Mapping
 Alert rule severities map directly to PagerDuty Events API v2 severity levels:
