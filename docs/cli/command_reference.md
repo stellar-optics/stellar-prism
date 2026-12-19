@@ -82,7 +82,8 @@ Accepted by every command.
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--sse` | string | — | alias for --serve-sse |
-| `--ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--ws` | string | — | alias for --serve-ws |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-auth-token` | string | — | require `Authorization: Bearer <token>` on SSE, WebSocket and gRPC (env `PRISM_SERVE_AUTH_TOKEN`; never logged) |
 | `--tls-cert` / `--tls-key` | string | — | TLS certificate and key for served HTTP and gRPC listeners |
@@ -95,7 +96,7 @@ Notes:
   round-robin failover pool.
 - `--network` is checked against the endpoint's network passphrase before
   streaming, so pointing a mainnet config at a testnet RPC fails fast.
-- `--serve-sse`, `--ws` and `--serve-grpc` broadcast the records of whatever
+- `--serve-sse`, `--serve-ws` (alias `--ws`) and `--serve-grpc` broadcast the records of whatever
   streaming command is running, in addition to its normal output.
   [`prism serve`](#prism-serve) is the dedicated command for that.
 
@@ -136,8 +137,7 @@ section lists only the flags that are specific to it, plus its default
 
 - Without `--follow`, a command drains what the server currently has and
   exits; with it, the command keeps polling as ledgers close.
-- `--from` and `--since` are mutually exclusive. With `--datastore-url`,
-  `--from` can reach past RPC retention into a SEP-54 store. Neither can reach further
+- `--from` and `--since` are mutually exclusive. Neither can reach further
   back than the RPC's retention window.
 - `--rewind 500` steps back 500 ledgers from the start point; `--rewind 30m`
   steps back roughly 30 minutes' worth. While following, sending `SIGUSR2`
@@ -156,9 +156,10 @@ prism events --contract CDLZF... --rewind 500 --follow
 | `--max-retries` | int | — | give up after this many consecutive RPC failures (0 means never give up) |
 | `--retry-backoff` | duration | `500ms` | wait before the first retry of a failed RPC call; each further retry doubles it, with jitter (0 uses the default) |
 | `--retry-backoff-max` | duration | `30s` | longest wait between retries of a failed RPC call (0 uses the default) |
-| `--gap-strategy` | string | `"fail"` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "datastore" to recover from --datastore-url |
-| `--datastore-url` | string | — | SEP-54 ledger metadata store for backfill beyond RPC retention (file://, s3:// or gs://); events/ledgers/transactions only. Ledgers older than the RPC floor come from the store, then the stream hands over to RPC |
-| `--max-gap-recoveries` | int | — | limit how many times --gap-strategy resume may skip ahead (0 means no limit) |
+| `--gap-strategy` | string | `"fail"` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--max-gap-recoveries` | int | — | limit how many times --gap-strategy resume or archive may recover (0 means no limit) |
+| `--archive-url` | string | — | base URL or filesystem path of the Stellar History Archive used by --gap-strategy archive |
+| `--gap-archive-url` | string | — | alias for --archive-url |
 
 A failed RPC call is retried with the cursor unchanged, waiting
 `--retry-backoff`, then doubling up to `--retry-backoff-max`, with jitter.
@@ -590,12 +591,15 @@ Default `--page-size`: **100**.
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
+| `--source` | string | `"rpc"` | record source: "rpc" (Soroban RPC) or "horizon" (Horizon /operations SSE) |
+| `--horizon-url` | string | — | Horizon base URL for --source horizon (default $PRISM_HORIZON_URL or https://horizon.stellar.org) |
 | `--source-account` | strings | — | operation source account to include; repeatable |
 | `--type` | strings | — | operation type to include, such as payment or invoke_host_function |
 
 ```console
 prism operations --type payment --type invoke_host_function --follow
 prism operations --source-account G... --json
+prism operations --source horizon --follow --horizon-url https://horizon.stellar.org
 ```
 
 ### prism storage
