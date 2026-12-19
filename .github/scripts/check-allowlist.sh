@@ -22,7 +22,7 @@ while IFS= read -r file; do
     fi
   else
     case "$file" in
-      *.go|go.mod|go.sum|Makefile|LICENSE|*.md|.gitignore|.golangci.yml) ;;
+      *.go|go.mod|go.sum|*.yaml|*.yml|Makefile|Dockerfile|LICENSE|*.md|.gitignore|.golangci.yml) ;;
       *) fail "top-level file is not in the allowlist: $file"; continue ;;
     esac
     continue
