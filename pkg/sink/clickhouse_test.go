@@ -103,15 +103,15 @@ func TestClickHouseSinkSchemaCreation(t *testing.T) {
 	for _, q := range queries {
 		if strings.Contains(q, "stellar_events") && strings.Contains(q, "ReplacingMergeTree()") {
 			foundEvents = true
-			for _, want := range []string{"id String", "contract_id String", "tx_hash String", "op_index UInt32", "event_index UInt32", "topics Array(String)", "data String", "ORDER BY (ledger, id)"} {
+			for _, want := range []string{"id String", "contract_id String", "tx_hash String", "op_index UInt32", "event_index UInt32", "topics Array(String)", "data String", "ORDER BY (ledger, contract_id, timestamp)"} {
 				if !strings.Contains(q, want) {
 					t.Errorf("stellar_events DDL missing %q:\n%s", want, q)
 				}
 			}
 		}
-		if strings.Contains(q, "stellar_transactions") && strings.Contains(q, "ReplacingMergeTree()") {
+		if strings.Contains(q, "stellar_transactions") && strings.Contains(q, "MergeTree()") && !strings.Contains(q, "ReplacingMergeTree()") {
 			foundTx = true
-			for _, want := range []string{"tx_hash String", "status String", "ops_count UInt32", "ORDER BY (ledger, tx_hash)"} {
+			for _, want := range []string{"tx_hash String", "status String", "ops_count UInt32", "ORDER BY (ledger, tx_hash, timestamp)"} {
 				if !strings.Contains(q, want) {
 					t.Errorf("stellar_transactions DDL missing %q:\n%s", want, q)
 				}
@@ -123,7 +123,7 @@ func TestClickHouseSinkSchemaCreation(t *testing.T) {
 		t.Errorf("did not find CREATE TABLE stellar_events with ReplacingMergeTree() in queries: %v", queries)
 	}
 	if !foundTx {
-		t.Errorf("did not find CREATE TABLE stellar_transactions with ReplacingMergeTree() in queries: %v", queries)
+		t.Errorf("did not find CREATE TABLE stellar_transactions with MergeTree() in queries: %v", queries)
 	}
 }
 

@@ -459,7 +459,7 @@ func (s *ClickHouseSink) flushLocked(ctx context.Context) error {
 		inserted += int64(len(*buf))
 		*buf = nil
 	}
-	flush("stellar_events", []string{"timestamp", "ledger", "contract_id", "topics", "data"}, &s.eventsBuf)
+	flush("stellar_events", []string{"id", "timestamp", "ledger", "contract_id", "tx_hash", "op_index", "event_index", "topics", "data"}, &s.eventsBuf)
 	flush("stellar_transactions", []string{"timestamp", "ledger", "tx_hash", "status", "successful", "fee", "ops_count", "fee_bump", "source_account"}, &s.txBuf)
 	flush("stellar_ledgers", []string{"timestamp", "ledger", "hash", "header_xdr"}, &s.ledgerBuf)
 	flush("stellar_operations", []string{"timestamp", "ledger", "tx_hash", "op_index", "type", "source_account", "result_code", "parameters_xdr", "result_xdr"}, &s.opBuf)
