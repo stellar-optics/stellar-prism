@@ -59,10 +59,14 @@ func TestFlushAlignedCheckpointReplaysBufferedRecordsOnRestart(t *testing.T) {
 		t.Fatalf("OpenStateFile() error = %v", err)
 	}
 	sink1 := &bufferedSink{flushErr: errors.New("crash before flush")}
-	runErr := stream.NewTailer(newCheckpointTestSource(t, 10, 5), sink1, stream.Options{
+	t1, t1Err := stream.NewTailer(newCheckpointTestSource(t, 10, 5), sink1, stream.Options{
 		State: state,
 		Clock: newFakeClock(),
-	}).Run(context.Background())
+	})
+	if t1Err != nil {
+		t.Fatal(t1Err)
+	}
+	runErr := t1.Run(context.Background())
 	if runErr == nil {
 		t.Fatal("Run() error = nil, want the simulated crash before flush")
 	}
@@ -74,10 +78,14 @@ func TestFlushAlignedCheckpointReplaysBufferedRecordsOnRestart(t *testing.T) {
 	}
 
 	sink2 := &bufferedSink{}
-	if err := stream.NewTailer(newCheckpointTestSource(t, 10, 5), sink2, stream.Options{
+	t2, t2Err := stream.NewTailer(newCheckpointTestSource(t, 10, 5), sink2, stream.Options{
 		State: state,
 		Clock: newFakeClock(),
-	}).Run(context.Background()); err != nil {
+	})
+	if t2Err != nil {
+		t.Fatal(t2Err)
+	}
+	if err := t2.Run(context.Background()); err != nil {
 		t.Fatalf("restart Run() error = %v", err)
 	}
 	if len(sink2.flushed) != 10 {
@@ -96,10 +104,14 @@ func TestCheckpointFrequencyBoundedByFlushes(t *testing.T) {
 		t.Fatalf("OpenStateFile() error = %v", err)
 	}
 	sink := &bufferedSink{}
-	if err := stream.NewTailer(newCheckpointTestSource(t, 20, 5), sink, stream.Options{
+	t3, t3Err := stream.NewTailer(newCheckpointTestSource(t, 20, 5), sink, stream.Options{
 		State: state,
 		Clock: newFakeClock(),
-	}).Run(context.Background()); err != nil {
+	})
+	if t3Err != nil {
+		t.Fatal(t3Err)
+	}
+	if err := t3.Run(context.Background()); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
 	if len(sink.flushed) != 20 {

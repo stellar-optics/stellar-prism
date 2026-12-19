@@ -937,7 +937,7 @@ func (s *streamFlags) options(stderr io.Writer, quiet bool) (stream.Options, err
 		return level >= minimum
 	}
 
-	return stream.Options{
+	opts := stream.Options{
 		Follow:       s.follow,
 		Limit:        s.limit,
 		Filter:       s.filter,
@@ -979,7 +979,11 @@ func (s *streamFlags) options(stderr io.Writer, quiet bool) (stream.Options, err
 					event.Gap, event.Gap.Oldest)
 			}
 		},
-	}, nil
+	}
+	if err := opts.Validate(); err != nil {
+		return stream.Options{}, err
+	}
+	return opts, nil
 }
 
 // resolveSince converts the --since window into an approximate start ledger
@@ -2034,7 +2038,11 @@ func runStream(
 		}
 	}
 
-	tailer := stream.NewTailer(src, out, opts)
+	tailer, err := stream.NewTailer(src, out, opts)
+	if err != nil {
+		closeSink(out)
+		return err
+	}
 	summary.start()
 	runErr := tailer.Run(ctx)
 

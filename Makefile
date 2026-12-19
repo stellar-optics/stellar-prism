@@ -1,3 +1,5 @@
+.PHONY: test test-e2e bench lint fmt docs build
+
 test:
 	go test -v -race ./...
 
@@ -17,6 +19,12 @@ lint:
 
 fmt:
 	go fmt ./...
+
+# Regenerate the committed CLI reference from the cobra command tree. The
+# generated region in docs/cli/command_reference.md is replaced in place, so
+# the hand-written guidance around it is preserved.
+docs:
+	go run ./cmd/prism gendocs markdown --dir docs/cli
 
 build:
 	go build ./...

@@ -1,0 +1,110 @@
+## prism
+
+Tail, filter and decode live Stellar and Soroban data
+
+### Synopsis
+
+prism streams Stellar and Soroban data from RPC and decodes it as it arrives.
+
+It follows contract events and ledger closes the way tail -f follows a file,
+reconnecting through dropped connections without losing or repeating records,
+and emitting NDJSON so a stream pipes straight into jq.
+
+XDR is decoded and rendered by stellar-xdr-lens, so values look exactly as
+they do under `lens decode`.
+
+For a one-shot look at events with contract-spec-decoded parameters, the
+official `stellar events` command does that better. prism is for watching.
+
+Pass --wire-log <file> to record the raw RPC exchanges for debugging. The
+Authorization header, cookies and credential-bearing query values are
+redacted before anything is written.
+
+```
+prism [flags]
+```
+
+### Examples
+
+```
+  # Follow a contract's events as they happen
+  prism events --contract CBGSB... --follow
+
+  # Pipe a live stream into jq
+  prism events --contract CBGSB... --follow --json | jq -r '.value.value.U32'
+
+  # Backfill from a ledger, then keep following
+  prism events --contract CBGSB... --from 1234567 --follow
+
+  # Record the stream cursor in PostgreSQL instead of the state file
+  prism events --contract CBGSB... --follow --pg-dsn "$DATABASE_URL"
+
+  # Archive a backfill as columnar Parquet parts
+  prism transactions --from 1234567 --limit 100000 --parquet-dir ./txs
+
+  # Explain a transaction, through the lens explain path
+  prism tx 3389e9f0...
+```
+
+### Options
+
+```
+      --color string                  when to colourise output: "auto", "always" or "never" (default "auto")
+      --config string                 explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md
+      --dry-run                       validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming
+  -H, --header stringArray            custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS)
+  -h, --help                          help for prism
+      --insecure-skip-network-check   skip RPC network passphrase validation
+      --metrics-port int              serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence)
+      --network string                expected Stellar network: testnet, mainnet, futurenet, or standalone (default "testnet")
+      --otel-endpoint string          OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing)
+      --otel-sample-rate float        fraction of traces to sample, between 0 and 1 (default 1)
+      --pprof-port int                serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables)
+      --rpc-max-lag uint32            maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing (default 10)
+      --rpc-timeout duration          timeout for a single RPC call (default 30s)
+      --rpc-url stringArray           Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org)
+      --serve-auth-token string       require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN)
+      --serve-grpc string             serve gRPC PrismStream at this listen address
+      --serve-sse string              broadcast SSE at this listen address (/events); retains 1024 records for replay
+      --serve-ws string               broadcast WebSocket events at this listen address (/events or /ws)
+      --sse string                    alias for --serve-sse
+      --strict-protocol               exit with an error before streaming if the RPC reports a protocol version newer than the supported range
+      --tls-auto-reload               dynamically reload TLS certificate on file change
+      --tls-cert string               path to TLS certificate file (PEM)
+      --tls-client-ca string          require and verify client certificates signed by this CA (PEM); enables mTLS
+      --tls-key string                path to TLS private key file (PEM)
+      --wire-log string               write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr)
+      --wire-log-max-body int         maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture)
+      --ws string                     alias for --serve-ws
+```
+
+### SEE ALSO
+
+* [prism abi](prism_abi.md)	 - Resolve a contract's on-chain ABI spec
+* [prism aggregate](prism_aggregate.md)	 - Aggregate events over time windows
+* [prism audit](prism_audit.md)	 - Verify NDJSON stream integrity
+* [prism audit-verify](prism_audit-verify.md)	 - Verify a tamper-evident audit trail
+* [prism benchmark](prism_benchmark.md)	 - Measure end-to-end ingestion and sink throughput
+* [prism completion](prism_completion.md)	 - Generate a shell autocompletion script
+* [prism contracts](prism_contracts.md)	 - Stream watched contract upgrades and state maintenance
+* [prism diff](prism_diff.md)	 - Diff transactions or follow contract storage changes
+* [prism dlq](prism_dlq.md)	 - Replay dead-lettered records from a DLQ file or directory
+* [prism doctor](prism_doctor.md)	 - Inspect RPC connectivity, configured sinks, state permissions and system limits
+* [prism events](prism_events.md)	 - Stream Soroban contract events
+* [prism fee-stats](prism_fee-stats.md)	 - Stream Stellar ledger fee metrics
+* [prism gendocs](prism_gendocs.md)	 - Generate man pages or Markdown command reference
+* [prism generate-types](prism_generate-types.md)	 - Generate typed Go structs from contract WASM event specs
+* [prism health](prism_health.md)	 - Check RPC health and ledger latency
+* [prism ledgers](prism_ledgers.md)	 - Stream ledger close metadata
+* [prism operations](prism_operations.md)	 - Stream individual transaction operations
+* [prism replay](prism_replay.md)	 - Stream historical ledgers from Stellar history archive buckets
+* [prism rewind](prism_rewind.md)	 - Rewind a state file so a stream can replay records
+* [prism serve](prism_serve.md)	 - Broadcast live contract events over SSE or WebSocket
+* [prism simulate](prism_simulate.md)	 - Continuously simulate a transaction template
+* [prism storage](prism_storage.md)	 - Stream contract storage changes
+* [prism trades](prism_trades.md)	 - Stream Stellar path payments and Soroban swap events
+* [prism transactions](prism_transactions.md)	 - Stream transactions, optionally filtered by status or envelope
+* [prism tx](prism_tx.md)	 - Fetch a transaction and explain it in plain English
+* [prism version](prism_version.md)	 - Print the prism version and build metadata
+* [prism wasm](prism_wasm.md)	 - Stream WASM uploads and contract deployments
+

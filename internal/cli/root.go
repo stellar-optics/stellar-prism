@@ -350,8 +350,8 @@ redacted before anything is written.`,
   # Backfill from a ledger, then keep following
   prism events --contract CBGSB... --from 1234567 --follow
 
-  # Ingest into PostgreSQL or TimescaleDB
-  prism events --contract CBGSB... --follow --timescale-dsn "$DATABASE_URL"
+  # Record the stream cursor in PostgreSQL instead of the state file
+  prism events --contract CBGSB... --follow --pg-dsn "$DATABASE_URL"
 
   # Archive a backfill as columnar Parquet parts
   prism transactions --from 1234567 --limit 100000 --parquet-dir ./txs

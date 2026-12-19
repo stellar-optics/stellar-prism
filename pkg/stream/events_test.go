@@ -556,7 +556,10 @@ func TestTailerRecordBufferReusePreservesDeliveredRecords(t *testing.T) {
 		delivered = append(delivered, record)
 		return nil
 	})
-	tailer := NewTailer(source, sink, Options{})
+	tailer, newTailerErr := NewTailer(source, sink, Options{})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tailer.Run(context.Background()); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}

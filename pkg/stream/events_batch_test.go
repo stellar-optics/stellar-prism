@@ -125,7 +125,10 @@ func TestEventSourceMultiGroupMergeDoesNotDropEventsAcrossPages(t *testing.T) {
 	}
 
 	sink := &collector{}
-	tailer := stream.NewTailer(src, sink, stream.Options{})
+	tailer, tErr := stream.NewTailer(src, sink, stream.Options{})
+	if tErr != nil {
+		t.Fatalf("NewTailer() error = %v", tErr)
+	}
 	if err := tailer.Run(context.Background()); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}

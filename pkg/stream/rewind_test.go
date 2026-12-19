@@ -317,13 +317,16 @@ func TestTailAppliesRewind(t *testing.T) {
 	}
 
 	var rewinds []stream.RewindTarget
-	tl := stream.NewTailer(src, sink, stream.Options{
+	tl, newTailerErr := stream.NewTailer(src, sink, stream.Options{
 		Clock:  newFakeClock(),
 		Rewind: controller,
 		OnRewind: func(target stream.RewindTarget) {
 			rewinds = append(rewinds, target)
 		},
 	})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tl.Run(context.Background()); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -395,11 +398,14 @@ func TestTailRewindsWhileFollowing(t *testing.T) {
 		})
 	}
 
-	tl := stream.NewTailer(src, sink, stream.Options{
+	tl, newTailerErr := stream.NewTailer(src, sink, stream.Options{
 		Follow: true,
 		Clock:  clock,
 		Rewind: controller,
 	})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tl.Run(ctx); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -457,10 +463,13 @@ func TestTailRewindChecksRetentionOnlyOnce(t *testing.T) {
 		})
 	}
 
-	tl := stream.NewTailer(src, sink, stream.Options{
+	tl, newTailerErr := stream.NewTailer(src, sink, stream.Options{
 		Clock:  newFakeClock(),
 		Rewind: controller,
 	})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tl.Run(context.Background()); err != nil {
 		t.Fatalf("Run() error = %v, want no gap", err)
 	}
@@ -493,10 +502,13 @@ func TestTailRewindUsesAnExplicitAnchor(t *testing.T) {
 		})
 	}
 
-	tl := stream.NewTailer(src, sink, stream.Options{
+	tl, newTailerErr := stream.NewTailer(src, sink, stream.Options{
 		Clock:  newFakeClock(),
 		Rewind: controller,
 	})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tl.Run(context.Background()); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -545,10 +557,13 @@ func TestTailRewindReportsRetentionGap(t *testing.T) {
 		})
 	}
 
-	tl := stream.NewTailer(src, sink, stream.Options{
+	tl, newTailerErr := stream.NewTailer(src, sink, stream.Options{
 		Clock:  newFakeClock(),
 		Rewind: controller,
 	})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	runErr := tl.Run(context.Background())
 
 	var gap *stream.GapError
@@ -577,10 +592,13 @@ func TestTailRewindNeedsARewinder(t *testing.T) {
 		t.Fatalf("Request() error = %v", err)
 	}
 
-	tl := stream.NewTailer(plainSource{name: "plain"}, &collector{}, stream.Options{
+	tl, newTailerErr := stream.NewTailer(plainSource{name: "plain"}, &collector{}, stream.Options{
 		Clock:  newFakeClock(),
 		Rewind: controller,
 	})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	err := tl.Run(context.Background())
 	if err == nil {
 		t.Fatal("Run() error = nil, want a failure")
@@ -608,10 +626,13 @@ func TestTailRewindNeedsAPosition(t *testing.T) {
 		t.Fatalf("Request() error = %v", err)
 	}
 
-	tl := stream.NewTailer(src, &collector{}, stream.Options{
+	tl, newTailerErr := stream.NewTailer(src, &collector{}, stream.Options{
 		Clock:  newFakeClock(),
 		Rewind: controller,
 	})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	err = tl.Run(context.Background())
 	if err == nil {
 		t.Fatal("Run() error = nil, want a failure")
@@ -635,7 +656,10 @@ func TestTailWithoutARewindControllerIsUnchanged(t *testing.T) {
 	}
 
 	sink := &collector{}
-	tl := stream.NewTailer(src, sink, stream.Options{Clock: newFakeClock()})
+	tl, newTailerErr := stream.NewTailer(src, sink, stream.Options{Clock: newFakeClock()})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tl.Run(context.Background()); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}

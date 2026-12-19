@@ -69,8 +69,21 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-  static-build:
-    name: Static and cross-arch build (CGO_ENABLED=0)
+      - name: Check Markdown for unresolved Verify placeholders
+        run: |
+          if grep -rn --include='*.md' --exclude-dir=.git '⚠ *Verify' .; then
+            echo "::error::Unresolved '⚠ Verify' placeholders remain in Markdown"
+            exit 1
+          fi
+
+      - name: Verify generated CLI reference is up to date
+        run: |
+          go run ./cmd/prism gendocs markdown --dir docs/cli
+          git diff --exit-code -- docs/cli \
+            || { echo "::error::docs/cli is not up to date; run 'make docs'"; exit 1; }
+
+  lint:
+    name: Lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

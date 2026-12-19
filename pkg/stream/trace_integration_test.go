@@ -74,7 +74,10 @@ func TestTailerEmitsPollFilterAndSinkSpans(t *testing.T) {
 		emitted = append(emitted, r)
 		return nil
 	})
-	tailer := NewTailer(src, sink, Options{Limit: 2, Filter: matchEverythingFilter{}})
+	tailer, newTailerErr := NewTailer(src, sink, Options{Limit: 2, Filter: matchEverythingFilter{}})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tailer.Run(context.Background()); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -156,7 +159,11 @@ func TestTailerRecordsFailedSinkOnSpan(t *testing.T) {
 
 	src := &traceStubSource{pages: []Batch{{Records: []Record{{ID: "00000000000000000001", Sequence: 5, Kind: KindEvent, Event: &Event{ContractID: "CABC"}}}}}}
 	sink := SinkFunc(func(Record) error { return errTraceTestSink })
-	if err := NewTailer(src, sink, Options{Limit: 1}).Run(context.Background()); err == nil {
+	tailer, err := NewTailer(src, sink, Options{Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tailer.Run(context.Background()); err == nil {
 		t.Fatal("Run() returned no error for a failing sink")
 	}
 	if err := shutdown(context.Background()); err != nil {

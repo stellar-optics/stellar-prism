@@ -82,6 +82,21 @@ cache it, or accept a local file) and belongs in `lens` rather than `prism`,
 since `lens decode` would benefit identically. Probably the highest-value item
 here, and the largest.
 
+### Complete trade normalization
+
+`prism trades` currently normalizes classic path-payment operations and Soroban
+swap events into one record per operation. Still missing:
+
+- separate `liquidity_pool` trade records with `liquidity_pool_id` set, pool
+  IDs used as sellers, and reserve-delta validation against ledger metadata
+- filtering by pool ID (`--pool <id>`)
+- offer-book fills from `ManageSellOffer`, `ManageBuyOffer` and
+  `CreatePassiveSellOffer`
+- one trade record per hop for multi-hop path payments
+- decimal scaling for Soroban amounts via each token contract's `decimals()`
+- recording the emitting contract ID for Soroban swaps
+- OHLC / candle aggregation
+
 ### Better `--follow` ergonomics
 
 - a heartbeat line on stderr when a follow is idle, so a quiet contract is
