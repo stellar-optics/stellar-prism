@@ -44,6 +44,25 @@ jobs:
             exit 1
           fi
 
+      - name: Install pinned protobuf tooling
+        run: |
+          go install github.com/bufbuild/buf/cmd/buf@v1.50.0
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Verify buf lint
+        run: buf lint
+
+      - name: Verify wire compatibility with main (buf breaking)
+        run: buf breaking --against 'https://github.com/stellar-optics/stellar-prism.git#branch=main'
+
+      - name: Verify generated protobuf code is up to date
+        run: |
+          buf generate
+          git diff --exit-code -- proto/ \
+            || { echo "::error::Generated protobuf code is stale; run 'buf generate' and commit the result"; exit 1; }
+
       - name: Build
         run: go build ./...
 

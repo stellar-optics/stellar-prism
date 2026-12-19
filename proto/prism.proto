@@ -37,10 +37,19 @@ message EventRequest {
   repeated string event_types = 5;
   // Resume after this record ID using the server's bounded replay history.
   string after_id = 6;
+  // Start from this ledger sequence, replaying buffered records at or after
+  // it. Ignored when after_id is set. If the ledger is older than the oldest
+  // buffered record the call fails with OUT_OF_RANGE and the message names the
+  // oldest available ledger; a ledger newer than anything buffered simply
+  // streams live.
+  uint32 from_ledger = 7;
 }
 
-// LedgerRequest is reserved for ledger subscriptions; from_ledger is not yet
-// honoured (subscriptions are live-only).
+// LedgerRequest selects where a ledger subscription starts. When from_ledger is
+// set the server replays buffered ledgers at or after it, then continues live.
+// A ledger older than the oldest buffered one fails with OUT_OF_RANGE and the
+// message names the oldest available ledger; a ledger newer than anything
+// buffered simply streams live.
 message LedgerRequest { uint32 from_ledger = 1; }
 
 // EventResponse carries the complete record_json plus typed fields for the

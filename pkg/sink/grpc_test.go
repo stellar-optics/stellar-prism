@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -397,5 +399,183 @@ func TestGRPCSinkCloseEndsActiveStreams(t *testing.T) {
 	case <-stopped:
 	case <-time.After(5 * time.Second):
 		t.Fatal("GracefulStop did not return after the sink was closed")
+	}
+}
+
+func TestGRPCSinkReplaysFromLedger(t *testing.T) {
+	t.Parallel()
+
+	s, _, client := startGRPCSink(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	for _, r := range []stream.Record{
+		grpcTestEvent("0000000010-0000000001", "CA", 10),
+		grpcTestEvent("0000000011-0000000001", "CA", 11),
+		grpcTestEvent("0000000012-0000000001", "CA", 12),
+	} {
+		if err := s.Emit(r); err != nil {
+			t.Fatalf("Emit: %v", err)
+		}
+	}
+
+	// from_ledger inside the buffer replays from that ledger onwards.
+	replayed, err := client.StreamEvents(ctx, &prismpb.EventRequest{FromLedger: 11})
+	if err != nil {
+		t.Fatalf("StreamEvents(from_ledger): %v", err)
+	}
+	for _, want := range []string{"0000000011-0000000001", "0000000012-0000000001"} {
+		msg, err := replayed.Recv()
+		if err != nil {
+			t.Fatalf("Recv: %v", err)
+		}
+		if msg.GetId() != want {
+			t.Fatalf("replayed %q, want %q", msg.GetId(), want)
+		}
+	}
+
+	// from_ledger older than the buffer is rejected and names the oldest ledger.
+	tooOld, err := client.StreamEvents(ctx, &prismpb.EventRequest{FromLedger: 5})
+	if err == nil {
+		_, err = tooOld.Recv()
+	}
+	if status.Code(err) != codes.OutOfRange {
+		t.Fatalf("old from_ledger error = %v, want OutOfRange", err)
+	}
+	if !strings.Contains(err.Error(), "oldest buffered ledger 10") {
+		t.Fatalf("OutOfRange message %q does not name the oldest ledger", err.Error())
+	}
+
+	// from_ledger newer than everything buffered replays nothing and goes live.
+	live, err := client.StreamEvents(ctx, &prismpb.EventRequest{FromLedger: 20})
+	if err != nil {
+		t.Fatalf("StreamEvents(future from_ledger): %v", err)
+	}
+	waitForSubscribers(t, s, 2)
+	if err := s.Emit(grpcTestEvent("0000000020-0000000001", "CA", 20)); err != nil {
+		t.Fatalf("Emit live: %v", err)
+	}
+	msg, err := live.Recv()
+	if err != nil {
+		t.Fatalf("live Recv: %v", err)
+	}
+	if msg.GetId() != "0000000020-0000000001" {
+		t.Fatalf("live got %q, want the first record at or after from_ledger", msg.GetId())
+	}
+
+	// after_id takes precedence over from_ledger.
+	both, err := client.StreamEvents(ctx, &prismpb.EventRequest{AfterId: "0000000011-0000000001", FromLedger: 5})
+	if err != nil {
+		t.Fatalf("StreamEvents(after_id+from_ledger): %v", err)
+	}
+	msg, err = both.Recv()
+	if err != nil {
+		t.Fatalf("both.Recv: %v", err)
+	}
+	if msg.GetId() != "0000000012-0000000001" {
+		t.Fatalf("after_id+from_ledger got %q, want the record after after_id", msg.GetId())
+	}
+}
+
+func TestGRPCSinkStreamLedgersReplaysFromLedger(t *testing.T) {
+	t.Parallel()
+
+	s, _, client := startGRPCSink(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	for seq := uint32(1); seq <= 10; seq++ {
+		if err := s.Emit(grpcTestLedger(seq)); err != nil {
+			t.Fatalf("Emit ledger %d: %v", seq, err)
+		}
+	}
+
+	replayed, err := client.StreamLedgers(ctx, &prismpb.LedgerRequest{FromLedger: 5})
+	if err != nil {
+		t.Fatalf("StreamLedgers(from_ledger): %v", err)
+	}
+	for want := uint32(5); want <= 10; want++ {
+		msg, err := replayed.Recv()
+		if err != nil {
+			t.Fatalf("Recv ledger %d: %v", want, err)
+		}
+		if msg.GetLedger() != want {
+			t.Fatalf("replayed ledger %d, want %d", msg.GetLedger(), want)
+		}
+	}
+	if err := s.Emit(grpcTestLedger(11)); err != nil {
+		t.Fatalf("Emit live: %v", err)
+	}
+	msg, err := replayed.Recv()
+	if err != nil {
+		t.Fatalf("live Recv: %v", err)
+	}
+	if msg.GetLedger() != 11 {
+		t.Fatalf("live ledger %d, want 11 exactly once after the replay", msg.GetLedger())
+	}
+
+	// Age ledger 1 out of the ring: from_ledger below the oldest buffered ledger fails.
+	for seq := uint32(12); seq < 12+grpcReplayCapacity; seq++ {
+		if err := s.Emit(grpcTestLedger(seq)); err != nil {
+			t.Fatalf("Emit ledger %d: %v", seq, err)
+		}
+	}
+	tooOld, err := client.StreamLedgers(ctx, &prismpb.LedgerRequest{FromLedger: 1})
+	if err == nil {
+		_, err = tooOld.Recv()
+	}
+	if status.Code(err) != codes.OutOfRange {
+		t.Fatalf("aged-out from_ledger error = %v, want OutOfRange", err)
+	}
+	oldest := 12
+	if !strings.Contains(err.Error(), fmt.Sprintf("oldest buffered ledger %d", oldest)) {
+		t.Fatalf("OutOfRange message %q does not name oldest ledger %d", err.Error(), oldest)
+	}
+}
+
+func TestGRPCSinkReplayHasNoDuplicatesUnderConcurrentEmit(t *testing.T) {
+	t.Parallel()
+
+	s, _, client := startGRPCSink(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	const total = 300
+	for seq := uint32(1); seq <= 50; seq++ {
+		if err := s.Emit(grpcTestLedger(seq)); err != nil {
+			t.Fatalf("Emit: %v", err)
+		}
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for seq := uint32(51); seq <= total; seq++ {
+			_ = s.Emit(grpcTestLedger(seq))
+		}
+	}()
+	sub, err := client.StreamLedgers(ctx, &prismpb.LedgerRequest{FromLedger: 1})
+	if err != nil {
+		t.Fatalf("StreamLedgers: %v", err)
+	}
+	next := uint32(1)
+	for next <= total {
+		msg, err := sub.Recv()
+		if err != nil {
+			t.Fatalf("Recv at %d: %v", next, err)
+		}
+		if msg.GetLedger() != next {
+			t.Fatalf("got ledger %d, want %d (gap or duplicate at the replay/live seam)", msg.GetLedger(), next)
+		}
+		next++
+	}
+	<-done
+}
+
+func grpcTestLedger(seq uint32) stream.Record {
+	return stream.Record{
+		ID:       fmt.Sprintf("ledger-%010d", seq),
+		Sequence: seq,
+		Time:     time.UnixMilli(1_700_000_000_000).UTC(),
+		Kind:     stream.KindLedger,
 	}
 }
