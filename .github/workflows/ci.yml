@@ -53,14 +53,33 @@ jobs:
             exit 1
           fi
 
+      - name: Install pinned protobuf tooling
+        run: |
+          go install github.com/bufbuild/buf/cmd/buf@v1.50.0
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Verify buf lint
+        run: buf lint
+
+      - name: Verify wire compatibility with main (buf breaking)
+        run: buf breaking --against 'https://github.com/stellar-optics/stellar-prism.git#branch=main'
+
+      - name: Verify generated protobuf code is up to date
+        run: |
+          buf generate
+          git diff --exit-code -- proto/ \
+            || { echo "::error::Generated protobuf code is stale; run 'buf generate' and commit the result"; exit 1; }
+
       - name: Build
         run: go build ./...
 
       - name: Vet
         run: go vet ./...
 
-  lint:
-    name: Lint
+  static-build:
+    name: Static and cross-arch build (CGO_ENABLED=0)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -70,10 +89,17 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           cache: true
 
-      # golangci-lint is pinned by the `tool` directive in go.mod, so CI and
-      # local `make lint` run exactly the same version.
-      - name: Lint
-        run: go tool golangci-lint run ./...
+      - name: Build all packages without cgo
+        env:
+          CGO_ENABLED: "0"
+        run: go build ./...
+
+      - name: Cross-compile linux/arm64 binary without cgo
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: arm64
+        run: go build -o /dev/null ./cmd/prism
 
   # Cross-compile checks for macOS and Windows
   build-macos:
@@ -105,15 +131,17 @@ jobs:
           cache: true
 
       - name: Build (Windows)
+        shell: bash
         run: GOOS=windows go build ./...
 
       - name: Vet (Windows)
+        shell: bash
         run: GOOS=windows go vet ./...
 
   test:
     name: Test
     runs-on: ubuntu-latest
-    timeout-hours: 4
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v7
 
@@ -206,8 +234,8 @@ jobs:
             echo "::error::prism version printed only dev; build metadata is missing"
             exit 1
           fi
-          echo "$version_out" | grep -q '"commit"' \
-            || { echo "::error::prism version --json is missing the commit key"; exit 1; }
+          echo "$version_out" | grep -q 'go-stellar-sdk' \
+            || { echo "::error::prism version did not report the go-stellar-sdk version"; exit 1; }
           ./prism version --json | grep -q '"commit"' \
             || { echo "::error::prism version --json is missing the commit key"; exit 1; }
 

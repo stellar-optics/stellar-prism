@@ -378,6 +378,7 @@ sink failure stops the stream rather than dropping records.
 | `--sink-zmq` | string | — | ZeroMQ PUB endpoint |
 | `--zmq-topic` | string | `"stellar.events.{{.ContractID}}"` | ZeroMQ topic template using .ContractID, .Topic0, .ID or .Ledger |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--pubsub-ordering` | string | `"contract"` | Pub/Sub message ordering key mode: `"contract"` (order event records by contract ID; leave non-event records unordered) or `"none"` (disable ordering keys) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
@@ -612,6 +613,9 @@ Default `--page-size`: **100**.
 | `--change` | strings | — | change type to include: created, updated, removed or restored (default: all) |
 | `--contract` | strings | — | contract ID to watch; repeatable |
 | `--entry` | strings | — | entry type to include: contract_data, contract_code or ttl (default: all) |
+| `--ttl-warning-ledgers` | string | `1000` | remaining TTL threshold for warnings: ledger count or duration such as `7d` (5s per ledger; `0` disables) |
+| `--ttl-warning-persistent-ledgers` | string | — | remaining TTL threshold for persistent entries; overrides `--ttl-warning-ledgers` |
+| `--ttl-warning-temporary-ledgers` | string | — | remaining TTL threshold for temporary entries; overrides `--ttl-warning-ledgers` |
 
 ```console
 prism storage --follow
@@ -634,6 +638,9 @@ Default `--page-size`: **100**.
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--network-passphrase` | string | `"Test SDF Network ; September 2015"` | network passphrase for contract ID derivation |
+| `--ttl-warning-ledgers` | string | `1000` | remaining TTL threshold for warnings: ledger count or duration such as `7d` (5s per ledger; `0` disables) |
+| `--ttl-warning-persistent-ledgers` | string | — | remaining TTL threshold for persistent entries; overrides `--ttl-warning-ledgers` |
+| `--ttl-warning-temporary-ledgers` | string | — | remaining TTL threshold for temporary entries; overrides `--ttl-warning-ledgers` |
 | `--watch` | strings | — | contract ID to watch; repeatable |
 
 ```console
@@ -1000,7 +1007,9 @@ use the replacement shown.
 
 | Help text says | Use instead |
 |---|---|
-| `prism --timescale-dsn ...` (root examples) | no TimescaleDB flag is registered; use `--pg-dsn` for cursors, or a Kafka/webhook sink into your database |
 | `prism audit --from-line 1 ...` | no such flag; filter the input first, e.g. `tail -n +2 events.ndjson \| prism audit` |
 
 `--parquet-dir` is a real alias for `--sink-parquet-dir`; both are accepted.
+TimescaleDB/PostgreSQL row ingestion is configured via `--timescale-dsn` (or
+`PRISM_TIMESCALE_DSN`), `--timescale-table`, `--timescale-batch-size`, and
+`--timescale-flush-interval` on every streaming command.

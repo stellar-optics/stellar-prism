@@ -2,9 +2,11 @@ package stream_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"strings"
 	"testing"
+	"time"
 
 	protocol "github.com/stellar/go-stellar-sdk/protocols/rpc"
 	"github.com/stellar/go-stellar-sdk/xdr"
@@ -567,6 +569,164 @@ func TestStorageChangeSourceFiltersByStorageKey(t *testing.T) {
 				}
 				if got := uint32(*entry.Data.ContractData.Key.U32); got != tc.want[i] {
 					t.Errorf("record %d key = %d, want %d", i, got, tc.want[i])
+				}
+			}
+		})
+	}
+}
+
+func testTTLForEntry(t *testing.T, entry xdr.LedgerEntry, liveUntil uint32) xdr.LedgerEntry {
+	t.Helper()
+	key, err := entry.LedgerKey()
+	if err != nil {
+		t.Fatalf("LedgerKey() error = %v", err)
+	}
+	raw, err := key.MarshalBinary()
+	if err != nil {
+		t.Fatalf("MarshalBinary() error = %v", err)
+	}
+	sum := sha256.Sum256(raw)
+	return xdr.LedgerEntry{
+		LastModifiedLedgerSeq: 100,
+		Data: xdr.LedgerEntryData{
+			Type: xdr.LedgerEntryTypeTtl,
+			Ttl:  &xdr.TtlEntry{KeyHash: xdr.Hash(sum), LiveUntilLedgerSeq: xdr.Uint32(liveUntil)},
+		},
+	}
+}
+
+func testContractDataEntryWithDurability(addr xdr.ScAddress, key uint32, durability xdr.ContractDataDurability) xdr.LedgerEntry {
+	entry := testContractDataEntry(addr, key)
+	entry.Data.ContractData.Durability = durability
+	return entry
+}
+
+func TestParseTTLWarningLedgers(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		input string
+		close time.Duration
+		want  uint32
+	}{
+		{input: "1000", close: 5 * time.Second, want: 1000},
+		{input: "0", close: 5 * time.Second, want: 0},
+		{input: "7d", close: 5 * time.Second, want: 120960},
+		{input: "7D", close: 5 * time.Second, want: 120960},
+		{input: "36h", close: 5 * time.Second, want: 25920},
+		{input: "16s", close: 5 * time.Second, want: 4},
+		{input: "7d", close: 10 * time.Second, want: 60480},
+		{input: "7d", close: 0, want: 120960},
+	}
+	for _, tc := range tests {
+		got, err := stream.ParseTTLWarningLedgers(tc.input, tc.close)
+		if err != nil || got != tc.want {
+			t.Errorf("ParseTTLWarningLedgers(%q, %v) = %d, %v; want %d", tc.input, tc.close, got, err, tc.want)
+		}
+	}
+	for _, input := range []string{"", "-1", "-5s", "soon", "1.5d", "d", "7x"} {
+		if _, err := stream.ParseTTLWarningLedgers(input, 5*time.Second); err == nil {
+			t.Errorf("ParseTTLWarningLedgers(%q) = nil error, want rejection", input)
+		}
+	}
+}
+
+func TestStorageChangeSourceTTLWarningThresholds(t *testing.T) {
+	t.Parallel()
+
+	addr := testContractAddress(8)
+	persistent := testContractDataEntryWithDurability(addr, 10, xdr.ContractDataDurabilityPersistent)
+	temporary := testContractDataEntryWithDurability(addr, 11, xdr.ContractDataDurabilityTemporary)
+	persistentTTL := testTTLForEntry(t, persistent, 1500)
+	temporaryTTL := testTTLForEntry(t, temporary, 1500)
+	meta := xdr.TransactionMeta{
+		V: 4,
+		V4: &xdr.TransactionMetaV4{
+			TxChangesBefore: xdr.LedgerEntryChanges{
+				createdChange(t, persistent),
+				createdChange(t, temporary),
+				createdChange(t, persistentTTL),
+				createdChange(t, temporaryTTL),
+			},
+		},
+	}
+
+	tests := []struct {
+		name               string
+		query              stream.StorageChangeQuery
+		wantPersistent     uint32
+		wantTemporary      uint32
+		wantPersistentWarn bool
+		wantTemporaryWarn  bool
+	}{
+		{
+			name:               "defaults unchanged",
+			query:              stream.StorageChangeQuery{},
+			wantPersistent:     1000,
+			wantTemporary:      1000,
+			wantPersistentWarn: true,
+			wantTemporaryWarn:  true,
+		},
+		{
+			name:               "single threshold applies to both",
+			query:              stream.StorageChangeQuery{TTLWarningLedgers: 400, TTLWarningLedgersSet: true},
+			wantPersistent:     400,
+			wantTemporary:      400,
+			wantPersistentWarn: false,
+			wantTemporaryWarn:  false,
+		},
+		{
+			name: "separate durability thresholds",
+			query: stream.StorageChangeQuery{
+				TTLWarningLedgers:              5000,
+				TTLWarningLedgersSet:           true,
+				TTLWarningPersistentLedgers:    600,
+				TTLWarningPersistentLedgersSet: true,
+				TTLWarningTemporaryLedgers:     400,
+				TTLWarningTemporaryLedgersSet:  true,
+			},
+			wantPersistent:     600,
+			wantTemporary:      400,
+			wantPersistentWarn: true,
+			wantTemporaryWarn:  false,
+		},
+		{
+			name: "zero disables warnings",
+			query: stream.StorageChangeQuery{
+				TTLWarningLedgers:    0,
+				TTLWarningLedgersSet: true,
+			},
+			wantPersistent:     0,
+			wantTemporary:      0,
+			wantPersistentWarn: false,
+			wantTemporaryWarn:  false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := fakerpc.NewTransactionServer([]protocol.TransactionInfo{
+				testTransaction(1000, 1, "ttl", encodeMeta(t, meta)),
+			})
+			q := tc.query
+			q.EntryTypes = []string{stream.StorageEntryTTL}
+			src, err := stream.NewStorageChangeSource(srv, q)
+			if err != nil {
+				t.Fatalf("NewStorageChangeSource() error = %v", err)
+			}
+			records := fetchStorage(t, src)
+			if len(records) != 2 {
+				t.Fatalf("got %d TTL records, want 2", len(records))
+			}
+			for i, want := range []struct {
+				threshold uint32
+				warn      bool
+			}{{tc.wantPersistent, tc.wantPersistentWarn}, {tc.wantTemporary, tc.wantTemporaryWarn}} {
+				c := records[i].StorageChange
+				if c.TTLWarningThreshold != want.threshold {
+					t.Errorf("record %d threshold = %d, want %d", i, c.TTLWarningThreshold, want.threshold)
+				}
+				if c.TTLWarning != want.warn {
+					t.Errorf("record %d warning = %v, want %v (remaining %d, threshold %d)", i, c.TTLWarning, want.warn, c.RemainingTTL, c.TTLWarningThreshold)
 				}
 			}
 		})

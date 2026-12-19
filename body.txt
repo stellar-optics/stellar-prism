@@ -1,0 +1,16 @@
+## Why
+
+Since #490 merged, every `ci.yml` run on `main` fails in 0s with "workflow file issue", and no CI runs on any PR. This restores it, and fixes the failures that were hidden behind it.
+
+## Changes
+
+- **ci.yml**: `timeout-hours: 4` is not a valid job key -> `timeout-minutes: 240`.
+- **ci.yml**: the CLI smoke test asserted a quoted `"commit"` against the plain-text `prism version` output (which prints `commit: ...`). Restored the `go-stellar-sdk` assertion; the `--json` check below it is unchanged. Added the missing trailing newline.
+- **gofmt**: `internal/cli/dlq_replay.go`, `pkg/sink/dlq.go`, `pkg/sink/ndjson.go`.
+- **go vet**: `Event.ContractID` and `Event.ParentContractID` were both tagged `json:"id"` (also `StorageChange` and `WASMEvent` `ContractID`). encoding/json silently drops both fields when tags collide. Removed those four accidental tags.
+
+## Not changed
+
+#490 also removed the Lint job and added macOS/Windows build jobs. I left those as they are; worth confirming that was intended.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)

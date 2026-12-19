@@ -9,12 +9,14 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/creachadair/jrpc2"
 	protocol "github.com/stellar/go-stellar-sdk/protocols/rpc"
 
 	"github.com/stellar-optics/stellar-prism/pkg/rpc"
@@ -40,6 +42,22 @@ func TestIsRetryable(t *testing.T) {
 		{"explicitly permanent", rpc.Permanent(errors.New("bad filter")), false},
 		{"a malformed request is not retryable", errors.New("filter type invalid"), false},
 		{"unknown errors are not retried", errors.New("something odd happened"), false},
+		{"ledger number containing 429 and 502 is not retryable", errors.New("start ledger 15024290 is before oldest ledger"), false},
+		{"unrelated word containing eof is not retryable", errors.New("whereof the filter was rejected"), false},
+		{"jrpc2 invalid params is permanent and not retryable", jrpc2.Errorf(jrpc2.InvalidParams, "start ledger 15024290 is before oldest ledger"), false},
+		{"jrpc2 invalid request is not retryable", jrpc2.Errorf(jrpc2.InvalidRequest, "bad request"), false},
+		{"jrpc2 method not found is not retryable", jrpc2.Errorf(jrpc2.MethodNotFound, "unknown method"), false},
+		{"jrpc2 parse error is not retryable", jrpc2.Errorf(jrpc2.ParseError, "parse error"), false},
+		{"jrpc2 internal error is retryable", jrpc2.Errorf(jrpc2.InternalError, "internal error"), true},
+		{"jrpc2 system error is retryable", jrpc2.Errorf(jrpc2.SystemError, "system error"), true},
+		{"jrpc2 deadline exceeded is retryable", jrpc2.Errorf(jrpc2.DeadlineExceeded, "server deadline"), true},
+		{"typed HTTP 429 is retryable", &rpc.HTTPStatusError{StatusCode: http.StatusTooManyRequests, Status: "429 Too Many Requests"}, true},
+		{"typed HTTP 503 is retryable", &rpc.HTTPStatusError{StatusCode: http.StatusServiceUnavailable, Status: "503 Service Unavailable"}, true},
+		{"typed HTTP 400 is not retryable", &rpc.HTTPStatusError{StatusCode: http.StatusBadRequest, Status: "400 Bad Request"}, false},
+		{"typed io.EOF is retryable", io.EOF, true},
+		{"typed io.ErrUnexpectedEOF is retryable", io.ErrUnexpectedEOF, true},
+		{"url.Error wrapping context.Canceled is not retryable", &url.Error{Op: "Post", URL: "https://rpc.example", Err: context.Canceled}, false},
+		{"url.Error wrapping context.DeadlineExceeded is retryable", &url.Error{Op: "Post", URL: "https://rpc.example", Err: context.DeadlineExceeded}, true},
 
 		{"connection refused", errors.New("dial tcp: connection refused"), true},
 		{"connection reset", errors.New("read: connection reset by peer"), true},
@@ -77,6 +95,156 @@ func TestIsRetryableNetError(t *testing.T) {
 	if !rpc.IsRetryable(fmt.Errorf("wrapped: %w", netErr)) {
 		t.Error("a wrapped net.Error should still be retryable")
 	}
+}
+
+func TestIsPermanentJSONRPC(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"invalid params", jrpc2.Errorf(jrpc2.InvalidParams, "start ledger 15024290 is before oldest ledger"), true},
+		{"wrapped invalid params", fmt.Errorf("rpc getEvents: %w", jrpc2.Errorf(jrpc2.InvalidParams, "bad cursor")), true},
+		{"invalid request", jrpc2.Errorf(jrpc2.InvalidRequest, "invalid request"), true},
+		{"method not found", jrpc2.Errorf(jrpc2.MethodNotFound, "missing"), true},
+		{"parse error", jrpc2.Errorf(jrpc2.ParseError, "bad json"), true},
+		{"internal error is not permanent", jrpc2.Errorf(jrpc2.InternalError, "transient"), false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := rpc.IsPermanent(tc.err); got != tc.want {
+				t.Errorf("IsPermanent(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestIsRetryableRealSDKErrors exercises rpc.New against an in-process HTTP
+// server so error classification is verified on the exact error values the
+// Stellar SDK and net/http produce.
+func TestIsRetryableRealSDKErrors(t *testing.T) {
+	t.Parallel()
+
+	t.Run("http.Client timeout with live parent context is retryable", func(t *testing.T) {
+		t.Parallel()
+
+		block := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-block:
+			case <-r.Context().Done():
+			}
+		}))
+		defer func() {
+			close(block)
+			srv.Close()
+		}()
+
+		client := rpc.New(srv.URL, 30*time.Millisecond)
+		defer client.Close()
+
+		_, err := client.GetLatestLedger(t.Context())
+		if err == nil {
+			t.Fatal("GetLatestLedger() error = nil, want timeout error")
+		}
+		if !rpc.IsRetryable(err) {
+			t.Errorf("IsRetryable(%v) = false, want true for per-request http.Client timeout", err)
+		}
+	})
+
+	t.Run("caller cancellation is not retryable", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+
+		client := rpc.New(srv.URL, 5*time.Second)
+		defer client.Close()
+
+		_, err := client.GetLatestLedger(ctx)
+		if err == nil {
+			t.Fatal("GetLatestLedger() error = nil, want cancellation error")
+		}
+		if rpc.IsRetryable(err) {
+			t.Errorf("IsRetryable(%v) = true, want false for caller cancellation", err)
+		}
+	})
+
+	t.Run("JSON-RPC invalid params with ledger 15024290 is permanent and not retryable", func(t *testing.T) {
+		t.Parallel()
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			var req struct {
+				ID json.RawMessage `json:"id"`
+			}
+			_ = json.Unmarshal(raw, &req)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      req.ID,
+				"error": map[string]any{
+					"code":    int(jrpc2.InvalidParams),
+					"message": "start ledger 15024290 is before oldest ledger",
+				},
+			})
+		}))
+		defer srv.Close()
+
+		client := rpc.New(srv.URL, 5*time.Second)
+		defer client.Close()
+
+		_, err := client.GetEvents(t.Context(), protocol.GetEventsRequest{StartLedger: 15024290})
+		if err == nil {
+			t.Fatal("GetEvents() error = nil, want JSON-RPC error")
+		}
+		if !rpc.IsPermanent(err) {
+			t.Errorf("IsPermanent(%v) = false, want true", err)
+		}
+		if rpc.IsRetryable(err) {
+			t.Errorf("IsRetryable(%v) = true, want false", err)
+		}
+	})
+
+	t.Run("HTTP 502 is retryable while HTTP 400 is not", func(t *testing.T) {
+		t.Parallel()
+
+		for _, tc := range []struct {
+			code int
+			want bool
+		}{
+			{http.StatusTooManyRequests, true},
+			{http.StatusBadGateway, true},
+			{http.StatusServiceUnavailable, true},
+			{http.StatusGatewayTimeout, true},
+			{http.StatusBadRequest, false},
+			{http.StatusUnauthorized, false},
+		} {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Error(w, http.StatusText(tc.code), tc.code)
+			}))
+			client := rpc.New(srv.URL, 5*time.Second)
+			_, err := client.GetLatestLedger(t.Context())
+			_ = client.Close()
+			srv.Close()
+
+			if err == nil {
+				t.Fatalf("HTTP %d: GetLatestLedger() error = nil, want error", tc.code)
+			}
+			if got := rpc.IsRetryable(err); got != tc.want {
+				t.Errorf("HTTP %d: IsRetryable(%v) = %v, want %v", tc.code, err, got, tc.want)
+			}
+		}
+	})
 }
 
 func TestPermanentWrapping(t *testing.T) {
@@ -567,10 +735,13 @@ func TestNewWithOptionsComposesTransportAndHeaders(t *testing.T) {
 		}, nil
 	})
 
-	client := rpc.NewWithOptions("https://example.invalid", 5*time.Second, rpc.NewClientOption{
+	client, err := rpc.NewWithOptions("https://example.invalid", 5*time.Second, rpc.NewClientOption{
 		Transport: base,
 		Headers:   http.Header{"X-Api-Key": {"opt-secret"}},
 	})
+	if err != nil {
+		t.Fatalf("NewWithOptions() error = %v", err)
+	}
 	defer client.Close()
 	if _, err := client.GetEvents(t.Context(), protocol.GetEventsRequest{StartLedger: 1}); err != nil {
 		t.Fatalf("GetEvents() error = %v", err)
@@ -612,4 +783,123 @@ func FuzzParseHeaders(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestNewWithOptionsRejectsInvalidProxyURL(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		proxyURL string
+		secret   string
+	}{
+		{
+			name:     "unsupported scheme",
+			proxyURL: "ftp://x",
+		},
+		{
+			name:     "unsupported scheme redacts credentials",
+			proxyURL: "ftp://alice:super-secret@proxy.example:21",
+			secret:   "super-secret",
+		},
+		{
+			name:     "malformed URL redacts credentials",
+			proxyURL: "http://alice:super-secret@[::1",
+			secret:   "super-secret",
+		},
+		{
+			name:     "missing host",
+			proxyURL: "http://",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			client, err := rpc.NewWithOptions("https://example.invalid", 5*time.Second, rpc.NewClientOption{
+				ProxyURL: tc.proxyURL,
+			})
+			if err == nil {
+				_ = client.Close()
+				t.Fatalf("NewWithOptions(ProxyURL=%q) error = nil, want error", tc.proxyURL)
+			}
+			if client != nil {
+				t.Errorf("NewWithOptions(ProxyURL=%q) returned non-nil client on error", tc.proxyURL)
+			}
+			if tc.secret != "" && strings.Contains(err.Error(), tc.secret) {
+				t.Errorf("error %q leaked proxy credential %q", err.Error(), tc.secret)
+			}
+		})
+	}
+}
+
+func TestCheckProtocolVersion(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		version uint32
+		wantErr bool
+	}{
+		{"zero is unknown and allowed", 0, false},
+		{"min supported", rpc.SupportedProtocols.Min, false},
+		{"max supported", rpc.SupportedProtocols.Max, false},
+		{"too old", rpc.SupportedProtocols.Min - 1, true},
+		{"protocol 99 is newer than supported", 99, true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := rpc.CheckProtocolVersion(tc.version)
+			if tc.wantErr && err == nil {
+				t.Fatalf("CheckProtocolVersion(%d) error = nil, want error", tc.version)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("CheckProtocolVersion(%d) error = %v, want nil", tc.version, err)
+			}
+		})
+	}
+}
+
+func TestSDKClientGetVersionInfo(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		_ = json.Unmarshal(raw, &req)
+		if req.Method != "getVersionInfo" {
+			http.Error(w, "unexpected method "+req.Method, http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      req.ID,
+			"result": map[string]any{
+				"version":            "22.1.0",
+				"commitHash":         "abcdef",
+				"buildTimestamp":     "2026-01-01T00:00:00Z",
+				"captiveCoreVersion": "v22.0.0",
+				"protocolVersion":    22,
+			},
+		})
+	}))
+	defer srv.Close()
+
+	client := rpc.New(srv.URL, 5*time.Second)
+	defer client.Close()
+
+	var vc rpc.VersionInfoClient = client
+	info, err := vc.GetVersionInfo(t.Context())
+	if err != nil {
+		t.Fatalf("GetVersionInfo() error = %v", err)
+	}
+	if info.Version != "22.1.0" || info.CaptiveCoreVersion != "v22.0.0" || info.ProtocolVersion != 22 {
+		t.Errorf("GetVersionInfo() = %+v, want version=22.1.0 captiveCore=v22.0.0 protocol=22", info)
+	}
 }

@@ -1,8 +1,9 @@
-package stream_test
+package rpc_test
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -12,18 +13,15 @@ import (
 	protocol "github.com/stellar/go-stellar-sdk/protocols/rpc"
 
 	"github.com/stellar-optics/stellar-prism/pkg/rpc"
-	"github.com/stellar-optics/stellar-prism/pkg/stream"
 )
 
-// poolFake is a minimal rpc.Client whose behaviour can be changed while a
-// test runs. Only the methods the pool tests exercise are implemented;
-// embedding the interface keeps the rest out of the way.
 type poolFake struct {
 	rpc.Client
 
 	mu         sync.Mutex
 	err        error
 	latest     uint32
+	oldest     uint32
 	healthResp protocol.GetHealthResponse
 	calls      int
 	closed     int
@@ -52,7 +50,17 @@ func (f *poolFake) GetHealth(ctx context.Context) (protocol.GetHealthResponse, e
 	if f.err != nil {
 		return protocol.GetHealthResponse{}, f.err
 	}
-	return f.healthResp, nil
+	resp := f.healthResp
+	if resp.Status == "" {
+		resp.Status = rpc.HealthStatusHealthy
+	}
+	if resp.LatestLedger == 0 {
+		resp.LatestLedger = f.latest
+	}
+	if resp.OldestLedger == 0 {
+		resp.OldestLedger = f.oldest
+	}
+	return resp, nil
 }
 
 func (f *poolFake) GetEvents(ctx context.Context, _ protocol.GetEventsRequest) (protocol.GetEventsResponse, error) {
@@ -65,7 +73,7 @@ func (f *poolFake) GetEvents(ctx context.Context, _ protocol.GetEventsRequest) (
 	if f.err != nil {
 		return protocol.GetEventsResponse{}, f.err
 	}
-	return protocol.GetEventsResponse{LatestLedger: f.latest}, nil
+	return protocol.GetEventsResponse{LatestLedger: f.latest, OldestLedger: f.oldest}, nil
 }
 
 func (f *poolFake) GetEventsBatch(ctx context.Context, reqs []protocol.GetEventsRequest) ([]protocol.GetEventsResponse, error) {
@@ -80,7 +88,7 @@ func (f *poolFake) GetEventsBatch(ctx context.Context, reqs []protocol.GetEvents
 	}
 	out := make([]protocol.GetEventsResponse, 0, len(reqs))
 	for range reqs {
-		out = append(out, protocol.GetEventsResponse{LatestLedger: f.latest})
+		out = append(out, protocol.GetEventsResponse{LatestLedger: f.latest, OldestLedger: f.oldest})
 	}
 	return out, nil
 }
@@ -95,7 +103,7 @@ func (f *poolFake) GetLedgers(ctx context.Context, _ protocol.GetLedgersRequest)
 	if f.err != nil {
 		return protocol.GetLedgersResponse{}, f.err
 	}
-	return protocol.GetLedgersResponse{LatestLedger: f.latest}, nil
+	return protocol.GetLedgersResponse{LatestLedger: f.latest, OldestLedger: f.oldest}, nil
 }
 
 func (f *poolFake) GetTransaction(ctx context.Context, _ protocol.GetTransactionRequest) (protocol.GetTransactionResponse, error) {
@@ -108,7 +116,7 @@ func (f *poolFake) GetTransaction(ctx context.Context, _ protocol.GetTransaction
 	if f.err != nil {
 		return protocol.GetTransactionResponse{}, f.err
 	}
-	return protocol.GetTransactionResponse{LatestLedger: f.latest}, nil
+	return protocol.GetTransactionResponse{LatestLedger: f.latest, OldestLedger: f.oldest}, nil
 }
 
 func (f *poolFake) GetTransactions(ctx context.Context, _ protocol.GetTransactionsRequest) (protocol.GetTransactionsResponse, error) {
@@ -121,7 +129,7 @@ func (f *poolFake) GetTransactions(ctx context.Context, _ protocol.GetTransactio
 	if f.err != nil {
 		return protocol.GetTransactionsResponse{}, f.err
 	}
-	return protocol.GetTransactionsResponse{LatestLedger: f.latest}, nil
+	return protocol.GetTransactionsResponse{LatestLedger: f.latest, OldestLedger: f.oldest}, nil
 }
 
 func (f *poolFake) Close() error {
@@ -137,6 +145,15 @@ func (f *poolFake) setError(err error) {
 	f.err = err
 }
 
+func (f *poolFake) setLatest(latest uint32) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.latest = latest
+	if f.healthResp.LatestLedger != 0 {
+		f.healthResp.LatestLedger = latest
+	}
+}
+
 func (f *poolFake) callCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -149,27 +166,22 @@ func (f *poolFake) closeCount() int {
 	return f.closed
 }
 
-// newFakePool builds a pool whose URL maps to the supplied fake. The
-// background probe is disabled unless a test opts back in, keeping the suite
-// deterministic and free of timing races.
-func newFakePool(t *testing.T, fakes map[string]*poolFake, opts ...stream.PoolOption) *stream.Pool {
+func newFakePool(t *testing.T, fakes map[string]*poolFake, opts ...rpc.PoolOption) *rpc.Pool {
 	t.Helper()
 
 	urls := make([]string, 0, len(fakes))
 	for url := range fakes {
 		urls = append(urls, url)
 	}
-	// Sort so the first endpoint is deterministic: several tests rely on the
-	// failing endpoint being tried before the healthy one.
 	sort.Strings(urls)
-	opts = append([]stream.PoolOption{
-		stream.WithHealthInterval(0),
-		stream.WithClientFactory(func(url string) rpc.Client {
+	opts = append([]rpc.PoolOption{
+		rpc.WithPoolHealthInterval(0),
+		rpc.WithPoolClientFactory(func(url string) rpc.Client {
 			return fakes[url]
 		}),
 	}, opts...)
 
-	p, err := stream.NewPool(urls, opts...)
+	p, err := rpc.NewPool(urls, opts...)
 	if err != nil {
 		t.Fatalf("NewPool() error = %v", err)
 	}
@@ -180,10 +192,10 @@ func newFakePool(t *testing.T, fakes map[string]*poolFake, opts ...stream.PoolOp
 func TestPoolRejectsNoEndpoints(t *testing.T) {
 	t.Parallel()
 
-	if _, err := stream.NewPool(nil); err == nil {
+	if _, err := rpc.NewPool(nil); err == nil {
 		t.Fatal("NewPool(nil) error = nil, want a validation failure")
 	}
-	if _, err := stream.NewPool([]string{"", "   "}); err == nil {
+	if _, err := rpc.NewPool([]string{"", "   "}); err == nil {
 		t.Fatal("NewPool(blank URLs) error = nil, want a validation failure")
 	}
 }
@@ -192,10 +204,10 @@ func TestPoolDeduplicatesURLs(t *testing.T) {
 	t.Parallel()
 
 	fake := &poolFake{latest: 7}
-	p, err := stream.NewPool(
+	p, err := rpc.NewPool(
 		[]string{"https://a.example", " https://a.example ", "https://a.example"},
-		stream.WithHealthInterval(0),
-		stream.WithClientFactory(func(string) rpc.Client { return fake }))
+		rpc.WithPoolHealthInterval(0),
+		rpc.WithPoolClientFactory(func(string) rpc.Client { return fake }))
 	if err != nil {
 		t.Fatalf("NewPool() error = %v", err)
 	}
@@ -210,13 +222,13 @@ func TestPoolRoundRobins(t *testing.T) {
 	t.Parallel()
 
 	fakes := map[string]*poolFake{
-		"https://a.example": {latest: 1},
-		"https://b.example": {latest: 2},
-		"https://c.example": {latest: 3},
+		"https://a.example": {latest: 100},
+		"https://b.example": {latest: 101},
+		"https://c.example": {latest: 102},
 	}
-	p, err := stream.NewPool([]string{"https://a.example", "https://b.example", "https://c.example"},
-		stream.WithHealthInterval(0),
-		stream.WithClientFactory(func(url string) rpc.Client { return fakes[url] }))
+	p, err := rpc.NewPool([]string{"https://a.example", "https://b.example", "https://c.example"},
+		rpc.WithPoolHealthInterval(0),
+		rpc.WithPoolClientFactory(func(url string) rpc.Client { return fakes[url] }))
 	if err != nil {
 		t.Fatalf("NewPool() error = %v", err)
 	}
@@ -255,8 +267,6 @@ func TestPoolFailsOverAndSkipsUnhealthyEndpoint(t *testing.T) {
 		t.Errorf("Healthy() = %d, want 1 after the failure", got)
 	}
 
-	// The failed endpoint is in cooldown, so subsequent calls should not even
-	// try it. This is what keeps a dead backend from doubling every request.
 	badCalls := bad.callCount()
 	for range 3 {
 		if _, err := p.GetLatestLedger(context.Background()); err != nil {
@@ -265,6 +275,56 @@ func TestPoolFailsOverAndSkipsUnhealthyEndpoint(t *testing.T) {
 	}
 	if bad.callCount() != badCalls {
 		t.Errorf("unhealthy endpoint was retried %d time(s) during cooldown", bad.callCount()-badCalls)
+	}
+}
+
+func TestNewMultiFailoverAndHTTP500Recovery(t *testing.T) {
+	t.Parallel()
+
+	clientA := &poolFake{err: fmt.Errorf("HTTP 500 Internal Server Error"), healthResp: protocol.GetHealthResponse{Status: "unhealthy"}}
+	clientB := &poolFake{latest: 12345, healthResp: protocol.GetHealthResponse{Status: "healthy", LatestLedger: 12345}}
+
+	pool, err := rpc.NewMulti([]string{"http://rpc1.local", "http://rpc2.local"}, 5*time.Second,
+		rpc.WithPoolHealthInterval(0),
+		rpc.WithPoolClientFactory(func(u string) rpc.Client {
+			if u == "http://rpc1.local" {
+				return clientA
+			}
+			return clientB
+		}),
+	)
+	if err != nil {
+		t.Fatalf("NewMulti() error = %v", err)
+	}
+	t.Cleanup(func() { _ = pool.Close() })
+
+	resp, err := pool.GetLatestLedger(context.Background())
+	if err != nil {
+		t.Fatalf("GetLatestLedger failover failed: %v", err)
+	}
+	if resp.Sequence != 12345 {
+		t.Errorf("Sequence = %d, want 12345 from secondary", resp.Sequence)
+	}
+
+	statuses := pool.Status()
+	if statuses[0].Healthy || statuses[0].State != rpc.EndpointStateUnhealthy {
+		t.Errorf("primary status = %+v, want unhealthy after 500", statuses[0])
+	}
+	if !statuses[1].Healthy || statuses[1].State != rpc.EndpointStateHealthy {
+		t.Errorf("secondary status = %+v, want healthy", statuses[1])
+	}
+
+	clientA.setError(nil)
+	clientA.mu.Lock()
+	clientA.latest = 12346
+	clientA.healthResp = protocol.GetHealthResponse{Status: "healthy", LatestLedger: 12346}
+	clientA.mu.Unlock()
+
+	pool.HealthCheck(context.Background())
+
+	statuses = pool.Status()
+	if !statuses[0].Healthy || statuses[0].State != rpc.EndpointStateHealthy {
+		t.Errorf("primary status after recovery = %+v, want healthy", statuses[0])
 	}
 }
 
@@ -286,6 +346,7 @@ func TestPoolRecoversEndpointThroughHealthCheck(t *testing.T) {
 	}
 
 	bad.setError(nil)
+	bad.setLatest(9)
 	p.HealthCheck(context.Background())
 
 	if got := p.Healthy(); got != 2 {
@@ -387,9 +448,6 @@ func TestPoolImplementsEveryClientMethod(t *testing.T) {
 	}
 }
 
-// TestPoolGetEventsBatchFailsOverAndKeepsOrder: a batch is one call as far as
-// the pool is concerned, so an unhealthy first endpoint is skipped and every
-// requested entry still comes back, in order.
 func TestPoolGetEventsBatchFailsOverAndKeepsOrder(t *testing.T) {
 	t.Parallel()
 
@@ -417,8 +475,6 @@ func TestPoolGetEventsBatchFailsOverAndKeepsOrder(t *testing.T) {
 	}
 }
 
-// TestPoolGetEventsBatchIsRetryable: the tailer decides whether to back off
-// based on this, so a batch failure must not be misclassified as permanent.
 func TestPoolGetEventsBatchIsRetryable(t *testing.T) {
 	t.Parallel()
 
@@ -462,12 +518,19 @@ func TestPoolGetHealthFailsOver(t *testing.T) {
 	}
 }
 
+type closeErrFake struct {
+	rpc.Client
+	err error
+}
+
+func (f *closeErrFake) Close() error { return f.err }
+
 func TestPoolGetHealthRejectsClientWithoutCapability(t *testing.T) {
 	t.Parallel()
 
-	p, err := stream.NewPool([]string{"https://a.example"},
-		stream.WithHealthInterval(0),
-		stream.WithClientFactory(func(string) rpc.Client { return &closeErrFake{} }))
+	p, err := rpc.NewPool([]string{"https://a.example"},
+		rpc.WithPoolHealthInterval(0),
+		rpc.WithPoolClientFactory(func(string) rpc.Client { return &closeErrFake{} }))
 	if err != nil {
 		t.Fatalf("NewPool() error = %v", err)
 	}
@@ -486,18 +549,17 @@ func TestPoolOptionsIgnoreNonPositiveValues(t *testing.T) {
 	t.Parallel()
 
 	fake := &poolFake{latest: 1}
-	p, err := stream.NewPool([]string{"https://a.example"},
-		stream.WithHealthInterval(0),
-		stream.WithHealthTimeout(0),
-		stream.WithFailureCooldown(0),
-		stream.WithClientFactory(func(string) rpc.Client { return fake }))
+	p, err := rpc.NewPool([]string{"https://a.example"},
+		rpc.WithPoolHealthInterval(0),
+		rpc.WithPoolHealthTimeout(0),
+		rpc.WithPoolFailureCooldown(0),
+		rpc.WithPoolMaxLag(0),
+		rpc.WithPoolClientFactory(func(string) rpc.Client { return fake }))
 	if err != nil {
 		t.Fatalf("NewPool() error = %v", err)
 	}
 	t.Cleanup(func() { _ = p.Close() })
 
-	// Zero-value options must leave the defaults intact, so a probe still
-	// times out rather than hanging forever.
 	if _, err := p.GetLatestLedger(context.Background()); err != nil {
 		t.Fatalf("GetLatestLedger() error = %v", err)
 	}
@@ -509,9 +571,6 @@ func TestPoolTriesAnEndpointWhenAllAreCoolingDown(t *testing.T) {
 	bad := &poolFake{err: errors.New("connection refused")}
 	p := newFakePool(t, map[string]*poolFake{"https://only.example": bad})
 
-	// The first failure puts the only endpoint into cooldown. A second call
-	// must still issue a request rather than failing without trying: a stale
-	// health mark is more likely than a total outage.
 	if _, err := p.GetLatestLedger(context.Background()); err == nil {
 		t.Fatal("first GetLatestLedger() error = nil, want a failure")
 	}
@@ -531,9 +590,9 @@ func TestPoolCloseReportsClientCloseErrors(t *testing.T) {
 	t.Parallel()
 
 	failing := &closeErrFake{err: errors.New("boom")}
-	p, err := stream.NewPool([]string{"https://a.example"},
-		stream.WithHealthInterval(0),
-		stream.WithClientFactory(func(string) rpc.Client { return failing }))
+	p, err := rpc.NewPool([]string{"https://a.example"},
+		rpc.WithPoolHealthInterval(0),
+		rpc.WithPoolClientFactory(func(string) rpc.Client { return failing }))
 	if err != nil {
 		t.Fatalf("NewPool() error = %v", err)
 	}
@@ -545,22 +604,13 @@ func TestPoolCloseReportsClientCloseErrors(t *testing.T) {
 	}
 }
 
-// closeErrFake is a client whose Close always fails, so Pool.Close can be
-// checked to propagate the failure.
-type closeErrFake struct {
-	rpc.Client
-	err error
-}
-
-func (f *closeErrFake) Close() error { return f.err }
-
 func TestPoolCloseStopsProbeAndClosesClients(t *testing.T) {
 	t.Parallel()
 
 	fake := &poolFake{latest: 1}
-	p, err := stream.NewPool([]string{"https://a.example"},
-		stream.WithHealthInterval(time.Millisecond),
-		stream.WithClientFactory(func(string) rpc.Client { return fake }))
+	p, err := rpc.NewPool([]string{"https://a.example"},
+		rpc.WithPoolHealthInterval(time.Millisecond),
+		rpc.WithPoolClientFactory(func(string) rpc.Client { return fake }))
 	if err != nil {
 		t.Fatalf("NewPool() error = %v", err)
 	}
@@ -573,5 +623,101 @@ func TestPoolCloseStopsProbeAndClosesClients(t *testing.T) {
 	}
 	if got := fake.closeCount(); got != 1 {
 		t.Errorf("underlying client closed %d time(s), want 1", got)
+	}
+}
+
+// TestPoolExcludesLaggingEndpointAndReinstatesWhenCaughtUp verifies that an
+// endpoint lagging more than MaxLag ledgers behind the best known head is
+// marked lagging, excluded from routing, and reinstated after catching up.
+func TestPoolExcludesLaggingEndpointAndReinstatesWhenCaughtUp(t *testing.T) {
+	t.Parallel()
+
+	lagging := &poolFake{latest: 100, oldest: 50}
+	current := &poolFake{latest: 130, oldest: 50}
+	p := newFakePool(t, map[string]*poolFake{
+		"https://a-lagging.example": lagging,
+		"https://b-current.example": current,
+	}, rpc.WithPoolMaxLag(10))
+
+	// Observe both endpoints' heads via round-robin GetLatestLedger.
+	if _, err := p.GetLatestLedger(context.Background()); err != nil {
+		t.Fatalf("first GetLatestLedger() error = %v", err)
+	}
+	if _, err := p.GetLatestLedger(context.Background()); err != nil {
+		t.Fatalf("second GetLatestLedger() error = %v", err)
+	}
+
+	// Now a-lagging is 30 ledgers behind b-current (> maxLag 10).
+	statuses := p.Status()
+	if statuses[0].State != rpc.EndpointStateLagging || statuses[0].Lag != 30 {
+		t.Fatalf("lagging endpoint status = %+v, want state=lagging lag=30", statuses[0])
+	}
+	if statuses[1].State != rpc.EndpointStateHealthy || statuses[1].Lag != 0 {
+		t.Fatalf("current endpoint status = %+v, want state=healthy lag=0", statuses[1])
+	}
+	if got := p.Healthy(); got != 1 {
+		t.Fatalf("Healthy() = %d, want 1 while one endpoint is lagging", got)
+	}
+
+	// Subsequent calls must exclude the lagging endpoint.
+	laggingCallsBefore := lagging.callCount()
+	for range 5 {
+		resp, err := p.GetLatestLedger(context.Background())
+		if err != nil {
+			t.Fatalf("GetLatestLedger() error = %v", err)
+		}
+		if resp.Sequence != 130 {
+			t.Fatalf("Sequence = %d, want 130 from current endpoint", resp.Sequence)
+		}
+	}
+	if lagging.callCount() != laggingCallsBefore {
+		t.Errorf("lagging endpoint received %d calls while excluded, want 0", lagging.callCount()-laggingCallsBefore)
+	}
+
+	// Catch the lagging endpoint up and run HealthCheck to reinstate it.
+	lagging.setLatest(128)
+	p.HealthCheck(context.Background())
+
+	statuses = p.Status()
+	if statuses[0].State != rpc.EndpointStateHealthy || statuses[0].Lag != 2 {
+		t.Fatalf("reinstated endpoint status = %+v, want state=healthy lag=2", statuses[0])
+	}
+	if got := p.Healthy(); got != 2 {
+		t.Fatalf("Healthy() = %d, want 2 after catch-up", got)
+	}
+
+	// Verify reinstated endpoint receives traffic again.
+	callsBefore := lagging.callCount()
+	for range 4 {
+		if _, err := p.GetLatestLedger(context.Background()); err != nil {
+			t.Fatalf("GetLatestLedger() error = %v", err)
+		}
+	}
+	if lagging.callCount() == callsBefore {
+		t.Error("reinstated endpoint received 0 calls after catching up")
+	}
+}
+
+// TestPoolStickyRoutingForCursorStreams verifies that cursor-bearing stream
+// calls stick to the same healthy, current endpoint rather than bouncing
+// across nodes on every page.
+func TestPoolStickyRoutingForCursorStreams(t *testing.T) {
+	t.Parallel()
+
+	epA := &poolFake{latest: 200, oldest: 100}
+	epB := &poolFake{latest: 200, oldest: 100}
+	p := newFakePool(t, map[string]*poolFake{
+		"https://a.example": epA,
+		"https://b.example": epB,
+	})
+
+	for ledger := uint32(110); ledger < 116; ledger++ {
+		if _, err := p.GetEvents(context.Background(), protocol.GetEventsRequest{StartLedger: ledger}); err != nil {
+			t.Fatalf("GetEvents(%d) error = %v", ledger, err)
+		}
+	}
+
+	if epA.callCount() != 6 || epB.callCount() != 0 {
+		t.Errorf("sticky routing calls = (a=%d, b=%d), want (6, 0)", epA.callCount(), epB.callCount())
 	}
 }

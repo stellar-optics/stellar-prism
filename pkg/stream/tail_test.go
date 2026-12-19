@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"net/url"
 	"testing"
 	"time"
 
@@ -889,5 +890,212 @@ func TestTailAdaptiveSchedulesPollsAtLedgerCloses(t *testing.T) {
 	}
 	if frac := float64(src.empty) / float64(src.fetches); frac > 0.25 {
 		t.Fatalf("%d of %d polls found no new ledger (%.0f%%), want at most 25%%", src.empty, src.fetches, 100*frac)
+	}
+}
+
+// TestTailRetriesHTTPClientTimeoutWhenContextLive verifies that a per-request
+// http.Client timeout (*url.Error wrapping context.DeadlineExceeded) is retried
+// when the stream context is still live, and surfaces an error if retries are
+// exhausted rather than being mistaken for a clean shutdown.
+func TestTailRetriesHTTPClientTimeoutWhenContextLive(t *testing.T) {
+	t.Parallel()
+
+	timeoutErr := &url.Error{
+		Op:  "Post",
+		URL: "https://rpc.example",
+		Err: context.DeadlineExceeded,
+	}
+
+	events := fakerpc.MakeEvents(100, 5)
+	srv := fakerpc.NewServer(
+		events,
+		fakerpc.WithScript(map[int]fakerpc.Behaviour{
+			0: {Err: timeoutErr},
+		}),
+	)
+
+	src, err := stream.NewEventSource(srv, stream.EventQuery{StartLedger: 100})
+	if err != nil {
+		t.Fatalf("NewEventSource() error = %v", err)
+	}
+	var got collector
+	tailer := stream.NewTailer(
+		src,
+		&got,
+		stream.Options{Clock: newFakeClock(), MaxRetries: 3},
+	)
+
+	if err := tailer.Run(t.Context()); err != nil {
+		t.Fatalf("Run() error = %v, want retry to recover from per-request timeout", err)
+	}
+	assertStreamInvariants(t, got.ids, idsOf(events))
+	if tailer.Stats().Retries != 1 {
+		t.Errorf("Retries = %d, want 1", tailer.Stats().Retries)
+	}
+
+	// Exhausting retries on a per-request timeout with a live parent context
+	// must return an error rather than being treated as a clean cancellation.
+	alwaysTimeout := fakerpc.NewServer(
+		events,
+		fakerpc.WithScript(map[int]fakerpc.Behaviour{
+			0: {Err: timeoutErr},
+			1: {Err: timeoutErr},
+			2: {Err: timeoutErr},
+		}),
+	)
+	src2, err := stream.NewEventSource(alwaysTimeout, stream.EventQuery{StartLedger: 100})
+	if err != nil {
+		t.Fatalf("NewEventSource() error = %v", err)
+	}
+	tailer2 := stream.NewTailer(
+		src2,
+		&collector{},
+		stream.Options{Clock: newFakeClock(), MaxRetries: 1},
+	)
+	if err := tailer2.Run(t.Context()); err == nil {
+		t.Fatal("Run() error = nil after exhausting timeout retries with live context, want error")
+	}
+}
+
+// TestTailProgressQuietFilteredStreamZeroLag verifies that a stream with zero
+// matching events over 100 ledgers reports lag 0 once caught up rather than
+// growing lag on every closed ledger.
+func TestTailProgressQuietFilteredStreamZeroLag(t *testing.T) {
+	t.Parallel()
+
+	script := make(map[int]fakerpc.Behaviour, 105)
+	for i := 0; i <= 100; i++ {
+		script[i] = fakerpc.Behaviour{
+			Empty:        true,
+			OldestLedger: 100,
+			LatestLedger: uint32(100 + i),
+		}
+	}
+	srv := fakerpc.NewServer(nil, fakerpc.WithScript(script), fakerpc.WithRetention(100))
+
+	clock := newFakeClock()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var updates []stream.Progress
+	clock.maxSleeps = 101
+	clock.onBudget = cancel
+
+	src, err := stream.NewEventSource(srv, stream.EventQuery{StartLedger: 100})
+	if err != nil {
+		t.Fatalf("NewEventSource() error = %v", err)
+	}
+	tailer := stream.NewTailer(src, &collector{}, stream.Options{
+		Follow:       true,
+		PollInterval: time.Second,
+		Clock:        clock,
+		OnProgress: func(p stream.Progress) {
+			updates = append(updates, p)
+		},
+	})
+
+	if err := tailer.Run(ctx); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if len(updates) < 100 {
+		t.Fatalf("got %d progress updates, want at least 100", len(updates))
+	}
+	for i, p := range updates {
+		if p.Lag() != 0 {
+			t.Fatalf("update %d: Lag() = %d (current=%d, latest=%d), want 0", i, p.Lag(), p.CurrentLedger, p.LatestLedger)
+		}
+		if p.LastEmittedLedger != 0 {
+			t.Fatalf("update %d: LastEmittedLedger = %d, want 0", i, p.LastEmittedLedger)
+		}
+	}
+	last := updates[len(updates)-1]
+	if last.LatestLedger != 200 || last.CurrentLedger != 200 {
+		t.Fatalf("final progress = %+v, want CurrentLedger=200 LatestLedger=200", last)
+	}
+}
+
+// TestTailProgressBackfillLagGrowsOnFullPages verifies that during backfill
+// (full pages while the RPC head is far ahead), lag reflects the scanned
+// cursor position rather than jumping to Latest.
+func TestTailProgressBackfillLagGrowsOnFullPages(t *testing.T) {
+	t.Parallel()
+
+	events := fakerpc.MakeEvents(100, 10)
+	script := map[int]fakerpc.Behaviour{
+		0: {LatestLedger: 500},
+		1: {LatestLedger: 505},
+		2: {LatestLedger: 510},
+	}
+	srv := fakerpc.NewServer(events, fakerpc.WithPageLimit(2), fakerpc.WithScript(script))
+
+	var updates []stream.Progress
+	src, err := stream.NewEventSource(srv, stream.EventQuery{StartLedger: 100, PageLimit: 2})
+	if err != nil {
+		t.Fatalf("NewEventSource() error = %v", err)
+	}
+	tailer := stream.NewTailer(src, &collector{}, stream.Options{
+		Follow: false,
+		Clock:  newFakeClock(),
+		OnProgress: func(p stream.Progress) {
+			updates = append(updates, p)
+		},
+	})
+
+	if err := tailer.Run(context.Background()); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if len(updates) < 3 {
+		t.Fatalf("got %d progress updates, want at least 3 pages", len(updates))
+	}
+	// First page is full and only reaches ledger 101 while Latest is 500.
+	if updates[0].Lag() < 390 {
+		t.Errorf("first backfill page Lag() = %d (current=%d, latest=%d), want >= 390",
+			updates[0].Lag(), updates[0].CurrentLedger, updates[0].LatestLedger)
+	}
+	if updates[1].Lag() < 390 {
+		t.Errorf("second backfill page Lag() = %d (current=%d, latest=%d), want >= 390",
+			updates[1].Lag(), updates[1].CurrentLedger, updates[1].LatestLedger)
+	}
+}
+
+// TestTailProgressReorderBufferCountsAsUndelivered verifies that records held
+// in the reorder buffer are not counted as delivered when computing lag.
+func TestTailProgressReorderBufferCountsAsUndelivered(t *testing.T) {
+	t.Parallel()
+
+	events := fakerpc.MakeEvents(100, 2) // ledgers 100 and 101
+	srv := fakerpc.NewServer(events, fakerpc.WithPageLimit(1), fakerpc.WithScript(map[int]fakerpc.Behaviour{
+		0: {LatestLedger: 100},
+		1: {LatestLedger: 101},
+	}))
+
+	var updates []stream.Progress
+	src, err := stream.NewEventSource(srv, stream.EventQuery{StartLedger: 100, PageLimit: 1})
+	if err != nil {
+		t.Fatalf("NewEventSource() error = %v", err)
+	}
+	tailer := stream.NewTailer(src, &collector{}, stream.Options{
+		Follow: false,
+		Clock:  newFakeClock(),
+		OnProgress: func(p stream.Progress) {
+			updates = append(updates, p)
+		},
+	})
+
+	if err := tailer.Run(context.Background()); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if len(updates) < 2 {
+		t.Fatalf("got %d progress updates, want at least 2", len(updates))
+	}
+	// After page 1: ledger 100 is still held in the reorder buffer, so
+	// CurrentLedger is capped at 99 and Lag is 1.
+	if updates[0].CurrentLedger != 99 || updates[0].Lag() != 1 {
+		t.Errorf("page 1 progress = %+v (lag=%d), want CurrentLedger=99 Lag=1", updates[0], updates[0].Lag())
+	}
+	// After page 2: ledger 100 was delivered and ledger 101 is buffered, so
+	// CurrentLedger is 100, LastEmittedLedger is 100, and Lag is 1.
+	if updates[1].CurrentLedger != 100 || updates[1].LastEmittedLedger != 100 || updates[1].Lag() != 1 {
+		t.Errorf("page 2 progress = %+v (lag=%d), want CurrentLedger=100 LastEmittedLedger=100 Lag=1", updates[1], updates[1].Lag())
 	}
 }

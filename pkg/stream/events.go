@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unsafe"
 
 	protocol "github.com/stellar/go-stellar-sdk/protocols/rpc"
 	"github.com/stellar/go-stellar-sdk/strkey"
@@ -55,6 +54,10 @@ type EventQuery struct {
 	StartLedger uint32
 	// PageLimit is the page size to request.
 	PageLimit uint
+	// IncludeFeeEvents enables CAP-67 transaction-level fee events. They are
+	// filtered out by default so asset streams focus on value transfers unless
+	// explicitly requested.
+	IncludeFeeEvents bool
 
 	// topics holds the parsed form of Topics, built once by NewEventSource so
 	// that a malformed filter fails at construction rather than on every poll.
@@ -156,6 +159,24 @@ func NewEventSource(client rpc.Client, q EventQuery) (*EventSource, error) {
 // Name implements Source.
 func (s *EventSource) Name() string { return "events" }
 
+// RetainsLedger reports whether the underlying client (when backed by an RPC
+// failover pool) still has at least one healthy endpoint retaining ledger.
+func (s *EventSource) RetainsLedger(ledger uint32) bool {
+	if checker, ok := s.client.(retentionChecker); ok {
+		return checker.RetainsLedger(ledger)
+	}
+	return false
+}
+
+// EndpointStatuses returns per-endpoint pool telemetry when the underlying
+// client is a failover pool, or nil for a single-endpoint client.
+func (s *EventSource) EndpointStatuses() []rpc.EndpointStatus {
+	if p, ok := s.client.(interface{ Status() []rpc.EndpointStatus }); ok {
+		return p.Status()
+	}
+	return nil
+}
+
 // Rewind implements Rewinder, repositioning a fresh fetch at ledger.
 func (s *EventSource) Rewind(ledger uint32) { s.query.StartLedger = ledger }
 
@@ -184,6 +205,30 @@ func (s *EventSource) Fetch(ctx context.Context, cursor string) (Batch, error) {
 		}
 	}
 	groups := splitContractIDs(ids)
+	reqs := make([]protocol.GetEventsRequest, len(groups))
+	for i, group := range groups {
+		req, err := s.buildGroupRequest(cursor, group)
+		if err != nil {
+			return Batch{}, err
+		}
+		reqs[i] = req
+	}
+
+	var resps []protocol.GetEventsResponse
+	if len(reqs) == 1 {
+		resp, err := s.client.GetEvents(ctx, reqs[0])
+		if err != nil {
+			return Batch{}, err
+		}
+		resps = []protocol.GetEventsResponse{resp}
+	} else {
+		var err error
+		resps, err = s.client.GetEventsBatch(ctx, reqs)
+		if err != nil {
+			return Batch{}, err
+		}
+	}
+
 	initialCapacity := int(s.query.PageLimit)
 	if s.query.PageLimit > DefaultPageLimit {
 		initialCapacity = DefaultPageLimit
@@ -191,32 +236,56 @@ func (s *EventSource) Fetch(ctx context.Context, cursor string) (Batch, error) {
 	merged := Batch{Records: getRecordBuffer(initialCapacity)}
 	seen := getEventIDSet()
 	defer putEventIDSet(seen)
-	for _, group := range groups {
-		batch, err := s.fetchGroup(ctx, cursor, group)
-		if err != nil {
-			putRecordBuffer(merged.Records)
-			return Batch{}, err
+
+	var minFullCursor string
+	var maxCursor string
+	for _, resp := range resps {
+		if resp.LatestLedger > merged.Latest {
+			merged.Latest = resp.LatestLedger
+			merged.LatestCloseTime = unixCloseTime(resp.LatestLedgerCloseTime)
 		}
-		if batch.Latest > merged.Latest {
-			merged.Latest = batch.Latest
-			merged.LatestCloseTime = batch.LatestCloseTime
+		if merged.Oldest == 0 || (resp.OldestLedger > 0 && resp.OldestLedger < merged.Oldest) {
+			merged.Oldest = resp.OldestLedger
 		}
-		if merged.Oldest == 0 || (batch.Oldest > 0 && batch.Oldest < merged.Oldest) {
-			merged.Oldest = batch.Oldest
+		groupFull := uint(len(resp.Events)) >= s.query.PageLimit
+		merged.Full = merged.Full || groupFull
+		groupCursor := resp.Cursor
+		if groupCursor == "" && len(resp.Events) > 0 {
+			groupCursor = resp.Events[len(resp.Events)-1].ID
 		}
-		merged.Full = merged.Full || batch.Full
-		for _, record := range batch.Records {
-			if _, ok := seen[record.ID]; ok {
+		if groupFull && groupCursor != "" && (minFullCursor == "" || groupCursor < minFullCursor) {
+			minFullCursor = groupCursor
+		}
+		if groupCursor != "" && (maxCursor == "" || groupCursor > maxCursor) {
+			maxCursor = groupCursor
+		}
+		for _, e := range resp.Events {
+			if _, ok := seen[e.ID]; ok {
 				continue
 			}
-			seen[record.ID] = struct{}{}
-			merged.Records = append(merged.Records, record)
-		}
-		if batch.NextCursor != "" && (merged.NextCursor == "" || batch.NextCursor < merged.NextCursor) {
-			merged.NextCursor = batch.NextCursor
+			seen[e.ID] = struct{}{}
+			rec := eventRecord(e)
+			if !s.query.IncludeFeeEvents && IsFeeEvent(rec.Event) {
+				continue
+			}
+			merged.Records = append(merged.Records, rec)
 		}
 	}
+
 	sort.Slice(merged.Records, func(i, j int) bool { return merged.Records[i].ID < merged.Records[j].ID })
+
+	if len(groups) > 1 && merged.Full && minFullCursor != "" {
+		// Truncate records beyond the earliest full group's cursor so the
+		// tailer's high-water mark never jumps ahead of events that a fuller
+		// group has not yet returned.
+		cutoff := sort.Search(len(merged.Records), func(i int) bool {
+			return merged.Records[i].ID > minFullCursor
+		})
+		merged.Records = merged.Records[:cutoff]
+		merged.NextCursor = minFullCursor
+	} else if maxCursor != "" {
+		merged.NextCursor = maxCursor
+	}
 	if merged.NextCursor == "" {
 		merged.NextCursor = cursor
 	}
@@ -243,7 +312,7 @@ func splitContractIDs(ids []string) [][]string {
 	return groups
 }
 
-func (s *EventSource) fetchGroup(ctx context.Context, cursor string, contractIDs []string) (Batch, error) {
+func (s *EventSource) buildGroupRequest(cursor string, contractIDs []string) (protocol.GetEventsRequest, error) {
 	req := protocol.GetEventsRequest{
 		Filters: s.filters(contractIDs),
 		Pagination: &protocol.PaginationOptions{
@@ -256,28 +325,69 @@ func (s *EventSource) fetchGroup(ctx context.Context, cursor string, contractIDs
 	} else {
 		parsed, err := protocol.ParseCursor(cursor)
 		if err != nil {
-			return Batch{}, rpc.Permanent(fmt.Errorf("invalid cursor %q: %w", cursor, err))
+			return protocol.GetEventsRequest{}, rpc.Permanent(fmt.Errorf("invalid cursor %q: %w", cursor, err))
 		}
 		req.Pagination.Cursor = &parsed
 	}
+	return req, nil
+}
 
-	resp, err := s.client.GetEvents(ctx, req)
+// AssetContractID resolves a Stellar asset specification ("native" or
+// "CODE:ISSUER") offline to its Stellar Asset Contract (SAC) strkey address
+// (C...) for the given network passphrase.
+func AssetContractID(assetSpec, networkPassphrase string) (string, error) {
+	spec := strings.TrimSpace(assetSpec)
+	if spec == "" {
+		return "", fmt.Errorf("asset specification is required (expected CODE:ISSUER or native)")
+	}
+	if networkPassphrase == "" {
+		networkPassphrase = DefaultNetworkPassphrase
+	}
+	var asset xdr.Asset
+	if strings.EqualFold(spec, "native") {
+		asset = xdr.MustNewNativeAsset()
+	} else {
+		code, issuer, ok := strings.Cut(spec, ":")
+		if !ok || code == "" || issuer == "" {
+			return "", fmt.Errorf("invalid asset %q: expected CODE:ISSUER or native", assetSpec)
+		}
+		if _, err := strkey.Decode(strkey.VersionByteAccountID, issuer); err != nil {
+			return "", fmt.Errorf("invalid asset issuer %q: %w", issuer, err)
+		}
+		var err error
+		asset, err = xdr.NewCreditAsset(code, issuer)
+		if err != nil {
+			return "", fmt.Errorf("invalid asset %q: %w", assetSpec, err)
+		}
+	}
+	raw, err := asset.ContractID(networkPassphrase)
 	if err != nil {
-		return Batch{}, err
+		return "", fmt.Errorf("deriving SAC contract ID for %q: %w", assetSpec, err)
 	}
+	id, err := strkey.Encode(strkey.VersionByteContract, raw[:])
+	if err != nil {
+		return "", fmt.Errorf("encoding SAC contract ID for %q: %w", assetSpec, err)
+	}
+	return id, nil
+}
 
-	batch := Batch{
-		Records:         make([]Record, 0, len(resp.Events)),
-		NextCursor:      resp.Cursor,
-		Latest:          resp.LatestLedger,
-		LatestCloseTime: unixCloseTime(resp.LatestLedgerCloseTime),
-		Oldest:          resp.OldestLedger,
-		Full:            uint(len(resp.Events)) >= s.query.PageLimit,
+// IsFeeEvent reports whether e is a CAP-67 transaction-level fee event.
+func IsFeeEvent(e *Event) bool {
+	if e == nil {
+		return false
 	}
-	for _, e := range resp.Events {
-		batch.Records = append(batch.Records, eventRecord(e))
+	if e.SAC != nil && e.SAC.Action == SACFee {
+		return true
 	}
-	return batch, nil
+	if len(e.TopicXDR) == 0 {
+		return false
+	}
+	var first xdr.ScVal
+	if err := xdr.SafeUnmarshalBase64(e.TopicXDR[0], &first); err != nil {
+		return false
+	}
+	name, ok := scValName(first)
+	return ok && name == string(SACFee)
 }
 
 // eventRecord converts an RPC event into a neutral Record.
@@ -344,6 +454,10 @@ const SACBurn SACAction = "burn"
 // SACSetAuthorized changes whether an address may use its balance.
 const SACSetAuthorized SACAction = "set_authorized"
 
+// SACFee is a CAP-67 transaction-level fee charge or refund emitted on the
+// native XLM Stellar Asset Contract.
+const SACFee SACAction = "fee"
+
 // SACEvent is a decoded built-in Stellar Asset Contract token event. Amount is
 // the raw integer in stroops; use AmountString to render it as a token amount.
 // Asset is the SEP-11 label from the trailing topic ("native" becomes "XLM")
@@ -367,8 +481,12 @@ type SACEvent struct {
 	Amount *big.Int
 	// Authorized is the new authorization flag for set_authorized events.
 	Authorized *bool
-	// MuxedID is the to_muxed_id carried in newer map-shaped payloads.
+	// MuxedID is the numeric to_muxed_id carried in CAP-67 map-shaped payloads
+	// (muxed account ID or classic MEMO_ID).
 	MuxedID *uint64
+	// MuxedMemo is the non-numeric to_muxed_id carried in CAP-67 map-shaped
+	// payloads (text for MEMO_TEXT, hex-encoded bytes for MEMO_HASH/MEMO_RETURN).
+	MuxedMemo string
 }
 
 // DecodeSAC decodes base64 ScVal topics and value into a SACEvent. It returns
@@ -395,7 +513,7 @@ func DecodeSAC(topics []string, valueXDR string) *SACEvent {
 	}
 	action := SACAction(name)
 	switch action {
-	case SACTransfer, SACMint, SACClawback, SACBurn, SACSetAuthorized:
+	case SACTransfer, SACMint, SACClawback, SACBurn, SACSetAuthorized, SACFee:
 	default:
 		return nil
 	}
@@ -466,6 +584,15 @@ func DecodeSAC(topics []string, valueXDR string) *SACEvent {
 		}
 		sac.From = addresses[0]
 		sac.Account = sac.From
+	case SACFee:
+		if len(addresses) != 1 {
+			return nil
+		}
+		sac.From = addresses[0]
+		sac.Account = sac.From
+		if sac.Asset == "" {
+			sac.Asset = "XLM"
+		}
 	case SACSetAuthorized:
 		if len(addresses) < 1 || len(addresses) > 2 {
 			return nil
@@ -490,12 +617,13 @@ func DecodeSAC(topics []string, valueXDR string) *SACEvent {
 		return sac
 	}
 
-	amount, muxedID, ok := sacAmount(value)
+	amount, muxedID, muxedMemo, ok := sacAmount(value)
 	if !ok {
 		return nil
 	}
 	sac.Amount = amount
 	sac.MuxedID = muxedID
+	sac.MuxedMemo = muxedMemo
 	return sac
 }
 
@@ -515,13 +643,14 @@ func sacAssetLabel(value xdr.ScVal) (string, bool) {
 	return s[:separator], true
 }
 
-func sacAmount(value xdr.ScVal) (*big.Int, *uint64, bool) {
+func sacAmount(value xdr.ScVal) (*big.Int, *uint64, string, bool) {
 	if entries, ok := value.GetMap(); ok {
 		if entries == nil {
-			return nil, nil, false
+			return nil, nil, "", false
 		}
 		var amount *big.Int
 		var muxedID *uint64
+		var muxedMemo string
 		for _, entry := range *entries {
 			key, ok := scValName(entry.Key)
 			if !ok {
@@ -531,25 +660,42 @@ func sacAmount(value xdr.ScVal) (*big.Int, *uint64, bool) {
 			case "amount":
 				parsed, ok := scValInteger(entry.Val)
 				if !ok {
-					return nil, nil, false
+					return nil, nil, "", false
 				}
 				amount = parsed
 			case "to_muxed_id":
-				id, ok := entry.Val.GetU64()
-				if !ok {
-					return nil, nil, false
+				switch entry.Val.Type {
+				case xdr.ScValTypeScvU64:
+					id, ok := entry.Val.GetU64()
+					if !ok {
+						return nil, nil, "", false
+					}
+					v := uint64(id)
+					muxedID = &v
+				case xdr.ScValTypeScvString:
+					str, ok := entry.Val.GetStr()
+					if !ok {
+						return nil, nil, "", false
+					}
+					muxedMemo = string(str)
+				case xdr.ScValTypeScvBytes:
+					raw, ok := entry.Val.GetBytes()
+					if !ok {
+						return nil, nil, "", false
+					}
+					muxedMemo = hex.EncodeToString(raw)
+				default:
+					return nil, nil, "", false
 				}
-				value := uint64(id)
-				muxedID = &value
 			}
 		}
-		return amount, muxedID, amount != nil
+		return amount, muxedID, muxedMemo, amount != nil
 	}
 	amount, ok := scValInteger(value)
 	if !ok {
-		return nil, nil, false
+		return nil, nil, "", false
 	}
-	return amount, nil, true
+	return amount, nil, "", true
 }
 
 // FormatSACAmount renders a raw stroop amount as fixed-point decimal text with
@@ -606,7 +752,7 @@ func (s *SACEvent) Summary() string {
 		b.WriteString(s.Account)
 	case SACMint:
 		b.WriteString(s.Account)
-	case SACBurn, SACClawback:
+	case SACBurn, SACClawback, SACFee:
 		b.WriteString(s.Account)
 	}
 	if s.Amount != nil {
@@ -771,12 +917,15 @@ func PutEvent(e *Event) {
 		e.TopicXDR = e.TopicXDR[:0]
 	}
 	e.Type = ""
+	e.Stage = ""
+	e.Source = ""
 	e.ContractID = ""
 	e.TxHash = ""
 	e.TxIndex = 0
 	e.OpIndex = 0
 	e.EventIndex = 0
 	e.ValueXDR = ""
+	e.SAC = nil
 	e.CallDepth = 0
 	e.ParentContractID = ""
 	e.InvocationPath = nil
@@ -833,8 +982,9 @@ func (a *EventPageArena) Reset() {
 	a.buf = a.buf[:0]
 }
 
-// EncodeScValBase64 encodes an ScVal into base64 directly inside the arena buffer,
-// returning a zero-copy string reference.
+// EncodeScValBase64 encodes an ScVal into base64 and returns an independent
+// copy whose lifetime is not tied to the arena. The caller must not keep
+// the returned string beyond the function that used the arena.
 func (a *EventPageArena) EncodeScValBase64(val xdr.EncoderTo) (string, error) {
 	if val == nil {
 		return "", nil
@@ -856,10 +1006,14 @@ func (a *EventPageArena) EncodeScValBase64(val xdr.EncoderTo) (string, error) {
 	}
 	a.buf = a.buf[:start+encLen]
 	base64.StdEncoding.Encode(a.buf[start:], raw)
-	return unsafe.String(&a.buf[start], encLen), nil
+	// Return a copy of the string data that is not tied to the arena buffer.
+	s := string(a.buf[start : start+encLen])
+	return s, nil
 }
 
-// FormatID formats a record ID directly into the arena buffer.
+// FormatID formats a record ID directly into the arena buffer and returns an
+// independent copy. The caller must not keep the returned string beyond the
+// function that used the arena.
 func (a *EventPageArena) FormatID(seq uint32, txIdx, evtIdx int) string {
 	start := len(a.buf)
 	needed := 24 // "0001234567-000000-000000"
@@ -869,10 +1023,14 @@ func (a *EventPageArena) FormatID(seq uint32, txIdx, evtIdx int) string {
 	}
 	formatted := fmt.Sprintf("%010d-%06d-%06d", seq, txIdx, evtIdx)
 	a.buf = append(a.buf, formatted...)
-	return unsafe.String(&a.buf[start], len(formatted))
+	// Return a copy of the string data that is not tied to the arena buffer.
+	s := string(a.buf[start : start+len(formatted)])
+	return s
 }
 
-// FormatTxHash formats a transaction hash hex directly into the arena buffer.
+// FormatTxHash formats a transaction hash hex directly into the arena buffer and
+// returns an independent copy. The caller must not keep the returned string
+// beyond the function that used the arena.
 func (a *EventPageArena) FormatTxHash(h xdr.Hash) string {
 	start := len(a.buf)
 	needed := hex.EncodedLen(len(h))
@@ -883,26 +1041,85 @@ func (a *EventPageArena) FormatTxHash(h xdr.Hash) string {
 	curLen := len(a.buf)
 	a.buf = a.buf[:curLen+needed]
 	hex.Encode(a.buf[curLen:], h[:])
-	return unsafe.String(&a.buf[start], needed)
+	// Return a copy of the string data that is not tied to the arena buffer.
+	s := string(a.buf[start : start+needed])
+	return s
 }
 
-// EncodeScValBase64ZeroCopy serializes an ScVal to base64 using pooled buffers
-// and zero-copy byte-to-string slicing where lifetime is bounded by page processing.
+// EncodeScValBase64ZeroCopy serializes an ScVal to base64 with proper allocation.
+// It returns an independently-owned string so the caller is not tied to the arena lifetime.
+// This function always allocates new memory and should be used when the caller
+// needs strings that outlive the arena scope.
 func EncodeScValBase64ZeroCopy(val *xdr.ScVal) (string, error) {
 	if val == nil {
 		return "", nil
 	}
-	arena, ok := eventPageArenaPool.Get().(*EventPageArena)
-	if !ok {
-		arena = NewEventPageArena()
+	s, err := xdr.MarshalBase64(val)
+	if err != nil {
+		return "", err
 	}
-	arena.Reset()
-	defer eventPageArenaPool.Put(arena)
-	return arena.EncodeScValBase64(val)
+	return s, nil
 }
 
-// ExtractEventsFromLedgerCloseMeta extracts Soroban events from LedgerCloseMeta
-// using zero-copy byte slicing and sync.Pool optimizations.
+type extractedMetaEvent struct {
+	event   xdr.ContractEvent
+	opIndex uint32
+	stage   string
+	source  string
+}
+
+func transactionEventStageName(stage xdr.TransactionEventStage) string {
+	switch stage {
+	case xdr.TransactionEventStageTransactionEventStageBeforeAllTxs:
+		return EventStageBeforeAllTxs
+	case xdr.TransactionEventStageTransactionEventStageAfterTx:
+		return EventStageAfterTx
+	case xdr.TransactionEventStageTransactionEventStageAfterAllTxs:
+		return EventStageAfterAllTxs
+	default:
+		return ""
+	}
+}
+
+func collectMetaEvents(meta xdr.TransactionMeta) []extractedMetaEvent {
+	var out []extractedMetaEvent
+	if meta.V == 3 && meta.V3 != nil && meta.V3.SorobanMeta != nil {
+		out = make([]extractedMetaEvent, 0, len(meta.V3.SorobanMeta.Events))
+		for _, ce := range meta.V3.SorobanMeta.Events {
+			out = append(out, extractedMetaEvent{
+				event:  ce,
+				source: EventSourceContract,
+			})
+		}
+		return out
+	}
+	if meta.V == 4 && meta.V4 != nil {
+		txSource := EventSourceClassic
+		if meta.V4.SorobanMeta != nil {
+			txSource = EventSourceContract
+		}
+		for opIdx, op := range meta.V4.Operations {
+			for _, ce := range op.Events {
+				out = append(out, extractedMetaEvent{
+					event:   ce,
+					opIndex: uint32(opIdx),
+					source:  txSource,
+				})
+			}
+		}
+		for _, te := range meta.V4.Events {
+			out = append(out, extractedMetaEvent{
+				event:  te.Event,
+				stage:  transactionEventStageName(te.Stage),
+				source: txSource,
+			})
+		}
+	}
+	return out
+}
+
+// ExtractEventsFromLedgerCloseMeta extracts Soroban and CAP-67 unified asset
+// events from LedgerCloseMeta using zero-copy byte slicing and sync.Pool optimizations.
 func ExtractEventsFromLedgerCloseMeta(lcm *xdr.LedgerCloseMeta) []Record {
 	if lcm == nil {
 		return nil
@@ -924,10 +1141,10 @@ func ExtractEventsFromLedgerCloseMeta(lcm *xdr.LedgerCloseMeta) []Record {
 	for txIdx := 0; txIdx < txCount; txIdx++ {
 		txHash := arena.FormatTxHash(lcm.TransactionHash(txIdx))
 		meta := lcm.TxApplyProcessing(txIdx)
+		events := collectMetaEvents(meta)
 
-		events := sorobanContractEvents(&meta)
-
-		for evtIdx, evt := range events {
+		for evtIdx, item := range events {
+			evt := item.event
 			var contractID string
 			if evt.ContractId != nil {
 				if id, err := strkey.Encode(strkey.VersionByteContract, evt.ContractId[:]); err == nil {
@@ -977,13 +1194,16 @@ func ExtractEventsFromLedgerCloseMeta(lcm *xdr.LedgerCloseMeta) []Record {
 				Kind:     KindEvent,
 				Event: &Event{
 					Type:       eventType,
+					Stage:      item.stage,
+					Source:     item.source,
 					ContractID: contractID,
 					TxHash:     txHash,
 					TxIndex:    uint32(txIdx),
-					OpIndex:    0,
+					OpIndex:    item.opIndex,
 					EventIndex: uint32(evtIdx),
 					TopicXDR:   topics,
 					ValueXDR:   valueStr,
+					SAC:        DecodeSAC(topics, valueStr),
 				},
 			}
 			records = append(records, r)
@@ -1015,10 +1235,10 @@ func ExtractEventsFromLedgerCloseMetaPooled(lcm *xdr.LedgerCloseMeta) []*Record 
 	for txIdx := 0; txIdx < txCount; txIdx++ {
 		txHash := arena.FormatTxHash(lcm.TransactionHash(txIdx))
 		meta := lcm.TxApplyProcessing(txIdx)
+		events := collectMetaEvents(meta)
 
-		events := sorobanContractEvents(&meta)
-
-		for evtIdx, evt := range events {
+		for evtIdx, item := range events {
+			evt := item.event
 			var contractID string
 			if evt.ContractId != nil {
 				if id, err := strkey.Encode(strkey.VersionByteContract, evt.ContractId[:]); err == nil {
@@ -1066,13 +1286,16 @@ func ExtractEventsFromLedgerCloseMetaPooled(lcm *xdr.LedgerCloseMeta) []*Record 
 			r.Time = closeTime
 			r.Kind = KindEvent
 			r.Event.Type = eventType
+			r.Event.Stage = item.stage
+			r.Event.Source = item.source
 			r.Event.ContractID = contractID
 			r.Event.TxHash = txHash
 			r.Event.TxIndex = uint32(txIdx)
-			r.Event.OpIndex = 0
+			r.Event.OpIndex = item.opIndex
 			r.Event.EventIndex = uint32(evtIdx)
 			r.Event.TopicXDR = topics
 			r.Event.ValueXDR = valueStr
+			r.Event.SAC = DecodeSAC(topics, valueStr)
 
 			records = append(records, r)
 		}
@@ -1112,10 +1335,10 @@ func ExtractEventsFromLedgerCloseMetaStandard(lcm *xdr.LedgerCloseMeta) []Record
 		txHashBytes := lcm.TransactionHash(txIdx)
 		txHash := hex.EncodeToString(txHashBytes[:])
 		meta := lcm.TxApplyProcessing(txIdx)
+		events := collectMetaEvents(meta)
 
-		events := sorobanContractEvents(&meta)
-
-		for evtIdx, evt := range events {
+		for evtIdx, item := range events {
+			evt := item.event
 			var contractID string
 			if evt.ContractId != nil {
 				if id, err := strkey.Encode(strkey.VersionByteContract, evt.ContractId[:]); err == nil {
@@ -1159,13 +1382,16 @@ func ExtractEventsFromLedgerCloseMetaStandard(lcm *xdr.LedgerCloseMeta) []Record
 				Kind:     KindEvent,
 				Event: &Event{
 					Type:       eventType,
+					Stage:      item.stage,
+					Source:     item.source,
 					ContractID: contractID,
 					TxHash:     txHash,
 					TxIndex:    uint32(txIdx),
-					OpIndex:    0,
+					OpIndex:    item.opIndex,
 					EventIndex: uint32(evtIdx),
 					TopicXDR:   topics,
 					ValueXDR:   valueStr,
+					SAC:        DecodeSAC(topics, valueStr),
 				},
 			}
 			records = append(records, r)
