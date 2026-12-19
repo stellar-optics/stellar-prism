@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/stellar/go-stellar-sdk/xdr"
 )
 
 func dialWS(t *testing.T, url string) *websocket.Conn {
@@ -119,6 +120,79 @@ func TestWebSocketAuthRequiresBearerToken(t *testing.T) {
 	_ = conn.Close()
 }
 
+func TestWebSocketDynamicUnsubscribeAndCleanup(t *testing.T) {
+	s := NewWebSocketServerSink()
+	server := httptest.NewServer(s)
+	defer server.Close()
+	defer s.Close()
+	c := dialWS(t, server.URL)
+
+	write := func(payload map[string]any) map[string]any {
+		t.Helper()
+		if err := c.WriteJSON(payload); err != nil {
+			t.Fatal(err)
+		}
+		return readWS(t, c)
+	}
+
+	if got := write(map[string]any{"action": "subscribe", "contract": "CA", "topic": "TA"}); got["subscribed"] != "all" {
+		t.Fatalf("combined subscribe ack = %v", got)
+	}
+	// A non-matching record is filtered before a matching one, so reading
+	// "1" next proves "2" never reached this client.
+	if err := s.Emit(broadcastRecord("2", "CA", "TB")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Emit(broadcastRecord("1", "CA", "TA")); err != nil {
+		t.Fatal(err)
+	}
+	if got := readWS(t, c); got["id"] != "1" {
+		t.Fatalf("combined match = %v", got)
+	}
+
+	if got := write(map[string]any{"action": "unsubscribe", "contract": "CA"}); got["action"] != "unsubscribe" {
+		t.Fatalf("unsubscribe ack = %v", got)
+	}
+	if err := s.Emit(broadcastRecord("3", "other", "TA")); err != nil {
+		t.Fatal(err)
+	}
+	if got := readWS(t, c); got["id"] != "3" {
+		t.Fatalf("topic-only match = %v", got)
+	}
+
+	if got := write(map[string]any{"action": "subscribe", "contracts": []string{"CB"}}); got["subscribed"] != "contract" {
+		t.Fatalf("contract list subscribe ack = %v", got)
+	}
+	if err := s.Emit(broadcastRecord("4", "CB", "TA")); err != nil {
+		t.Fatal(err)
+	}
+	if got := readWS(t, c); got["id"] != "4" {
+		t.Fatalf("contract list match = %v", got)
+	}
+
+	if got := write(map[string]any{"action": "reset"}); got["action"] != "reset" {
+		t.Fatalf("reset ack = %v", got)
+	}
+	if err := s.Emit(broadcastRecord("5", "anything", "anything")); err != nil {
+		t.Fatal(err)
+	}
+	if got := readWS(t, c); got["id"] != "5" {
+		t.Fatalf("post-reset match = %v", got)
+	}
+
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if s.ConnectionCount() == 0 && s.SubscriberCount() == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("connection cleanup: connections=%d subscribers=%d", s.ConnectionCount(), s.SubscriberCount())
+}
+
 func TestWebSocketMalformedSubscriptionAndOrigin(t *testing.T) {
 	s := NewWebSocket()
 	server := httptest.NewServer(s)
@@ -146,5 +220,33 @@ func TestWebSocketMalformedSubscriptionAndOrigin(t *testing.T) {
 	}
 	if got := readWS(t, c); got["id"] != "1" {
 		t.Fatal(got)
+	}
+}
+
+func TestWebSocketTopicSubscriptionMatchesDecodedText(t *testing.T) {
+	symbol, err := xdr.NewScVal(xdr.ScValTypeScvSymbol, xdr.ScSymbol("transfer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := xdr.MarshalBase64(symbol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewWebSocketServerSink()
+	server := httptest.NewServer(s)
+	defer server.Close()
+	defer s.Close()
+	c := dialWS(t, server.URL)
+	if err := c.WriteJSON(map[string]any{"action": "subscribe", "topic": "transfer"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readWS(t, c); got["action"] != "subscribe" {
+		t.Fatalf("subscribe ack = %v", got)
+	}
+	if err := s.Emit(broadcastRecord("1", "CA", encoded)); err != nil {
+		t.Fatal(err)
+	}
+	if got := readWS(t, c); got["id"] != "1" {
+		t.Fatalf("decoded topic record = %v", got)
 	}
 }
