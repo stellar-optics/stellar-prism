@@ -87,6 +87,9 @@ Accepted by every command.
 | `--sse` | string | — | alias for --serve-sse |
 | `--ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-auth-token` | string | — | require `Authorization: Bearer <token>` on SSE, WebSocket and gRPC (env `PRISM_SERVE_AUTH_TOKEN`; never logged) |
+| `--tls-cert` / `--tls-key` | string | — | TLS certificate and key for served HTTP and gRPC listeners |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
 
 Notes:
 
@@ -207,6 +210,7 @@ prism ledgers --follow --json --output-file /var/log/prism/ledgers.ndjson \
 |---|---|---|---|
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
 | `--resume` | bool | — | resume from the last cursor recorded in --state-file |
+| `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--prune-interval` | duration | `5m0s` | how often to compact the cursor metadata file in the background (0 compacts once) |
 | `--prune-keep` | int | `100` | keep at most this many cursor metadata entries per stream (0 keeps all) |
 | `--prune-max-age` | duration | — | drop cursor metadata entries older than this (0 keeps entries regardless of age) |
@@ -218,7 +222,7 @@ prism ledgers --follow --json --output-file /var/log/prism/ledgers.ndjson \
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-region` | string | `us-east-1, else $AWS_REGION` | region of the AWS key |
 | `--state-kms-token-env` | string | `"GOOGLE_OAUTH_ACCESS_TOKEN"` | environment variable holding the OAuth token used to reach the GCP key service |
-| `--pg-dsn` | string | `$PRISM_PG_DSN; empty disables persistence` | PostgreSQL DSN for a durable cursor, so a restart resumes where this run stopped |
+| `--pg-dsn` | string | `$PRISM_PG_DSN; empty disables persistence` | PostgreSQL DSN for a durable cursor, so a restart resumes where this run stopped (also `@/path/to/file` or `--pg-dsn-file`) |
 | `--pg-cursor-key` | string | — | cursor row to save and resume under (default: &lt;command&gt;/&lt;hash of --from and filters, so each distinct stream resumes itself) |
 
 `--state-file` writes one of two formats:
@@ -282,9 +286,10 @@ PRISM_PG_DSN=postgres://prism@db/prism prism transactions --follow
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-ttl` | duration | `15s` | how long the lease stays valid without a renewal |
 | `--ha-standby-poll` | duration | `200ms` | how often a standby polls for the lease; bounds failover time after the leader exits |
-| `--health-port` | int | — | serve /healthz, /readyz and /metrics on this port (0 disables the health server) |
+| `--health-port` | int | — | serve /healthz, /readyz and /metrics on 127.0.0.1:PORT (0 disables the health server) |
 | `--max-lag` | uint32 | — | ledgers the stream may be behind before /readyz reports a failure (0 means no limit) |
-| `--metrics-addr` | string | — | serve Prometheus metrics at /metrics on this address, e.g. 127.0.0.1:9090 |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT (0 disables; --metrics-addr takes precedence) |
+| `--metrics-addr` | string | — | serve Prometheus metrics at /metrics on this address, e.g. 127.0.0.1:9090 or 0.0.0.0:9090 |
 
 The lease is a kernel file lock: `flock` on Linux, macOS and the BSDs,
 `fcntl` record locks on Solaris, illumos and AIX, and `LockFileEx` on Windows.
@@ -299,7 +304,9 @@ that supports these locks.
 `--health-port` serves `/healthz`, `/readyz` and a `/metrics` endpoint with
 `prism_stream_lag` (ledgers behind the server) and related gauges.
 `--metrics-addr` serves the sink-side Prometheus metrics, including the
-`prism_ledger_latency_seconds` histogram.
+`prism_ledger_latency_seconds` histogram. Together with `--pprof-port` and
+`--metrics-port`, `--health-port` binds `127.0.0.1` by default; Kubernetes
+users scraping over the pod IP must use `--metrics-addr 0.0.0.0:9090`.
 
 ### Dead-letter queue
 
@@ -321,7 +328,7 @@ sink failure stops the stream rather than dropping records.
 | `--kafka-brokers` | strings | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kafka-partition-by` | string | `"contract"` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
-| `--amqp-url` | string | — | AMQP 0-9-1 broker URL, e.g. amqp://guest:guest@localhost:5672/; requires --amqp-queue |
+| `--amqp-url` | string | `$PRISM_AMQP_URL` | AMQP 0-9-1 broker URL, e.g. amqp://guest:guest@localhost:5672/; requires --amqp-queue (also `@/path/to/file` or `--amqp-url-file`) |
 | `--amqp-queue` | string | — | declare this durable queue and publish records to it instead of stdout; requires --amqp-url |
 | `--amqp-exchange` | string | — | AMQP exchange to publish to (default: the default exchange, routing by queue name) |
 | `--amqp-routing-key` | string | — | AMQP routing key (default: the queue name) |
@@ -336,7 +343,7 @@ sink failure stops the stream rather than dropping records.
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for `--webhook-batch-timeout` |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
-| `--webhook-secret` | string | `$PRISM_WEBHOOK_SECRET` | HMAC-SHA256 secret for X-Prism-Signature |
+| `--webhook-secret` | string | `$PRISM_WEBHOOK_SECRET` | HMAC-SHA256 secret for X-Prism-Signature (also `@/path/to/file` or `--webhook-secret-file`) |
 
 **Object storage (S3 / GCS)**
 
@@ -358,9 +365,9 @@ sink failure stops the stream rather than dropping records.
 |---|---|---|---|
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-index` | string | `"stellar-events"` | base Elasticsearch index; records roll over daily |
-| `--sink-es-api-key` | string | `$PRISM_ES_API_KEY` | Elasticsearch API key |
+| `--sink-es-api-key` | string | `$PRISM_SINK_ES_API_KEY`, else `$PRISM_ES_API_KEY` | Elasticsearch API key (also `@/path/to/file` or `--sink-es-api-key-file`) |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
-| `--sink-es-password` | string | — | Elasticsearch basic-auth password (prefer $PRISM_ES_API_KEY for API keys) |
+| `--sink-es-password` | string | `$PRISM_SINK_ES_PASSWORD` | Elasticsearch basic-auth password (also `@/path/to/file` or `--sink-es-password-file`; prefer an API key) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
 | `--sink-es-flush-interval` | duration | `1s` | flush a partial Elasticsearch bulk request after this interval |
 
@@ -368,12 +375,13 @@ sink failure stops the stream rather than dropping records.
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--sink-nats` | string | — | NATS server URL |
+| `--sink-nats` | string | `$PRISM_SINK_NATS` | NATS server URL (also `@/path/to/file` or `--sink-nats-file`) |
 | `--nats-subject` | string | `"stellar.events.{{.ContractID}}"` | NATS subject template using .ContractID, .Topic0, .ID or .Ledger |
 | `--nats-jetstream` | bool | — | wait for JetStream publish acknowledgements |
 | `--sink-zmq` | string | — | ZeroMQ PUB endpoint |
 | `--zmq-topic` | string | `"stellar.events.{{.ContractID}}"` | ZeroMQ topic template using .ContractID, .Topic0, .ID or .Ledger |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--pubsub-ordering` | string | `"contract"` | Pub/Sub message ordering key mode: `"contract"` (order event records by contract ID; leave non-event records unordered) or `"none"` (disable ordering keys) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
@@ -396,8 +404,8 @@ sink failure stops the stream rather than dropping records.
 prism events --contract CDLZF... --follow \
   --kafka-brokers kafka-1:9092,kafka-2:9092 --kafka-topic soroban-events
 
-# Signed webhook batches (secret from the environment)
-PRISM_WEBHOOK_SECRET=s3cr3t prism events --contract CDLZF... --follow \
+# Signed webhook batches (secret stays in a file or environment)
+PRISM_WEBHOOK_SECRET_FILE=/run/secrets/webhook prism events --contract CDLZF... --follow \
   --webhook-url https://hooks.example.com/prism --webhook-batch-size 50
 
 # Archive to S3 in gzipped NDJSON chunks
@@ -503,6 +511,9 @@ Default `--page-size`: **200**.
 | `--filter-expr` | string | — | client-side boolean expression evaluated against decoded event payloads |
 | `--max-rate` | float | — | maximum events per second to emit (0 disables) |
 | `--max-restarts` | int | — | maximum stream restarts after panics (0 means unlimited) |
+| `--serve-auth-token` | string | — | require `Authorization: Bearer <token>` on SSE, WebSocket and gRPC (env `PRISM_SERVE_AUTH_TOKEN`; 401 / `Unauthenticated` when missing or wrong) |
+| `--tls-cert` / `--tls-key` | string | — | TLS certificate and key for HTTPS/WSS and gRPC |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
 | `--sample-rate` | float | — | fraction of matching events to emit deterministically (0.0 to 1.0; 0 disables) |
 | `--topic` | stringArray | — | topic filter as comma-separated base64 ScVals, with "*" and "**" wildcards; repeatable, up to 5 |
 | `--topic-pattern` | stringArray | — | client-side topic pattern as comma-separated segments over decoded topics: "*", "**", "prefix:TEXT", "re:REGEX", or plain text with "*" and "?" globs; repeatable, up to 5 |
@@ -607,6 +618,9 @@ Default `--page-size`: **100**.
 | `--entry` | strings | — | entry type to include: contract_data, contract_code or ttl (default: all) |
 | `--key` | strings | — | contract data storage key to include, as a base64 XDR ScVal; repeatable |
 | `--skip-unknown-meta` | bool | — | skip transactions whose result meta uses an unknown future TransactionMeta version instead of failing |
+| `--ttl-warning-ledgers` | string | `1000` | remaining TTL threshold for warnings: ledger count or duration such as `7d` (5s per ledger; `0` disables) |
+| `--ttl-warning-persistent-ledgers` | string | — | remaining TTL threshold for persistent entries; overrides `--ttl-warning-ledgers` |
+| `--ttl-warning-temporary-ledgers` | string | — | remaining TTL threshold for temporary entries; overrides `--ttl-warning-ledgers` |
 
 ```console
 prism storage --follow
@@ -629,6 +643,9 @@ Default `--page-size`: **100**.
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--network-passphrase` | string | `"Test SDF Network ; September 2015"` | network passphrase for contract ID derivation |
+| `--ttl-warning-ledgers` | string | `1000` | remaining TTL threshold for warnings: ledger count or duration such as `7d` (5s per ledger; `0` disables) |
+| `--ttl-warning-persistent-ledgers` | string | — | remaining TTL threshold for persistent entries; overrides `--ttl-warning-ledgers` |
+| `--ttl-warning-temporary-ledgers` | string | — | remaining TTL threshold for temporary entries; overrides `--ttl-warning-ledgers` |
 | `--watch` | strings | — | contract ID to watch; repeatable |
 
 ```console
@@ -996,7 +1013,9 @@ use the replacement shown.
 
 | Help text says | Use instead |
 |---|---|
-| `prism --timescale-dsn ...` (root examples) | no TimescaleDB flag is registered; use `--pg-dsn` for cursors, or a Kafka/webhook sink into your database |
 | `prism audit --from-line 1 ...` | no such flag; filter the input first, e.g. `tail -n +2 events.ndjson \| prism audit` |
 
 `--parquet-dir` is a real alias for `--sink-parquet-dir`; both are accepted.
+TimescaleDB/PostgreSQL row ingestion is configured via `--timescale-dsn` (or
+`PRISM_TIMESCALE_DSN`), `--timescale-table`, `--timescale-batch-size`, and
+`--timescale-flush-interval` on every streaming command.

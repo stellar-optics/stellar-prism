@@ -8,6 +8,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/stellar-optics/stellar-xdr-lens/pkg/lens"
 	lensformat "github.com/stellar-optics/stellar-xdr-lens/pkg/lens/format"
@@ -22,6 +23,7 @@ import (
 // prism is identical to the same ScVal shown by `lens decode`. Only the
 // header is prism's own.
 type Human struct {
+	mu      sync.Mutex
 	w       *bufio.Writer
 	palette lensformat.Palette
 	tree    *lensformat.TreeFormatter
@@ -46,21 +48,29 @@ func NewHuman(w io.Writer, palette lensformat.Palette, compact bool) *Human {
 
 // Emit implements stream.Sink.
 func (h *Human) Emit(r stream.Record) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	if err := h.emitRecord(r); err != nil {
 		return err
 	}
-	return h.Flush()
+	return h.flush()
 }
+
+// ImmediateCheckpoint reports that Emit flushes each record before it
+// returns, so the tailer may checkpoint immediately.
+func (h *Human) ImmediateCheckpoint() bool { return true }
 
 // EmitBatch implements stream.BatchSink, writing a whole batch before a
 // single flush.
 func (h *Human) EmitBatch(records []stream.Record) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	for _, r := range records {
 		if err := h.emitRecord(r); err != nil {
 			return err
 		}
 	}
-	return h.Flush()
+	return h.flush()
 }
 
 func (h *Human) emitRecord(r stream.Record) error {
@@ -714,6 +724,13 @@ func (h *Human) writeIndented(s, indent string) error {
 
 // Flush implements stream.Sink.
 func (h *Human) Flush() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.flush()
+}
+
+// flush writes buffered output. The caller must hold h.mu.
+func (h *Human) flush() error {
 	if err := h.w.Flush(); err != nil {
 		return fmt.Errorf("human: flush: %w", err)
 	}

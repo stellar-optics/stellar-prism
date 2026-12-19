@@ -133,10 +133,19 @@ HTML escaping is disabled, and `failedAt` is UTC RFC 3339 with nanoseconds.
 ```
 
 > [!NOTE]
-> The nested record uses Go field names (`ID`, `Sequence`, `Event`, ...) because
-> `stream.Record` has no JSON tags. The DLQ wrapper itself uses lowerCamel keys
-> (`failedAt`, `kind`, `stage`, `error`, `record`). There is no target-sink-name
-> field; for a multi-sink failure the sink index appears only inside `error`.
+> New DLQ entries (version >= 1) use the documented record schema produced by
+> `sink.MarshalRecord(r, false)`: the Record is serialized with raw XDR kept
+> losslessly, and uses lowerCamel JSON keys. The entry also includes:
+>
+> - `version`: schema version of this entry ("1" for new entries)
+> - `sink`: name of the failing sink (e.g. "webhook", "kafka")
+> - `attempts`: number of delivery attempts made before the record was dead-lettered
+>
+> Old-format entries (version == "" or version == "0") are still accepted and
+> their Record field uses Go field names (`ID`, `Sequence`, `Event`, ...).
+> The DLQ wrapper itself uses lowerCamel keys (`failedAt`, `kind`, `stage`,
+> `error`, `record`). There is no target-sink-name field; for a multi-sink
+> failure the sink index appears only inside `error`.
 
 A flush entry looks like this:
 

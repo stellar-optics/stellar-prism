@@ -123,9 +123,18 @@ func applyConfigSources(cmd *cobra.Command, src configSources) error {
 	section := commandSection(cmd)
 	flags := cmd.Flags()
 
+	// Record the flags set on the command line before any config source
+	// marks a flag as changed, so a literal secret can be distinguished from
+	// a value supplied by the environment or a config file.
+	cliChanged := make(map[string]string)
+	flags.Visit(func(f *pflag.Flag) {
+		cliChanged[f.Name] = f.Value.String()
+	})
+	secretFlags, secretFileFlags := secretFlagNames()
+
 	var errs []error
 	flags.VisitAll(func(f *pflag.Flag) {
-		if f.Changed || f.Name == "help" || f.Name == "config" {
+		if f.Changed || f.Name == "help" || f.Name == "config" || secretFlags[f.Name] || secretFileFlags[f.Name] {
 			return
 		}
 
@@ -150,6 +159,10 @@ func applyConfigSources(cmd *cobra.Command, src configSources) error {
 			errs = append(errs, fmt.Errorf("config key %q: %w", key, err))
 		}
 	})
+
+	if err := applySecretFlags(flags, v, section, lookupEnv, cliChanged, cmd.ErrOrStderr()); err != nil {
+		errs = append(errs, err)
+	}
 	return errors.Join(errs...)
 }
 

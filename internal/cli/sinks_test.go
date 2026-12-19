@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -408,6 +409,44 @@ func TestMetricsSinkServesAndReportsAddress(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "serving metrics on http://") || !strings.Contains(stderr, "/metrics") {
 		t.Errorf("stderr does not report the metrics address\n%s", stderr)
+	}
+}
+
+func TestMetricsPortBindsLoopback(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	_ = listener.Close()
+
+	srv := fakerpc.NewServer(fakerpc.MakeEvents(14100, 1), fakerpc.WithPageLimit(10))
+	withFake(t, srv)
+
+	_, stderr, err := run(t, "events", "--from", "14100", "--json",
+		"--metrics-port", strconv.Itoa(port))
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	want := "http://127.0.0.1:" + strconv.Itoa(port) + "/metrics"
+	if !strings.Contains(stderr, want) {
+		t.Errorf("stderr = %q, want metrics bound on loopback %q", stderr, want)
+	}
+	if strings.Contains(stderr, "http://:"+strconv.Itoa(port)) || strings.Contains(stderr, "0.0.0.0:"+strconv.Itoa(port)) {
+		t.Errorf("metrics port bound to a wildcard address: %q", stderr)
+	}
+}
+
+func TestIsLoopbackAddress(t *testing.T) {
+	for _, addr := range []string{"127.0.0.1:9090", "localhost:9090", "[::1]:9090"} {
+		if !isLoopbackAddress(addr) {
+			t.Errorf("isLoopbackAddress(%q) = false, want true", addr)
+		}
+	}
+	for _, addr := range []string{":9090", "0.0.0.0:9090", "[::]:9090", "192.0.2.10:9090"} {
+		if isLoopbackAddress(addr) {
+			t.Errorf("isLoopbackAddress(%q) = true, want false", addr)
+		}
 	}
 }
 

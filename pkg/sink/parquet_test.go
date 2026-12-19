@@ -1,17 +1,18 @@
 package sink_test
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 	"testing"
 	"time"
 
-	_ "github.com/marcboeker/go-duckdb/v2" // reads the written parts back in tests
+	"github.com/parquet-go/parquet-go"
 
 	"github.com/stellar-optics/stellar-prism/pkg/sink"
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
@@ -27,8 +28,8 @@ func newTestParquet(t *testing.T, cfg sink.ParquetConfig) *sink.Parquet {
 	return s
 }
 
-// partRows is what a reader sees after the sink's work: the part files read
-// back through DuckDB, which is exactly how a user would query them.
+// partRow is what a reader sees after the sink's work: the part files read
+// back through parquet-go.
 type partRow struct {
 	ID       string
 	Ledger   uint64
@@ -39,61 +40,59 @@ type partRow struct {
 	OK       sql.NullBool
 }
 
+type rawParquetRow struct {
+	ID            string     `parquet:"id"`
+	Ledger        uint64     `parquet:"ledger"`
+	Kind          string     `parquet:"kind"`
+	ClosedAt      *time.Time `parquet:"closed_at,optional,timestamp(microsecond)"`
+	Hash          *string    `parquet:"hash,optional"`
+	ContractID    *string    `parquet:"contract_id,optional"`
+	TxHash        *string    `parquet:"tx_hash,optional"`
+	TxIndex       *uint32    `parquet:"tx_index,optional"`
+	OpIndex       *uint32    `parquet:"op_index,optional"`
+	Successful    *bool      `parquet:"successful,optional"`
+	TopicsXDR     []string   `parquet:"topics_xdr,list,optional"`
+	ValueXDR      *string    `parquet:"value_xdr,optional"`
+	EnvelopeXDR   *string    `parquet:"envelope_xdr,optional"`
+	ResultXDR     *string    `parquet:"result_xdr,optional"`
+	ResultMetaXDR *string    `parquet:"result_meta_xdr,optional"`
+	HeaderXDR     *string    `parquet:"header_xdr,optional"`
+	MetadataXDR   *string    `parquet:"metadata_xdr,optional"`
+}
+
 func readParts(t *testing.T, dir string) []partRow {
 	t.Helper()
 
-	db, err := sql.Open("duckdb", "")
-	if err != nil {
-		t.Fatalf("opening duckdb to read parts: %v", err)
-	}
-	defer func() { _ = db.Close() }()
-
-	pattern := strings.ReplaceAll(filepath.Join(dir, "*.parquet"), "'", "''")
-	rows, err := db.Query(fmt.Sprintf(
-		`SELECT id, ledger, kind, closed_at, topics_xdr, value_xdr, successful
-		 FROM read_parquet('%s') ORDER BY id`, pattern))
-	if err != nil {
-		t.Fatalf("reading parts: %v", err)
-	}
-	defer func() { _ = rows.Close() }()
-
+	files := partFiles(t, dir)
 	var out []partRow
-	for rows.Next() {
-		var (
-			r      partRow
-			topics any
-		)
-		if err := rows.Scan(&r.ID, &r.Ledger, &r.Kind, &r.ClosedAt, &topics, &r.Value, &r.OK); err != nil {
-			t.Fatalf("scanning part row: %v", err)
+	for _, f := range files {
+		rows, err := parquet.ReadFile[rawParquetRow](f)
+		if err != nil {
+			t.Fatalf("reading part %s: %v", f, err)
 		}
-		r.Topics = stringsOf(topics)
-		out = append(out, r)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("iterating parts: %v", err)
-	}
-	return out
-}
-
-func stringsOf(v any) []string {
-	switch got := v.(type) {
-	case nil:
-		return nil
-	case []string:
-		return got
-	case []any:
-		out := make([]string, 0, len(got))
-		for _, e := range got {
-			s, ok := e.(string)
-			if !ok {
-				return nil
+		for _, raw := range rows {
+			r := partRow{
+				ID:     raw.ID,
+				Ledger: raw.Ledger,
+				Kind:   raw.Kind,
+				Topics: raw.TopicsXDR,
 			}
-			out = append(out, s)
+			if raw.ClosedAt != nil {
+				r.ClosedAt = sql.NullTime{Time: *raw.ClosedAt, Valid: true}
+			}
+			if raw.ValueXDR != nil {
+				r.Value = sql.NullString{String: *raw.ValueXDR, Valid: true}
+			}
+			if raw.Successful != nil {
+				r.OK = sql.NullBool{Bool: *raw.Successful, Valid: true}
+			}
+			out = append(out, r)
 		}
-		return out
-	default:
-		return nil
 	}
+	slices.SortFunc(out, func(a, b partRow) int {
+		return cmp.Compare(a.ID, b.ID)
+	})
+	return out
 }
 
 func partFiles(t *testing.T, dir string) []string {

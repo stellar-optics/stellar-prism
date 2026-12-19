@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -69,10 +70,14 @@ func runDryRunCheck(
 	if out == nil {
 		out = stderr
 	}
-	if err := validator.Write(out); err != nil {
+	secrets := sf.secretValues()
+	if err := validator.Write(newRedactingWriter(out, secrets)); err != nil {
 		return err
 	}
-	return validator.Err()
+	if err := validator.Err(); err != nil {
+		return errors.New(RedactSecretString(err.Error(), secrets...))
+	}
+	return nil
 }
 
 func filterSummary(filter stream.RecordFilter) string {
@@ -218,6 +223,15 @@ func configuredSinkSummary(sf *streamFlags) string {
 	}
 	if sf.sinks.pubsubTopic != "" {
 		names = append(names, "pubsub")
+	}
+	if sf.sinks.resolvedTimescaleDSN() != "" {
+		names = append(names, "timescaledb")
+	}
+	if sf.sinks.resolvedTelegramToken() != "" {
+		names = append(names, "telegram")
+	}
+	if sf.sinks.resolvedPagerDutyKey() != "" {
+		names = append(names, "pagerduty")
 	}
 	if len(names) == 0 {
 		return "stdout only"

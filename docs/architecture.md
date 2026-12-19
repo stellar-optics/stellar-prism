@@ -255,9 +255,9 @@ lag from turning into a gap, is in
 Exactly-once across restarts would need a transaction spanning the sink and
 the cursor store, which a CLI writing to stdout cannot have. What prism can
 have is much better than nothing, and `--state-file <path>` turns it on: the
-stream position is persisted after **every successfully emitted record**, so
-a restart resumes where the previous run stopped and the restart window
-narrows from "the whole run" to "one interrupted record".
+stream position is persisted with **flush-aligned checkpoints**, so a restart
+resumes from the last position whose records were flushed to the sink and
+never from records still sitting in a buffer.
 
 The position is one small, versioned JSON document (see
 `pkg/stream/state_file.go`):
@@ -266,35 +266,76 @@ The position is one small, versioned JSON document (see
 {"version":1,"source":"events","ledger":3966820,"paging_token":"…","last_id":"…","updated_at":"2026-10-20T12:00:00Z"}
 ```
 
-Four rules carry the weight:
+Six rules carry the weight:
 
-**1. The file is written after the emit, never before.** It can therefore
-never run ahead of the stream: a crash between the two re-emits exactly the
-interrupted record on restart, and the restored high-water mark (`last_id`)
-suppresses anything the previous run already delivered.
+**1. The position is committed only after a successful flush.** Positions
+emitted since the last successful `Flush` (or `FlushContext`) are held in
+memory. A buffered sink — webhook batches, cloud chunks, Elasticsearch,
+ClickHouse, Kafka, Parquet, an async fanout — may still hold records after
+`Emit` returns, so writing the state file then would let a crash resume past
+records that were never delivered. The tailer flushes first and commits the
+position only when the flush returns nil. Unbuffered sinks whose `Emit` is
+already durable (stdout NDJSON and human output) opt into immediate
+checkpoints through the `ImmediateCheckpointer` interface.
 
-**2. Writes are atomic.** Each save writes a complete snapshot to a
-temporary file in the same directory, fsyncs it, and renames it over the
-destination, so a reader only ever sees a complete snapshot — the previous
-state or the new one, never a torn file. A crash before the rename reverts
-to the previous position, which can only re-emit, never skip: at-least-once
-holds unconditionally.
+**2. Checkpoints are coalesced at page boundaries and on a timer.** A
+flush-and-checkpoint runs at each fully emitted page boundary, and at most
+every `--checkpoint-interval` (default 5s) when no boundary arrives, so an
+idle or slowly advancing stream still commits. A graceful shutdown and
+drain also flush and persist the final position. A busy stream therefore
+writes the state file once per page/flush, not once per record.
 
-**3. The saved position wins, visibly.** On startup the tailer resumes from
+**3. The restored high-water mark keeps de-duplication across the restart.**
+`last_id` is reloaded into the tailer, so a server that replays the tail of
+the stream to a freshly restarted client — which the RPC docs warn to expect
+— is still suppressed, exactly as within a single run. A buffered sink that
+crashes before flushing resumes from the last flushed position and re-emits
+the buffered records, which is the at-least-once contract.
+
+**4. Writes are atomic.** Each save writes a complete snapshot to a
+temporary file in the same directory, fsyncs it, renames it over the
+destination, and fsyncs the parent directory, so a reader only ever sees a
+complete snapshot — the previous state or the new one, never a torn file —
+and the directory entry survives a power loss. A crash before the rename
+reverts to the previous position, which can only re-emit, never skip:
+at-least-once holds unconditionally.
+
+**5. The saved position wins, visibly.** On startup the tailer resumes from
 the stored paging token, and the CLI notes on stderr when that overrides an
 explicit `--from`. A state file written by a different stream is refused
 rather than misapplied, and a token the Source cannot interpret fails the
 run before any request is made.
 
-**4. The restored high-water mark keeps de-duplication across the restart.**
-`last_id` is reloaded into the tailer, so a server that replays the tail of
-the stream to a freshly restarted client — which the RPC docs warn to expect
-— is still suppressed, exactly as within a single run.
+**6. The same rule applies to cursor stores and HA handover.**
+`Options.Store` and the HA `LeaderResume` cursor are committed only after a
+successful flush too, so a standby taking over never starts past records
+that the previous leader only buffered.
 
 Persistence is synchronous and file-backed: no goroutines, no open
 descriptors between writes, nothing to clean up when the stream terminates
-or is interrupted. The cost is one small fsync per record, which is the
-price of the guarantee; a poll-only RPC keeps the record rate modest.
+or is interrupted. Coalescing reduces the cost from one small fsync per
+record to one per page/flush/checkpoint interval, which is what keeps a busy
+contract or backfill from being limited by the state file.
+
+### Write-ahead log (`--wal-dir`)
+
+When `--wal-dir <dir>` is set, `pkg/stream/wal.go` places an append-only
+write-ahead log (`pending.jsonl`) between the tailer and the sink to make
+in-flight pages durable across crashes:
+
+1. **Append a page, once.** For each ready page of records, `WAL.AppendBatch`
+   writes all records in the page to the open journal handle and performs a
+   single `fsync` per page (never per record).
+2. **Deliver, flush, commit.** After journaling, the tailer emits the page to
+   the sink, flushes the sink, and calls `WAL.Commit` (truncate + `fsync`) so
+   committed records cannot reappear after a subsequent crash.
+3. **Crash recovery and torn writes.** On restart, `Tailer.Run` calls
+   `WAL.Replay` before fetching new pages. Any uncommitted page is delivered
+   to the sink, flushed, and committed, advancing `lastID` so subsequent RPC
+   fetches suppress already-delivered records. If the process was killed
+   mid-write leaving a truncated final line, `Replay` logs a warning,
+   truncates the partial tail, and replays all preceding complete records;
+   corruption in the middle of the journal still fails fast.
 
 ### Backpressure
 

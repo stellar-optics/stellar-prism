@@ -9,6 +9,7 @@ package state
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -731,6 +732,190 @@ func (l *RedisLease) TryAcquire(ctx context.Context) (bool, error) {
 	return l.Acquire(ctx)
 }
 
+// Backend adapts this RedisLease to the [stream.LeaseBackend] interface with
+// monotonic epoch fencing.
+func (l *RedisLease) Backend(clock stream.Clock) *RedisLeaseBackend {
+	if clock == nil {
+		clock = stream.RealClock{}
+	}
+	return &RedisLeaseBackend{
+		redisStoreBase: redisStoreBase{client: l.client, key: l.key},
+		clock:          clock,
+	}
+}
+
+// RedisLeaseBackend implements [stream.LeaseBackend] using Redis SET NX and a
+// separate monotonic epoch key (<key>:epoch) so fencing tokens never decrease
+// across handovers or key expirations.
+type RedisLeaseBackend struct {
+	redisStoreBase
+	clock stream.Clock
+}
+
+// NewRedisLeaseBackend creates a Redis-backed [stream.LeaseBackend] stored
+// under key.
+func NewRedisLeaseBackend(client any, key any, clock stream.Clock) (*RedisLeaseBackend, error) {
+	k, err := parseRedisKey(key, "")
+	if err != nil {
+		return nil, err
+	}
+	if client == nil {
+		return nil, errors.New("redis client is required")
+	}
+	if clock == nil {
+		clock = stream.RealClock{}
+	}
+	return &RedisLeaseBackend{
+		redisStoreBase: redisStoreBase{client: client, key: k},
+		clock:          clock,
+	}, nil
+}
+
+func (b *RedisLeaseBackend) epochKey() string { return b.key + ":epoch" }
+
+// Acquire claims the lease via SET NX when absent or expired, advancing the
+// monotonic epoch counter.
+func (b *RedisLeaseBackend) Acquire(ctx context.Context, holder string, ttl time.Duration) (stream.LeaseRecord, bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	now := b.clock.Now().UTC()
+
+	raw, err := b.get(ctx, b.key)
+	if err != nil {
+		return stream.LeaseRecord{}, false, err
+	}
+	if strings.TrimSpace(raw) != "" {
+		var current stream.LeaseRecord
+		if err := json.Unmarshal([]byte(raw), &current); err == nil && current.Holder != "" && !current.Expired(now) {
+			return stream.LeaseRecord{}, false, nil
+		}
+		// Expired or unreadable record still present in Redis; clear it before SET NX.
+		if err := b.del(ctx, b.key); err != nil {
+			return stream.LeaseRecord{}, false, err
+		}
+	}
+
+	claim := stream.LeaseRecord{
+		Holder:     holder,
+		AcquiredAt: now,
+		RenewedAt:  now,
+		ExpiresAt:  now.Add(ttl),
+	}
+	claimBytes, err := json.Marshal(claim)
+	if err != nil {
+		return stream.LeaseRecord{}, false, fmt.Errorf("encoding redis lease claim: %w", err)
+	}
+	ok, err := b.setNX(ctx, b.key, string(claimBytes), ttl)
+	if err != nil || !ok {
+		return stream.LeaseRecord{}, false, err
+	}
+
+	var prevEpoch uint64
+	if rawEpoch, err := b.get(ctx, b.epochKey()); err == nil && strings.TrimSpace(rawEpoch) != "" {
+		if parsed, parseErr := strconv.ParseUint(strings.TrimSpace(rawEpoch), 10, 64); parseErr == nil {
+			prevEpoch = parsed
+		}
+	} else if err != nil {
+		_ = b.del(ctx, b.key)
+		return stream.LeaseRecord{}, false, err
+	}
+
+	nextEpoch := prevEpoch + 1
+	if err := b.set(ctx, b.epochKey(), strconv.FormatUint(nextEpoch, 10), 0); err != nil {
+		_ = b.del(ctx, b.key)
+		return stream.LeaseRecord{}, false, err
+	}
+
+	claim.Epoch = nextEpoch
+	finalBytes, err := json.Marshal(claim)
+	if err != nil {
+		_ = b.del(ctx, b.key)
+		return stream.LeaseRecord{}, false, fmt.Errorf("encoding redis lease record: %w", err)
+	}
+	if err := b.set(ctx, b.key, string(finalBytes), ttl); err != nil {
+		return stream.LeaseRecord{}, false, err
+	}
+	return claim, true, nil
+}
+
+// Renew extends the lease TTL when holder and epoch still match an unexpired
+// record.
+func (b *RedisLeaseBackend) Renew(ctx context.Context, holder string, epoch uint64, ttl time.Duration) (stream.LeaseRecord, bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	now := b.clock.Now().UTC()
+
+	raw, err := b.get(ctx, b.key)
+	if err != nil {
+		return stream.LeaseRecord{}, false, err
+	}
+	if strings.TrimSpace(raw) == "" {
+		return stream.LeaseRecord{}, false, nil
+	}
+	var current stream.LeaseRecord
+	if err := json.Unmarshal([]byte(raw), &current); err != nil {
+		return stream.LeaseRecord{}, false, nil //nolint:nilerr // unreadable lease treated as lost
+	}
+	if current.Holder != holder || current.Epoch != epoch || current.Expired(now) {
+		return stream.LeaseRecord{}, false, nil
+	}
+
+	current.RenewedAt = now
+	current.ExpiresAt = now.Add(ttl)
+	data, err := json.Marshal(current)
+	if err != nil {
+		return stream.LeaseRecord{}, false, fmt.Errorf("encoding redis lease renewal: %w", err)
+	}
+	if err := b.set(ctx, b.key, string(data), ttl); err != nil {
+		return stream.LeaseRecord{}, false, err
+	}
+	return current, true, nil
+}
+
+// Release deletes the lease key if it is still owned by holder at epoch,
+// leaving the monotonic epoch key intact.
+func (b *RedisLeaseBackend) Release(ctx context.Context, holder string, epoch uint64) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	raw, err := b.get(ctx, b.key)
+	if err != nil || strings.TrimSpace(raw) == "" {
+		return err
+	}
+	var current stream.LeaseRecord
+	if err := json.Unmarshal([]byte(raw), &current); err != nil {
+		return nil //nolint:nilerr // unreadable lease cannot match holder
+	}
+	if current.Holder == holder && current.Epoch == epoch {
+		return b.del(ctx, b.key)
+	}
+	return nil
+}
+
+// Read returns the current lease record stored in Redis.
+func (b *RedisLeaseBackend) Read(ctx context.Context) (stream.LeaseRecord, bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	raw, err := b.get(ctx, b.key)
+	if err != nil {
+		return stream.LeaseRecord{}, false, err
+	}
+	if strings.TrimSpace(raw) == "" {
+		return stream.LeaseRecord{}, false, nil
+	}
+	var current stream.LeaseRecord
+	if err := json.Unmarshal([]byte(raw), &current); err != nil {
+		return stream.LeaseRecord{}, false, nil //nolint:nilerr // unreadable lease treated as absent
+	}
+	if current.Holder == "" {
+		return stream.LeaseRecord{}, false, nil
+	}
+	return current, true, nil
+}
+
 // ---------------------------------------------------------------------------
 // Minimal TCP Redis client (RESP)
 // ---------------------------------------------------------------------------
@@ -738,12 +923,20 @@ func (l *RedisLease) TryAcquire(ctx context.Context) (bool, error) {
 type redisTCPClient struct {
 	address  string
 	password string
+	username string
 	db       int
+	tls      bool
 	timeout  time.Duration
 }
 
 // NewRedisClient parses rawURL (redis:// or rediss://) and returns a minimal
-// TCP-based [RedisClient] that speaks the RESP protocol.
+// Redis client that speaks the RESP protocol. For rediss://, the connection
+// is established over TLS with SNI support. The username from the URL is
+// included in the AUTH command (Redis 6+ ACL support).
+//
+// Returns an error if the database path (after / in the URL) is not a valid
+// integer, so operators are informed of typos like --redis-url "/l" which would
+// otherwise silently write cursors to DB 0.
 func NewRedisClient(rawURL string) (RedisClient, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -756,37 +949,77 @@ func NewRedisClient(rawURL string) (RedisClient, error) {
 	if host == "" {
 		host = "localhost:6379"
 	}
+	// Parse the database number from the path (e.g. /9 for DB 9).
+	// Return an error if the path is not a valid integer, so operators are
+	// informed of typos like /l which would silently write to DB 0.
 	db := 0
 	if u.Path != "" && u.Path != "/" {
 		n, err := strconv.Atoi(strings.TrimPrefix(u.Path, "/"))
-		if err == nil {
-			db = n
+		if err != nil {
+			return nil, fmt.Errorf(
+				"redis url database path %q is not a valid integer: %w",
+				u.Path, err)
 		}
+		db = n
 	}
 	password := ""
+	var username string
 	if u.User != nil {
 		password, _ = u.User.Password()
+		username = u.User.Username()
 	}
 	return &redisTCPClient{
 		address:  host,
 		password: password,
+		username: username,
 		db:       db,
+		tls:      u.Scheme == "rediss",
 		timeout:  5 * time.Second,
 	}, nil
 }
 
 func (c *redisTCPClient) dial() (net.Conn, error) {
-	conn, err := net.DialTimeout("tcp", c.address, c.timeout)
-	if err != nil {
-		return nil, err
-	}
-	if err := conn.SetDeadline(time.Now().Add(c.timeout)); err != nil {
-		return nil, errors.Join(err, conn.Close())
-	}
-	// AUTH
-	if c.password != "" {
-		if _, err := c.doConn(conn, "AUTH", c.password); err != nil {
+	var conn net.Conn
+	var err error
+
+	if c.tls {
+		// For rediss://, establish a TLS connection with SNI.
+		rawConn, err := net.DialTimeout("tcp", c.address, c.timeout)
+		if err != nil {
+			return nil, err
+		}
+		if err := rawConn.SetDeadline(time.Now().Add(c.timeout)); err != nil {
+			return nil, errors.Join(err, rawConn.Close())
+		}
+		// Configure TLS with SNI set to the host and minimum TLS version 1.2.
+		tlsConfig := &tls.Config{
+			ServerName: c.address, // hostname for SNI
+			MinVersion: tls.VersionTLS12,
+		}
+		conn = tls.Client(rawConn, tlsConfig)
+	} else {
+		conn, err = net.DialTimeout("tcp", c.address, c.timeout)
+		if err != nil {
+			return nil, err
+		}
+		if err := conn.SetDeadline(time.Now().Add(c.timeout)); err != nil {
 			return nil, errors.Join(err, conn.Close())
+		}
+	}
+
+	// AUTH: send AUTH <username> <password> when a username is present,
+	// otherwise just AUTH <password>. Redis 6+ ACL usernames require the
+	// two-argument form; without a username Redis authenticates as default
+	// and fails with WRONGPASS.
+	if c.password != "" {
+		if c.username != "" {
+			if _, err := c.doConn(conn, "AUTH", c.username, c.password); err != nil {
+				return nil, errors.Join(err, conn.Close())
+			}
+		} else {
+			if _, err := c.doConn(conn, "AUTH", c.password); err != nil {
+				return nil, errors.Join(err, conn.Close())
+			}
 		}
 	}
 	if c.db != 0 {

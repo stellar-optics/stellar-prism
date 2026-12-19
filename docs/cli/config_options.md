@@ -61,10 +61,62 @@ above it in the list has set the value.
 |---|---|
 | RPC endpoints | `--rpc-url` → `PRISM_RPC_URL` → config `rpc-url` → `SOROBAN_RPC_URL` (comma-separated) → `https://soroban-testnet.stellar.org` |
 | RPC headers | `--header` / `PRISM_HEADER` / config `header`, **merged with** `PRISM_HEADERS`; where both name the same header, the flag-side value wins |
-| PostgreSQL cursor DSN | `--pg-dsn` → `PRISM_PG_DSN` → config `pg-dsn` |
-| Webhook HMAC secret | `--webhook-secret` → `PRISM_WEBHOOK_SECRET` → config `webhook-secret` |
-| Elasticsearch API key | `--sink-es-api-key` → `PRISM_SINK_ES_API_KEY` → config `sink-es-api-key` → `PRISM_ES_API_KEY` |
+| PostgreSQL cursor DSN | `--pg-dsn` → `PRISM_PG_DSN` → config `pg-dsn` (secret flag: see [Secret-bearing flags](#secret-bearing-flags)) |
+| Webhook HMAC secret | `--webhook-secret` → `PRISM_WEBHOOK_SECRET` → config `webhook-secret` (secret flag) |
+| Elasticsearch API key | `--sink-es-api-key` → `PRISM_SINK_ES_API_KEY` → config `sink-es-api-key` → `PRISM_ES_API_KEY` (secret flag) |
 | Colour | `--color` → `PRISM_COLOR` → config `color` → default `auto`, which honours [`NO_COLOR`](https://no-color.org) and whether stdout is a terminal |
+
+### Secret-bearing flags
+
+Flags that take a password, API key, token, DSN, or a URL that may embed
+credentials accept three forms. They work the same way for every command:
+
+| Form | Example |
+|---|---|
+| Literal value | `--webhook-secret s3cret` |
+| `@` file reference | `--webhook-secret @/run/secrets/webhook` |
+| Sibling file flag | `--webhook-secret-file /run/secrets/webhook` |
+| Environment variable | `PRISM_WEBHOOK_SECRET=s3cret` (or `PRISM_WEBHOOK_SECRET=@/path/to/file`) |
+| Sibling environment variable | `PRISM_WEBHOOK_SECRET_FILE=/run/secrets/webhook` |
+| Config key | `webhook-secret: s3cret` or `webhook-secret: @/path/to/file` |
+
+For each secret flag the first source that sets it wins:
+
+```text
+1. CLI flag --x VALUE or --x @FILE      (a literal value prints a one-time warning)
+2. CLI sibling flag --x-file FILE
+3. Environment PRISM_X (or PRISM_X=@FILE)
+4. Environment PRISM_X_FILE
+5. Config key x (command section first, then top level)
+6. Config key x-file
+7. Legacy dedicated variable, where one exists (for example PRISM_ES_API_KEY)
+8. Empty default
+```
+
+`--x` wins over `--x-file` when both are given on the command line. A file
+value has trailing CR/LF characters removed, so a file written with `echo` or
+mounted by Kubernetes works as-is. An empty or whitespace-only environment
+variable is ignored, like every other flag.
+
+The secret-bearing flags are:
+
+| Flag | Environment variable | Sibling file flag |
+|---|---|---|
+| `--webhook-secret` | `PRISM_WEBHOOK_SECRET` | `--webhook-secret-file` |
+| `--sink-es-password` | `PRISM_SINK_ES_PASSWORD` | `--sink-es-password-file` |
+| `--sink-es-api-key` | `PRISM_SINK_ES_API_KEY`, else `PRISM_ES_API_KEY` | `--sink-es-api-key-file` |
+| `--sink-amqp-url` | `PRISM_SINK_AMQP_URL` | `--sink-amqp-url-file` |
+| `--sink-nats` (alias `--sink-nats-url`) | `PRISM_SINK_NATS` | `--sink-nats-file`, `--sink-nats-url-file` |
+| `--pg-dsn` (alias `--state-pg`) | `PRISM_PG_DSN` | `--pg-dsn-file`, `--state-pg-file` |
+| `--state-redis-url` | `PRISM_STATE_REDIS_URL` | `--state-redis-url-file` |
+| `--amqp-url` | `PRISM_AMQP_URL` | `--amqp-url-file` |
+| `--clickhouse-password` | `PRISM_CLICKHOUSE_PASSWORD` | `--clickhouse-password-file` |
+| `--timescale-dsn` (`prism doctor`) | `PRISM_TIMESCALE_DSN` | `--timescale-dsn-file` |
+
+When a literal secret is passed on the command line, prism prints one warning
+on stderr naming the flag (never the value). Secret values are redacted in
+`--dry-run`, `prism doctor`, JSON logs and configuration dumps. Prefer
+environment variables, `--x-file`, or `@/path/to/file` in production.
 
 ## Where config files are read from
 
@@ -252,9 +304,10 @@ services:
 |---|---|
 | `SOROBAN_RPC_URL` | RPC endpoints, comma-separated, when no `--rpc-url` is configured anywhere else |
 | `PRISM_HEADERS` | Extra RPC headers as `Key: Value` entries separated by newlines or commas; merged with `--header` |
-| `PRISM_PG_DSN` | PostgreSQL DSN for durable cursors (same as the generic mapping of `--pg-dsn`) |
-| `PRISM_WEBHOOK_SECRET` | HMAC-SHA256 secret for `X-Prism-Signature` (same as the generic mapping of `--webhook-secret`) |
-| `PRISM_ES_API_KEY` | Elasticsearch API key, used when `--sink-es-api-key` is not set |
+| `PRISM_PG_DSN` | PostgreSQL DSN for durable cursors (same as the generic mapping of `--pg-dsn`; `PRISM_PG_DSN_FILE` reads it from a file) |
+| `PRISM_WEBHOOK_SECRET` | HMAC-SHA256 secret for `X-Prism-Signature` (same as the generic mapping of `--webhook-secret`; `PRISM_WEBHOOK_SECRET_FILE` reads it from a file) |
+| `PRISM_ES_API_KEY` | Legacy Elasticsearch API key, used when `--sink-es-api-key` and `PRISM_SINK_ES_API_KEY` are not set |
+| `PRISM_SINK_ES_PASSWORD`, `PRISM_SINK_ES_API_KEY`, `PRISM_SINK_AMQP_URL`, `PRISM_SINK_NATS`, `PRISM_STATE_REDIS_URL`, `PRISM_AMQP_URL`, `PRISM_CLICKHOUSE_PASSWORD`, `PRISM_TIMESCALE_DSN` | Documented environment names for the [secret-bearing flags](#secret-bearing-flags); each also accepts a `*_FILE` sibling that names a file |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | Credentials for the S3 archive (`--cloud-provider s3`) and AWS KMS state encryption |
 | `AWS_REGION` | Region for AWS KMS when `--state-kms-region` is not set; the SNS/SQS sinks use the AWS SDK's standard credential chain |
 | `GOOGLE_OAUTH_ACCESS_TOKEN` | OAuth token for the GCS archive, and for GCP KMS unless `--state-kms-token-env` names another variable |
@@ -309,6 +362,8 @@ Accepted by `events`, `serve`, `transactions`, `ledgers`, `operations`,
 | `batch` | `PRISM_BATCH` | all streaming commands |
 | `batch-size` | `PRISM_BATCH_SIZE` | all streaming commands |
 | `batch-timeout` | `PRISM_BATCH_TIMEOUT` | all streaming commands |
+| `clickhouse-password` | `PRISM_CLICKHOUSE_PASSWORD` | all streaming commands |
+| `clickhouse-password-file` | `PRISM_CLICKHOUSE_PASSWORD_FILE` | all streaming commands |
 | `cloud-batch-bytes` | `PRISM_CLOUD_BATCH_BYTES` | all streaming commands |
 | `cloud-batch-records` | `PRISM_CLOUD_BATCH_RECORDS` | all streaming commands |
 | `cloud-batch-timeout` | `PRISM_CLOUD_BATCH_TIMEOUT` | all streaming commands |
@@ -344,14 +399,20 @@ Accepted by `events`, `serve`, `transactions`, `ledgers`, `operations`,
 | `max-record-retries` | `PRISM_MAX_RECORD_RETRIES` | all streaming commands |
 | `max-retries` | `PRISM_MAX_RETRIES` | all streaming commands |
 | `metrics-addr` | `PRISM_METRICS_ADDR` | all streaming commands |
+| `metrics-port` | `PRISM_METRICS_PORT` | all streaming commands |
+| `pprof-port` | `PRISM_PPROF_PORT` | all commands |
+| `serve-auth-token` | `PRISM_SERVE_AUTH_TOKEN` | `serve` |
+| `tls-client-ca` | `PRISM_TLS_CLIENT_CA` | `serve` |
 | `nats-jetstream` | `PRISM_NATS_JETSTREAM` | all streaming commands |
 | `nats-subject` | `PRISM_NATS_SUBJECT` | all streaming commands |
 | `output-file` | `PRISM_OUTPUT_FILE` | all streaming commands |
 | `page-size` | `PRISM_PAGE_SIZE` | all streaming commands |
 | `pg-cursor-key` | `PRISM_PG_CURSOR_KEY` | all streaming commands |
 | `pg-dsn` | `PRISM_PG_DSN` | all streaming commands |
+| `pg-dsn-file` | `PRISM_PG_DSN_FILE` | all streaming commands |
 | `poll` | `PRISM_POLL` | all streaming commands |
 | `prune-after` | `PRISM_PRUNE_AFTER` | all streaming commands |
+| `checkpoint-interval` | `PRISM_CHECKPOINT_INTERVAL` | all streaming commands |
 | `prune-interval` | `PRISM_PRUNE_INTERVAL` | all streaming commands |
 | `prune-keep` | `PRISM_PRUNE_KEEP` | all streaming commands |
 | `prune-max-age` | `PRISM_PRUNE_MAX_AGE` | all streaming commands |
@@ -369,16 +430,22 @@ Accepted by `events`, `serve`, `transactions`, `ledgers`, `operations`,
 | `sink-audit` | `PRISM_SINK_AUDIT` | all streaming commands |
 | `sink-audit-checkpoint` | `PRISM_SINK_AUDIT_CHECKPOINT` | all streaming commands |
 | `sink-audit-key` | `PRISM_SINK_AUDIT_KEY` | all streaming commands |
+| `sink-amqp-url` | `PRISM_SINK_AMQP_URL` | all streaming commands |
+| `sink-amqp-url-file` | `PRISM_SINK_AMQP_URL_FILE` | all streaming commands |
 | `sink-es-api-key` | `PRISM_SINK_ES_API_KEY` | all streaming commands |
+| `sink-es-api-key-file` | `PRISM_SINK_ES_API_KEY_FILE` | all streaming commands |
 | `sink-es-batch-size` | `PRISM_SINK_ES_BATCH_SIZE` | all streaming commands |
 | `sink-es-flush-interval` | `PRISM_SINK_ES_FLUSH_INTERVAL` | all streaming commands |
 | `sink-es-index` | `PRISM_SINK_ES_INDEX` | all streaming commands |
 | `sink-es-password` | `PRISM_SINK_ES_PASSWORD` | all streaming commands |
+| `sink-es-password-file` | `PRISM_SINK_ES_PASSWORD_FILE` | all streaming commands |
 | `sink-es-url` | `PRISM_SINK_ES_URL` | all streaming commands |
 | `sink-es-username` | `PRISM_SINK_ES_USERNAME` | all streaming commands |
 | `sink-nats` | `PRISM_SINK_NATS` | all streaming commands |
+| `sink-nats-file` | `PRISM_SINK_NATS_FILE` | all streaming commands |
 | `sink-parquet-dir` | `PRISM_SINK_PARQUET_DIR` | all streaming commands |
 | `sink-pubsub-topic` | `PRISM_SINK_PUBSUB_TOPIC` | all streaming commands |
+| `pubsub-ordering` | `PRISM_PUBSUB_ORDERING` | all streaming commands |
 | `sink-region` | `PRISM_SINK_REGION` | all streaming commands |
 | `sink-sns-topic` | `PRISM_SINK_SNS_TOPIC` | all streaming commands |
 | `sink-sqs-queue` | `PRISM_SINK_SQS_QUEUE` | all streaming commands |
@@ -390,6 +457,8 @@ Accepted by `events`, `serve`, `transactions`, `ledgers`, `operations`,
 | `state-kms-token-env` | `PRISM_STATE_KMS_TOKEN_ENV` | all streaming commands |
 | `state-passphrase-env` | `PRISM_STATE_PASSPHRASE_ENV` | all streaming commands |
 | `state-passphrase-file` | `PRISM_STATE_PASSPHRASE_FILE` | all streaming commands |
+| `state-redis-url` | `PRISM_STATE_REDIS_URL` | all streaming commands |
+| `state-redis-url-file` | `PRISM_STATE_REDIS_URL_FILE` | all streaming commands |
 | `stats` | `PRISM_STATS` | all streaming commands |
 | `stats-bar` | `PRISM_STATS_BAR` | all streaming commands |
 | `stream-id` | `PRISM_STREAM_ID` | all streaming commands, `rewind` |
@@ -401,6 +470,7 @@ Accepted by `events`, `serve`, `transactions`, `ledgers`, `operations`,
 | `webhook-batch-size` | `PRISM_WEBHOOK_BATCH_SIZE` | all streaming commands |
 | `webhook-max-retries` | `PRISM_WEBHOOK_MAX_RETRIES` | all streaming commands |
 | `webhook-secret` | `PRISM_WEBHOOK_SECRET` | all streaming commands |
+| `webhook-secret-file` | `PRISM_WEBHOOK_SECRET_FILE` | all streaming commands |
 | `webhook-timeout` | `PRISM_WEBHOOK_TIMEOUT` | all streaming commands |
 | `webhook-url` | `PRISM_WEBHOOK_URL` | all streaming commands |
 | `zmq-topic` | `PRISM_ZMQ_TOPIC` | all streaming commands |
@@ -489,11 +559,18 @@ Put these in the matching command section.
 
 ## Security notes
 
-- Prefer environment variables, or files outside the repository, for secrets
+- Prefer environment variables, `--x-file`, or `@/path/to/file` for secrets
   such as `webhook-secret`, `sink-es-api-key`, `sink-es-password`,
-  `amqp-url` with credentials, and `pg-dsn`. A `.prism.yaml` is usually
+  `amqp-url` with credentials, `sink-nats`, `pg-dsn` and `state-redis-url`.
+  Arguments passed literally on the command line are visible in process
+  listings and shell history; prism prints a one-time warning when you do it,
+  but that warning cannot undo the exposure. A `.prism.yaml` is usually
   checked in alongside a project.
+- Secret values are redacted in `--dry-run` output, `prism doctor`, JSON logs
+  and configuration dumps. Errors and log lines still show the flag name, so
+  you can tell which setting failed.
 - Put RPC credentials in `PRISM_HEADERS` rather than in `header:` keys.
   The `--wire-log` debug log redacts the `Authorization` header, cookies
-  and credential-bearing query values, but a config file is not redacted.
+  and credential-bearing query values, but a raw config file on disk is not
+  redacted.
 - Restrict permissions on any file that holds secrets (`chmod 600`).

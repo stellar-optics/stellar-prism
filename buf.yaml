@@ -1,0 +1,12 @@
+version: v2
+modules:
+  - path: .
+    name: buf.build/stellar-optics/stellar-prism
+lint:
+  use:
+    - BASIC
+  except:
+    - PACKAGE_DIRECTORY_MATCH
+breaking:
+  use:
+    - WIRE_JSON

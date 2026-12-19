@@ -74,6 +74,7 @@ func isJournalState(sf *streamFlags) bool {
 		sf.stateKMSProvider != "" ||
 		sf.stateKMSKeyID != "" ||
 		sf.haLeaseFile != "" ||
+		sf.haBackend != "" ||
 		strings.HasSuffix(sf.stateFile, ".jsonl")
 }
 

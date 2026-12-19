@@ -183,7 +183,32 @@ See [docs/roadmap.md](docs/roadmap.md) for the project-wide roadmap.
 - [Real-time Web Streaming (SSE and WebSocket)](docs/tutorials/web_streaming_sse_websocket.md)
 - [Parquet and Cloud Object Storage Sinks](docs/sinks/parquet_and_cloud_storage.md)
 - [Dead Letter Queue Operations](docs/operations/dead_letter_queue.md)
+- [Kubernetes Deployment and High-Availability Leader Election](docs/operations/kubernetes_and_ha.md)
 - [Troubleshooting Streaming Gaps and RPC Lag](docs/troubleshooting/streaming_gaps_and_lag.md)
 - [Performance Tuning and Profiling](docs/performance/tuning_and_profiling.md)
 - [KMS and State File Encryption](docs/security/kms_and_state_encryption.md)
 - [Authoring Custom Sinks](docs/contributing/authoring_custom_sinks.md)
+
+---
+
+## 7. Release Artifacts and Verification
+
+Tagged releases (`v*`) publish prebuilt static binaries (`linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, `windows/amd64`), SHA-256 checksums (`checksums.txt`), per-archive SPDX SBOMs (`*.spdx.json`), keyless Cosign signatures (`checksums.txt.sigstore.json`), and multi-arch distroless OCI images (`ghcr.io/stellar-optics/prism`).
+
+### Verify checksums with Cosign
+
+```bash
+cosign verify-blob \
+  --bundle checksums.txt.sigstore.json \
+  --certificate-identity-regexp '^https://github\.com/stellar-optics/stellar-prism/\.github/workflows/release\.yml@refs/tags/v.*$' \
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+  checksums.txt
+
+sha256sum --ignore-missing -c checksums.txt
+```
+
+### Run the container image
+
+```bash
+docker run --rm ghcr.io/stellar-optics/prism:latest version
+```
