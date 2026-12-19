@@ -188,6 +188,7 @@ See [docs/roadmap.md](docs/roadmap.md) for the project-wide roadmap.
 - [Performance Tuning and Profiling](docs/performance/tuning_and_profiling.md)
 - [KMS and State File Encryption](docs/security/kms_and_state_encryption.md)
 - [Authoring Custom Sinks](docs/contributing/authoring_custom_sinks.md)
+- [Streaming and Indexing Glossary](docs/reference/glossary.md)
 
 ---
 

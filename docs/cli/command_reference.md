@@ -85,7 +85,8 @@ Accepted by every command.
 | `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--sse` | string | — | alias for --serve-sse |
-| `--ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--ws` | string | — | alias for --serve-ws |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-auth-token` | string | — | require `Authorization: Bearer <token>` on SSE, WebSocket and gRPC (env `PRISM_SERVE_AUTH_TOKEN`; never logged) |
 | `--tls-cert` / `--tls-key` | string | — | TLS certificate and key for served HTTP and gRPC listeners |
@@ -98,7 +99,7 @@ Notes:
   round-robin failover pool.
 - `--network` is checked against the endpoint's network passphrase before
   streaming, so pointing a mainnet config at a testnet RPC fails fast.
-- `--serve-sse`, `--ws` and `--serve-grpc` broadcast the records of whatever
+- `--serve-sse`, `--serve-ws` (alias `--ws`) and `--serve-grpc` broadcast the records of whatever
   streaming command is running, in addition to its normal output.
   [`prism serve`](#prism-serve) is the dedicated command for that.
 
@@ -158,8 +159,10 @@ prism events --contract CDLZF... --rewind 500 --follow
 | `--max-retries` | int | — | give up after this many consecutive RPC failures (0 means never give up) |
 | `--retry-backoff` | duration | `500ms` | wait before the first retry of a failed RPC call; each further retry doubles it, with jitter (0 uses the default) |
 | `--retry-backoff-max` | duration | `30s` | longest wait between retries of a failed RPC call (0 uses the default) |
-| `--gap-strategy` | string | `"fail"` | what to do when retention pruned records: "fail" (exit 2) or "resume" from the oldest retained ledger |
-| `--max-gap-recoveries` | int | — | limit how many times --gap-strategy resume may skip ahead (0 means no limit) |
+| `--gap-strategy` | string | `"fail"` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--max-gap-recoveries` | int | — | limit how many times --gap-strategy resume or archive may recover (0 means no limit) |
+| `--archive-url` | string | — | base URL or filesystem path of the Stellar History Archive used by --gap-strategy archive |
+| `--gap-archive-url` | string | — | alias for --archive-url |
 
 A failed RPC call is retried with the cursor unchanged, waiting
 `--retry-backoff`, then doubling up to `--retry-backoff-max`, with jitter.
@@ -591,12 +594,15 @@ Default `--page-size`: **100**.
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
+| `--source` | string | `"rpc"` | record source: "rpc" (Soroban RPC) or "horizon" (Horizon /operations SSE) |
+| `--horizon-url` | string | — | Horizon base URL for --source horizon (default $PRISM_HORIZON_URL or https://horizon.stellar.org) |
 | `--source-account` | strings | — | operation source account to include; repeatable |
 | `--type` | strings | — | operation type to include, such as payment or invoke_host_function |
 
 ```console
 prism operations --type payment --type invoke_host_function --follow
 prism operations --source-account G... --json
+prism operations --source horizon --follow --horizon-url https://horizon.stellar.org
 ```
 
 ### prism storage

@@ -201,6 +201,42 @@ prism run at a source with a longer window:
    jq -s '{first: .[0].ledger, last: .[-1].ledger}' backfill-3801200.ndjson
    ```
 
+#### Path B2: backfill from a SEP-54 datastore
+
+`events`, `ledgers` and `transactions` accept `--datastore-url` pointing at
+a SEP-54 ledger metadata store (Galexie output: zstd-compressed
+`LedgerCloseMetaBatch` objects with a `.config.json` manifest). Ledgers
+older than the RPC node's `oldestLedger` are read from the store; at the
+retention floor the stream hands over to RPC with no gap and no duplicates,
+because datastore records carry the same IDs as the RPC path.
+
+```console
+# Public data lake (mainnet), backfill then follow live
+prism events --contract CDLZF... \
+  --datastore-url gs://stellar-public-data-lake/ledgers/mainnet \
+  --from 3801200 --follow --json
+
+# A local or S3 store works the same way
+prism ledgers --datastore-url file:///data/galexie --from 1000 --json
+prism transactions --datastore-url s3://my-bucket/ledgers --from 1000 --json
+```
+
+Credentials for `s3://` and `gs://` come from the usual cloud SDK chains
+(environment, shared config, workload identity); public buckets are read
+anonymously where the provider allows it.
+
+To make the store the recovery path when a running stream falls behind
+retention, name it in the gap strategy instead of skipping the pruned range:
+
+```console
+prism events --contract CDLZF... --follow \
+  --datastore-url gs://stellar-public-data-lake/ledgers/mainnet \
+  --gap-strategy datastore
+```
+
+If the store has not published up to the RPC floor, the stream reports the
+gap rather than jumping to live and silently missing the ledgers between.
+
 #### Path C: replay a window that is still retained
 
 `prism rewind` and `--rewind` re-emit records **inside** the retention

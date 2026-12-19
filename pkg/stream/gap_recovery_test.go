@@ -1,14 +1,154 @@
 package stream_test
 
 import (
+	"compress/gzip"
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stellar/go-stellar-sdk/toid"
+	"github.com/stellar/go-stellar-sdk/xdr"
 
 	"github.com/stellar-optics/stellar-prism/internal/fakerpc"
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
 )
+
+func archiveLedgerMeta(seq uint32) xdr.LedgerCloseMeta {
+	return xdr.LedgerCloseMeta{
+		V: 0,
+		V0: &xdr.LedgerCloseMetaV0{
+			LedgerHeader: xdr.LedgerHeaderHistoryEntry{
+				Hash: xdr.Hash{byte(seq >> 24), byte(seq >> 16), byte(seq >> 8), byte(seq)},
+				Header: xdr.LedgerHeader{
+					LedgerSeq: xdr.Uint32(seq),
+					ScpValue: xdr.StellarValue{
+						CloseTime: xdr.TimePoint(1700000000 + int64(seq)*5),
+					},
+				},
+			},
+		},
+	}
+}
+
+func writeArchiveCheckpoint(t *testing.T, archiveDir string, checkpoint uint32, ledgers []uint32) {
+	t.Helper()
+	chkDir := filepath.Join(archiveDir, "history",
+		fmt.Sprintf("%02x", uint8(checkpoint>>24)),
+		fmt.Sprintf("%02x", uint8(checkpoint>>16)),
+		fmt.Sprintf("%02x", uint8(checkpoint>>8)))
+	if err := os.MkdirAll(chkDir, 0o755); err != nil {
+		t.Fatalf("creating archive dir: %v", err)
+	}
+	f, err := os.Create(filepath.Join(chkDir, fmt.Sprintf("history-%08x.xdr.gz", checkpoint)))
+	if err != nil {
+		t.Fatalf("creating archive checkpoint: %v", err)
+	}
+	defer f.Close()
+	gz := gzip.NewWriter(f)
+	defer gz.Close()
+	for _, seq := range ledgers {
+		if err := xdr.MarshalFramed(gz, archiveLedgerMeta(seq)); err != nil {
+			t.Fatalf("writing ledger %d: %v", seq, err)
+		}
+	}
+}
+
+func archiveLedgerRecordID(seq uint32) string {
+	return fmt.Sprintf("%019d-%010d", toid.New(int32(seq), 0, 0).ToInt64(), 0) //nolint:gosec // test ledgers fit TOIDs
+}
+
+func TestArchiveGapRecoveryProviderBackfillsRange(t *testing.T) {
+	t.Parallel()
+
+	archiveDir := t.TempDir()
+	writeArchiveCheckpoint(t, archiveDir, 1023, []uint32{1004, 1005, 1006, 1007, 1008})
+
+	provider := stream.NewArchiveGapRecoveryProvider(archiveDir)
+	gap := &stream.GapError{Source: "events", From: 1005, Oldest: 1008}
+	from, to, err := provider.MissingRange(gap)
+	if err != nil {
+		t.Fatalf("MissingRange() error = %v", err)
+	}
+	if from != 1005 || to != 1007 {
+		t.Fatalf("MissingRange() = %d-%d, want 1005-1007", from, to)
+	}
+
+	records, err := provider.Recover(context.Background(), gap)
+	if err != nil {
+		t.Fatalf("Recover() error = %v", err)
+	}
+	if len(records) != 3 {
+		t.Fatalf("Recover() returned %d records, want 3", len(records))
+	}
+	for i, want := range []uint32{1005, 1006, 1007} {
+		got := records[i]
+		if got.Sequence != want || got.Kind != stream.KindLedger || got.Close == nil {
+			t.Errorf("record %d = %+v, want ledger %d", i, got, want)
+		}
+		if got.ID != archiveLedgerRecordID(want) {
+			t.Errorf("record %d ID = %q, want %q", i, got.ID, archiveLedgerRecordID(want))
+		}
+	}
+
+	httpServer := httptest.NewServer(http.FileServer(http.Dir(archiveDir)))
+	defer httpServer.Close()
+	remote := stream.NewArchiveGapRecoveryProvider(httpServer.URL)
+	remoteRecords, err := remote.FetchLedger(context.Background(), 1006)
+	if err != nil {
+		t.Fatalf("FetchLedger() over HTTP error = %v", err)
+	}
+	if len(remoteRecords) != 1 || remoteRecords[0].Sequence != 1006 {
+		t.Fatalf("FetchLedger() = %+v, want ledger 1006", remoteRecords)
+	}
+}
+
+func TestGapRecoveryArchiveBackfillsThenRewinds(t *testing.T) {
+	t.Parallel()
+
+	archiveDir := t.TempDir()
+	writeArchiveCheckpoint(t, archiveDir, 1023, []uint32{1005, 1006, 1007})
+	provider := stream.NewArchiveGapRecoveryProvider(archiveDir)
+
+	src := &rewindSource{plainSource: plainSource{name: "events"}}
+	gap := &stream.GapError{Source: "events", From: 1005, Oldest: 1008}
+	var backfilled []stream.Record
+	var events []stream.GapEvent
+
+	recovery := stream.GapRecovery{
+		Strategy: stream.GapArchive,
+		Archive:  provider,
+		EmitArchive: func(records []stream.Record) error {
+			backfilled = append(backfilled, records...)
+			return nil
+		},
+		OnGap: func(event stream.GapEvent) { events = append(events, event) },
+	}
+	recovered, err := recovery.Handle(src, gap)
+	if err != nil {
+		t.Fatalf("Handle() error = %v", err)
+	}
+	if !recovered {
+		t.Fatal("Handle() did not recover the gap")
+	}
+	if len(backfilled) != 3 {
+		t.Fatalf("backfilled %d records, want 3", len(backfilled))
+	}
+	if src.ledger != 1008 || src.rewinds != 1 {
+		t.Fatalf("source rewound to %d %d time(s), want ledger 1008 once", src.ledger, src.rewinds)
+	}
+	if recovery.Recovered() != 1 || recovery.Backfilled() != 3 {
+		t.Fatalf("Recovered()=%d Backfilled()=%d, want 1 and 3", recovery.Recovered(), recovery.Backfilled())
+	}
+	if len(events) != 1 || !events[0].Recovered || events[0].Backfilled != 3 {
+		t.Fatalf("OnGap events = %+v, want one recovery with 3 backfilled records", events)
+	}
+}
 
 type plainSource struct {
 	name string
