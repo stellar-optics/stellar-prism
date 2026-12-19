@@ -7,24 +7,27 @@
 // Flag names deliberately mirror stellar-xdr-lens where the concept is
 // shared (--json, --color), so the two tools feel like one family.
 //
-// Configuration is resolved through Viper: ~/.config/prism/config.yaml,
-// .prism.yaml in the current directory, environment variables prefixed with
-// PRISM_, and then explicit CLI flags. See config.go for the resolution
-// order and the tests for the acceptance criteria.
+// Every flag can also be supplied by a PRISM_<FLAG> environment variable or
+// a config file (<user config dir>/prism/config.yaml, then .prism.yaml in the
+// current directory). Precedence is CLI flag > environment > config file >
+// default; see config_apply.go and docs/cli/config_options.md.
 package cli
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"runtime/debug"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/stellar-optics/stellar-prism/pkg/buildinfo"
 	"github.com/stellar-optics/stellar-prism/pkg/rpc"
-	"github.com/stellar-optics/stellar-prism/pkg/stream"
 )
 
 // Version is the build version, overridden at release time via ldflags:
@@ -32,9 +35,33 @@ import (
 //	go build -ldflags "-X github.com/stellar-optics/stellar-prism/internal/cli.Version=v0.1.0"
 var Version = "dev"
 
+// Commit is the git commit hash embedded at release time via ldflags.
+var Commit = ""
+
+// Date is the UTC build timestamp embedded at release time via ldflags.
+var Date = ""
+
+// readBuildInfo is the seam tests use to substitute a synthetic build info
+// record, so the version command can be checked without a real binary build.
+var readBuildInfo = debug.ReadBuildInfo
+
+// currentBuildInfo returns the build metadata of the running binary. The
+// Version, Commit, and Date variables set through -ldflags take precedence.
+func currentBuildInfo() buildinfo.Info {
+	bi, ok := readBuildInfo()
+	info := buildinfo.FromDebug(bi, ok, Version)
+	if Commit != "" {
+		info.Commit = Commit
+	}
+	if Date != "" {
+		info.CommitTime = Date
+	}
+	return info
+}
+
 // newClient constructs the RPC client used by every command.
 //
-// More than one URL produces a stream.Pool, so every command gains failover
+// More than one URL produces an rpc.Pool, so every command gains failover
 // without knowing about it. It is a variable so tests can substitute an
 // in-memory fake and exercise the commands end to end without a network.
 // Production code never reassigns it.
@@ -46,30 +73,53 @@ var newClient = func(urls []string, timeout time.Duration) (rpc.Client, error) {
 // installed, which is how --wire-log observes every endpoint in a failover
 // pool. It is separate from newClient so the ordinary test seam keeps working
 // unchanged.
-func newClientWithTransport(urls []string, timeout time.Duration, transport http.RoundTripper) (rpc.Client, error) {
+func newClientWithTransport(urls []string, timeout time.Duration, transport http.RoundTripper, poolOpts ...rpc.PoolOption) (rpc.Client, error) {
 	if len(urls) == 1 {
 		return rpc.NewWithTransport(urls[0], timeout, transport), nil
 	}
-	return stream.NewPool(urls, stream.WithClientFactory(func(url string) rpc.Client {
+	opts := make([]rpc.PoolOption, 0, len(poolOpts)+1)
+	opts = append(opts, rpc.WithPoolClientFactory(func(url string) rpc.Client {
 		return rpc.NewWithTransport(url, timeout, transport)
 	}))
+	opts = append(opts, poolOpts...)
+	return rpc.NewPool(urls, opts...)
 }
 
 // client resolves the configured endpoints and builds the client every
-// command shares. When a wire log is requested the logger is installed as the
-// HTTP transport, so it observes the same requests the SDK sends.
+// command shares. When custom headers or a wire log are requested, the
+// corresponding HTTP transports wrap the SDK's transport so every endpoint in a
+// single client or failover pool sees them.
 func client(g *globalFlags, stderr io.Writer) (rpc.Client, func(), error) {
+	headers, err := rpc.ResolveHeaders(g.headers)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	wire, closeWire, err := g.openWireLog(stderr)
 	if err != nil {
 		return nil, nil, err
 	}
 
 	urls := rpc.ResolveURLs(g.rpcURLs)
+	var transport http.RoundTripper
+	if wire != nil {
+		transport = wire
+	}
+	if len(headers) > 0 {
+		// Wrap the wire logger so it records (and redacts) the custom headers
+		// that actually go out on the wire.
+		transport = rpc.NewHeaderTransport(transport, headers)
+	}
+
 	var c rpc.Client
-	if wire == nil {
+	if transport == nil && (g.rpcMaxLag == 0 || g.rpcMaxLag == rpc.DefaultPoolMaxLag) {
 		c, err = newClient(urls, g.timeout)
 	} else {
-		c, err = newClientWithTransport(urls, g.timeout, wire)
+		var poolOpts []rpc.PoolOption
+		if g.rpcMaxLag > 0 {
+			poolOpts = append(poolOpts, rpc.WithPoolMaxLag(g.rpcMaxLag))
+		}
+		c, err = newClientWithTransport(urls, g.timeout, transport, poolOpts...)
 	}
 	if err != nil {
 		closeWire()
@@ -172,18 +222,32 @@ func isTerminalWriter(w io.Writer) bool {
 
 // globalFlags holds options shared by every subcommand.
 type globalFlags struct {
+	dryRun           bool
 	serveSSE         string
 	serveWS          string
 	serveGRPC        string
+	tlsCert          string
+	tlsKey           string
+	tlsAutoReload    bool
+	tlsClientCA      string
+	serveAuthToken   string
+	onAuthReject     func()
 	network          string
 	skipNetworkCheck bool
+	strictProtocol   bool
 	// color is one of "auto", "always" or "never", matching lens.
 	color string
 	// rpcURLs overrides the endpoints; empty falls back to the environment.
 	// Repeating the flag builds a failover pool.
 	rpcURLs []string
+	// headers specifies custom HTTP headers ("Key: Value") attached to every
+	// outgoing RPC request.
+	headers []string
 	// timeout bounds a single RPC call.
 	timeout time.Duration
+	// rpcMaxLag is the maximum ledgers a pooled endpoint may lag behind the
+	// best known head before being excluded from routing.
+	rpcMaxLag uint32
 	// wireLog is the debug wire-log destination; empty disables it and "-"
 	// writes to stderr.
 	wireLog string
@@ -192,12 +256,21 @@ type globalFlags struct {
 	wireLogMaxBody int64
 
 	// configFile is an explicit path to a prism config file. When empty,
-	// Viper searches ~/.config/prism/config.yaml and then .prism.yaml in the
-	// current directory.
+	// <user config dir>/prism/config.yaml is read and .prism.yaml in the
+	// current directory is merged over it. See applyConfigSources.
 	configFile string
 	// pprofPort enables the runtime profiling server on 127.0.0.1 when it is
 	// greater than zero.
-	pprofPort int
+	pprofPort   int
+	metricsPort int
+	// otelEndpoint is the OTLP/HTTP collector URL traces are exported to.
+	// Empty disables tracing.
+	otelEndpoint string
+	// otelSampleRate is the fraction of traces to keep, between 0 and 1.
+	otelSampleRate float64
+	// telemetryShutdown flushes and stops the trace provider. It is nil when
+	// tracing is disabled.
+	telemetryShutdown func(context.Context) error
 	// profilerFactory builds the profiler cmd/prism supplies. It is nil in
 	// library tests that do not exercise profiling.
 	profilerFactory ProfilerFactory
@@ -236,6 +309,7 @@ func ExecuteWithProfiler(args []string, stdout, stderr io.Writer, factory Profil
 	root.SetArgs(args)
 	defer func() {
 		err = errors.Join(err, g.closeProfiler())
+		err = errors.Join(err, g.stopTelemetry())
 	}()
 	return root.Execute()
 }
@@ -276,7 +350,7 @@ redacted before anything is written.`,
   # Backfill from a ledger, then keep following
   prism events --contract CBGSB... --from 1234567 --follow
 
-  # Ingest into PostgreSQL or TimescaleDB instead of stdout
+  # Ingest into PostgreSQL or TimescaleDB
   prism events --contract CBGSB... --follow --timescale-dsn "$DATABASE_URL"
 
   # Archive a backfill as columnar Parquet parts
@@ -287,13 +361,24 @@ redacted before anything is written.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+			// Fill unset flags from PRISM_* variables and the config files
+			// first, so everything below validates the resolved values.
+			if err := applyConfigSources(cmd, defaultConfigSources(g.configFile)); err != nil {
+				return err
+			}
 			if _, err := parseColorMode(g.color); err != nil {
+				return err
+			}
+			if _, err := rpc.ParseHeaders(g.headers); err != nil {
 				return err
 			}
 			if err := g.validateWireLog(cmd); err != nil {
 				return err
 			}
-			return g.startProfiler(stderr)
+			if err := g.startProfiler(stderr); err != nil {
+				return err
+			}
+			return g.startTelemetry(cmd.Context())
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return cmd.Help()
@@ -305,28 +390,51 @@ redacted before anything is written.`,
 
 	root.PersistentFlags().StringVar(&g.color, "color", "auto",
 		`when to colourise output: "auto", "always" or "never"`)
+	root.PersistentFlags().BoolVar(&g.dryRun, "dry-run", false,
+		"validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming")
 	root.PersistentFlags().StringArrayVar(&g.rpcURLs, "rpc-url", nil,
 		"Soroban RPC endpoint; repeat for a failover pool (default $"+rpc.URLEnvVar+", else "+rpc.DefaultURL+")")
+	root.PersistentFlags().StringArrayVarP(&g.headers, "header", "H", nil,
+		`custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $`+rpc.HeadersEnvVar+`)`)
 	root.PersistentFlags().DurationVar(&g.timeout, "rpc-timeout", 30*time.Second,
 		"timeout for a single RPC call")
+	root.PersistentFlags().Uint32Var(&g.rpcMaxLag, "rpc-max-lag", rpc.DefaultPoolMaxLag,
+		"maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing")
 	root.PersistentFlags().StringVar(&g.wireLog, "wire-log", "",
 		`write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr)`)
 	root.PersistentFlags().Int64Var(&g.wireLogMaxBody, "wire-log-max-body", 0,
 		"maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture)")
+	root.PersistentFlags().IntVar(&g.metricsPort, "metrics-port", 0,
+		"serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence)")
 	root.PersistentFlags().IntVar(&g.pprofPort, "pprof-port", 0,
 		"serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables)")
+	root.PersistentFlags().StringVar(&g.otelEndpoint, "otel-endpoint", "",
+		"OTLP/HTTP trace collector URL, for example http://localhost:4318/v1/traces (empty disables tracing)")
+	root.PersistentFlags().Float64Var(&g.otelSampleRate, "otel-sample-rate", 1,
+		"fraction of traces to sample, between 0 and 1")
 	root.PersistentFlags().StringVar(&g.network, "network", "testnet",
 		"expected Stellar network: testnet, mainnet, futurenet, or standalone")
 	root.PersistentFlags().BoolVar(&g.skipNetworkCheck, "insecure-skip-network-check", false,
 		"skip RPC network passphrase validation")
+	root.PersistentFlags().BoolVar(&g.strictProtocol, "strict-protocol", false,
+		"exit with an error before streaming if the RPC reports a protocol version newer than the supported range")
 	registerFlagCompletion(root, "network", "testnet", "mainnet", "futurenet", "standalone")
 	registerFlagCompletion(root, "color", string(colorAuto), string(colorAlways), string(colorNever))
 
 	root.PersistentFlags().StringVar(&g.serveSSE, "serve-sse", "", "broadcast SSE at this listen address (/events); retains 1024 records for replay")
 	root.PersistentFlags().StringVar(&g.serveSSE, "sse", "", "alias for --serve-sse")
 	root.PersistentFlags().StringVar(&g.serveWS, "ws", "", "broadcast WebSocket events at this listen address (/events or /ws)")
-	root.PersistentFlags().StringVar(&g.configFile, "config", "", "explicit config file to load (default: ~/.config/prism/config.yaml then .prism.yaml in cwd)")
+	root.PersistentFlags().StringVar(&g.configFile, "config", "", "explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md")
 	root.PersistentFlags().StringVar(&g.serveGRPC, "serve-grpc", "", "serve gRPC PrismStream at this listen address")
+	root.PersistentFlags().StringVar(&g.tlsCert, "tls-cert", "", "path to TLS certificate file (PEM)")
+	root.PersistentFlags().StringVar(&g.tlsKey, "tls-key", "", "path to TLS private key file (PEM)")
+	root.PersistentFlags().BoolVar(&g.tlsAutoReload, "tls-auto-reload", false, "dynamically reload TLS certificate on file change")
+	root.PersistentFlags().StringVar(&g.tlsClientCA, "tls-client-ca", "", "require and verify client certificates signed by this CA (PEM); enables mTLS")
+	root.PersistentFlags().StringVar(&g.serveAuthToken, "serve-auth-token", "", "require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN)")
+
+	abiCmd := newABICmd(g, stdout, stderr)
+	abiCmd.AddCommand(newABIInspectCmd(g, stdout, stderr))
+
 	root.AddCommand(
 		newServeCmd(g, stdout, stderr),
 		newEventsCmd(g, stdout, stderr),
@@ -334,20 +442,24 @@ redacted before anything is written.`,
 		newTransactionsCmd(g, stdout, stderr),
 		newOperationsCmd(g, stdout, stderr),
 		newSimulateCmd(g, stdout, stderr),
-		newABICmd(g, stdout, stderr),
+		abiCmd,
 		newStorageCmd(g, stdout, stderr),
 		newWASMCmd(g, stdout, stderr),
 		newFeeStatsCmd(g, stdout, stderr),
 		newContractsCmd(g, stdout, stderr),
 		newTradesCmd(g, stdout, stderr),
 		newHealthCmd(g, stdout, stderr),
+		newDoctorCmd(g, stdout, stderr),
 		newTxCmd(g, stdout, stderr),
 		newDiffCmd(g, stdout, stderr),
 		newGenerateTypesCmd(g, stdout, stderr),
 		newAuditCmd(g, stdout, stderr),
 		newAuditVerifyCmd(stdout, stderr),
 		newAggregateCmd(g, stdout, stderr),
+		newBenchmarkCmd(g, stdout, stderr),
 		newRewindCmd(stdout),
+		newReplayCmd(g, stdout, stderr),
+		newDLQReplayCmd(g, stdout, stderr),
 		newVersionCmd(stdout),
 		newCompletionCmd(stdout),
 	)
@@ -355,15 +467,44 @@ redacted before anything is written.`,
 }
 
 func newVersionCmd(stdout io.Writer) *cobra.Command {
-	return &cobra.Command{
+	var asJSON bool
+	cmd := &cobra.Command{
 		Use:   "version",
-		Short: "Print the prism version",
+		Short: "Print the prism version and build metadata",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			_, err := fmt.Fprintln(stdout, Version)
-			return err
+			info := currentBuildInfo()
+			if asJSON {
+				enc := json.NewEncoder(stdout)
+				enc.SetEscapeHTML(false)
+				return enc.Encode(info)
+			}
+			fmt.Fprintf(stdout, "prism %s\n", info.Version)
+			commit := info.Commit
+			if commit == "" {
+				commit = "unknown"
+			}
+			fmt.Fprintf(stdout, "commit: %s\n", commit)
+			if info.CommitTime != "" {
+				fmt.Fprintf(stdout, "commit time: %s\n", info.CommitTime)
+			}
+			if info.Modified {
+				fmt.Fprintln(stdout, "modified: true")
+			}
+			if info.GoVersion != "" {
+				fmt.Fprintf(stdout, "go: %s\n", info.GoVersion)
+			}
+			if info.StellarGoSDK != "" {
+				fmt.Fprintf(stdout, "go-stellar-sdk: %s\n", info.StellarGoSDK)
+			}
+			if info.StellarXDRLens != "" {
+				fmt.Fprintf(stdout, "stellar-xdr-lens: %s\n", info.StellarXDRLens)
+			}
+			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print build metadata as JSON")
+	return cmd
 }
 
 // ExitCode maps an error to a process exit code, and reports whether it

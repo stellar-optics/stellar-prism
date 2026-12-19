@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"os/signal"
@@ -201,6 +200,7 @@ func TestHeartbeatClockPassesShortWaitsThrough(t *testing.T) {
 // the server has nothing more to give, a --follow run with --heartbeat
 // keeps saying so on stderr, and the record stream on stdout is untouched.
 func TestEventsCommandHeartbeatBeatsWhileIdle(t *testing.T) {
+	skipWithoutUnixSignals(t)
 	// The signal is delivered to this process, so its disposition is
 	// claimed before anything else happens: without a handler the runtime
 	// would terminate the test binary.
@@ -230,7 +230,7 @@ func TestEventsCommandHeartbeatBeatsWhileIdle(t *testing.T) {
 	waitForOutput(t, stdout, `"ledger":1001`)
 	waitForOutput(t, stderr, "prism: heartbeat: idle for 10ms with no records")
 
-	if err := syscall.Kill(syscall.Getpid(), syscall.SIGTERM); err != nil {
+	if err := sigtermSelf(); err != nil {
 		t.Fatalf("Kill() error = %v", err)
 	}
 
@@ -251,6 +251,7 @@ func TestEventsCommandHeartbeatBeatsWhileIdle(t *testing.T) {
 // TestEventsCommandHeartbeatOffByDefault guards backward compatibility: a
 // follow that did not ask for heartbeats prints nothing new.
 func TestEventsCommandHeartbeatOffByDefault(t *testing.T) {
+	skipWithoutUnixSignals(t)
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, syscall.SIGTERM)
 	defer signal.Stop(interrupts)
@@ -269,7 +270,7 @@ func TestEventsCommandHeartbeatOffByDefault(t *testing.T) {
 
 	waitForOutput(t, stdout, `"ledger":1001`)
 
-	if err := syscall.Kill(syscall.Getpid(), syscall.SIGTERM); err != nil {
+	if err := sigtermSelf(); err != nil {
 		t.Fatalf("Kill() error = %v", err)
 	}
 
@@ -291,6 +292,7 @@ func TestEventsCommandHeartbeatOffByDefault(t *testing.T) {
 // is wired through: OnPage already records the cursor for --state-file, and
 // marking idle must not break it.
 func TestEventsCommandHeartbeatStillRecordsTheCursor(t *testing.T) {
+	skipWithoutUnixSignals(t)
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, syscall.SIGTERM)
 	defer signal.Stop(interrupts)
@@ -316,7 +318,7 @@ func TestEventsCommandHeartbeatStillRecordsTheCursor(t *testing.T) {
 
 	waitForOutput(t, stderr, "prism: heartbeat: idle for 10ms with no records")
 
-	if err := syscall.Kill(syscall.Getpid(), syscall.SIGTERM); err != nil {
+	if err := sigtermSelf(); err != nil {
 		t.Fatalf("Kill() error = %v", err)
 	}
 
@@ -334,20 +336,10 @@ func TestEventsCommandHeartbeatStillRecordsTheCursor(t *testing.T) {
 		t.Fatalf("reading the state file: %v", err)
 	}
 	var found bool
-	for _, line := range nonEmptyLines(string(data)) {
-		var meta struct {
-			Cursor string `json:"cursor"`
-			Ledger uint32 `json:"ledger"`
-		}
-		if err := json.Unmarshal([]byte(line), &meta); err != nil {
-			t.Errorf("the state file holds an unreadable entry: %v\n%s", err, line)
-			continue
-		}
-		if meta.Cursor != "" {
-			found = true
-			if meta.Ledger != 1002 {
-				t.Errorf("the committed cursor is at ledger %d, want 1002", meta.Ledger)
-			}
+	for _, e := range committedCursors(t, data) {
+		found = true
+		if e.Ledger != 1002 {
+			t.Errorf("the committed cursor is at ledger %d, want 1002", e.Ledger)
 		}
 	}
 	if !found {

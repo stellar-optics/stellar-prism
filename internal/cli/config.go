@@ -11,10 +11,16 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"time"
 
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 
 	"github.com/stellar-optics/stellar-prism/pkg/rpc"
@@ -232,4 +238,466 @@ func (c *Config) IsConfigured() bool {
 // handle. Calling it multiple times is safe.
 func (c *Config) Cleanup() {
 	// nothing owning goroutines or long-lived handles today
+}
+
+// SecretRedacted replaces secret values in logs, diagnostics, dry-run output
+// and configuration dumps.
+const SecretRedacted = "[REDACTED]"
+
+// secretFlagSpec describes a flag whose value is a secret or embeds
+// credentials. Every such flag accepts a literal value, @/path/to/file, or a
+// sibling --<name>-file flag; PRISM_<FLAG> and PRISM_<FLAG>_FILE environment
+// variables and the matching config keys work through the same layer.
+type secretFlagSpec struct {
+	Name      string
+	Aliases   []string
+	LegacyEnv []string
+}
+
+var secretFlagSpecs = []secretFlagSpec{
+	{Name: "webhook-secret"},
+	{Name: "sink-es-password"},
+	{Name: "sink-es-api-key", LegacyEnv: []string{esAPIKeyEnvVar}},
+	{Name: "sink-amqp-url"},
+	{Name: "sink-nats", Aliases: []string{"sink-nats-url"}},
+	{Name: "pg-dsn", Aliases: []string{"state-pg"}},
+	{Name: "state-redis-url"},
+	{Name: "amqp-url"},
+	{Name: "clickhouse-password"},
+	{Name: "timescale-dsn"},
+	{Name: "alert-telegram-token"},
+	{Name: "alert-pagerduty-routing-key"},
+}
+
+// registerSecretFlags adds a sibling --<flag>-file flag for every secret flag
+// present on cmd that does not already have one. The file flag is filled from
+// the same environment and config layers as the primary flag.
+func registerSecretFlags(cmd *cobra.Command) {
+	if cmd == nil {
+		return
+	}
+	flags := cmd.Flags()
+	for _, spec := range secretFlagSpecs {
+		for _, name := range append([]string{spec.Name}, spec.Aliases...) {
+			if flags.Lookup(name) == nil {
+				continue
+			}
+			fileFlag := name + "-file"
+			if flags.Lookup(fileFlag) != nil {
+				continue
+			}
+			flags.String(fileFlag, "", "read the value of --"+name+" from this file (keeps the secret off the command line)")
+		}
+	}
+}
+
+// secretFlagNames returns the set of secret flag names (with aliases) and the
+// set of their sibling file flag names, so the generic config loop can leave
+// them to applySecretFlags.
+func secretFlagNames() (main, files map[string]bool) {
+	main = make(map[string]bool)
+	files = make(map[string]bool)
+	for _, spec := range secretFlagSpecs {
+		for _, name := range append([]string{spec.Name}, spec.Aliases...) {
+			main[name] = true
+			files[name+"-file"] = true
+		}
+	}
+	return main, files
+}
+
+// readSecretValue resolves a raw flag, environment or config value. A value
+// starting with @ is read from the file that follows; anything else is the
+// literal secret. Trailing newlines are removed so a file written by echo or a
+// Kubernetes secret mount yields the secret itself.
+func readSecretValue(flagName, raw string) (string, error) {
+	if !strings.HasPrefix(raw, "@") {
+		return raw, nil
+	}
+	path := strings.TrimPrefix(raw, "@")
+	if strings.TrimSpace(path) == "" {
+		return "", fmt.Errorf("--%s: @ must be followed by a file path", flagName)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("--%s: reading secret file %q: %w", flagName, path, err)
+	}
+	return strings.TrimRight(string(data), "\r\n"), nil
+}
+
+// readSecretFile reads a secret from a path supplied by a sibling file flag or
+// a *_FILE environment variable.
+func readSecretFile(flagName, path string) (string, error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return "", fmt.Errorf("--%s: secret file path is empty", flagName)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("--%s: reading secret file %q: %w", flagName, path, err)
+	}
+	return strings.TrimRight(string(data), "\r\n"), nil
+}
+
+// applySecretFlags resolves every secret-bearing flag from its CLI value, CLI
+// file flag, environment variable, config key or legacy environment variable,
+// in that order. It sets the primary flag through the flag set so validation
+// and downstream code see the secret exactly as if it had been passed
+// directly, and prints one warning when a literal secret came from the CLI.
+func applySecretFlags(
+	flags *pflag.FlagSet,
+	v *viper.Viper,
+	section string,
+	lookupEnv func(string) (string, bool),
+	cliChanged map[string]string,
+	warn io.Writer,
+) error {
+	var errs []error
+	var literalCLI []string
+
+	for _, spec := range secretFlagSpecs {
+		var present []string
+		for _, name := range append([]string{spec.Name}, spec.Aliases...) {
+			if flags.Lookup(name) != nil {
+				present = append(present, name)
+			}
+		}
+		if len(present) == 0 {
+			continue
+		}
+		target := present[0]
+		resolved := ""
+		have := false
+
+		// 1. Explicit CLI flag, including @/path/to/file.
+		for _, name := range present {
+			raw, ok := cliChanged[name]
+			if !ok {
+				continue
+			}
+			have = true
+			if !strings.HasPrefix(raw, "@") && raw != "" {
+				literalCLI = append(literalCLI, name)
+			}
+			val, err := readSecretValue(name, raw)
+			if err != nil {
+				errs = append(errs, err)
+			} else {
+				resolved = val
+			}
+			break
+		}
+
+		// 2. Sibling --<flag>-file on the command line.
+		if !have {
+			for _, name := range present {
+				fileFlag := name + "-file"
+				raw, ok := cliChanged[fileFlag]
+				if !ok || strings.TrimSpace(raw) == "" {
+					continue
+				}
+				have = true
+				val, err := readSecretFile(fileFlag, raw)
+				if err != nil {
+					errs = append(errs, err)
+				} else {
+					resolved = val
+				}
+				break
+			}
+		}
+
+		// 3. PRISM_<FLAG> environment variable, then PRISM_<FLAG>_FILE.
+		if !have {
+			for _, name := range present {
+				envName := EnvVarForFlag(name)
+				raw, ok := lookupEnv(envName)
+				if !ok || strings.TrimSpace(raw) == "" {
+					continue
+				}
+				have = true
+				val, err := readSecretValue(name, strings.TrimSpace(raw))
+				if err != nil {
+					errs = append(errs, fmt.Errorf("$%s: %w", envName, err))
+				} else {
+					resolved = val
+				}
+				break
+			}
+		}
+		if !have {
+			for _, name := range present {
+				envName := EnvVarForFlag(name + "-file")
+				raw, ok := lookupEnv(envName)
+				if !ok || strings.TrimSpace(raw) == "" {
+					continue
+				}
+				have = true
+				val, err := readSecretFile(name+"-file", raw)
+				if err != nil {
+					errs = append(errs, fmt.Errorf("$%s: %w", envName, err))
+				} else {
+					resolved = val
+				}
+				break
+			}
+		}
+
+		// 4. Config key for the flag (command section then top level), then
+		//    the config key for its sibling file flag.
+		if !have {
+			for _, name := range present {
+				key, ok := configKey(v, section, name)
+				if !ok {
+					continue
+				}
+				values, err := configValues(v.Get(key))
+				if err != nil {
+					errs = append(errs, fmt.Errorf("config key %q: %w", key, err))
+					have = true
+					break
+				}
+				if len(values) == 0 || strings.TrimSpace(values[0]) == "" {
+					// Viper can report a false positive for a key that is a
+					// prefix of a sibling key such as <name>-file; keep looking.
+					continue
+				}
+				have = true
+				val, err := readSecretValue(name, values[0])
+				if err != nil {
+					errs = append(errs, fmt.Errorf("config key %q: %w", key, err))
+				} else {
+					resolved = val
+				}
+				break
+			}
+		}
+		if !have {
+			for _, name := range present {
+				fileFlag := name + "-file"
+				key, ok := configKey(v, section, fileFlag)
+				if !ok {
+					continue
+				}
+				values, err := configValues(v.Get(key))
+				if err != nil {
+					errs = append(errs, fmt.Errorf("config key %q: %w", key, err))
+					have = true
+					break
+				}
+				if len(values) == 0 || strings.TrimSpace(values[0]) == "" {
+					continue
+				}
+				have = true
+				val, err := readSecretFile(fileFlag, values[0])
+				if err != nil {
+					errs = append(errs, fmt.Errorf("config key %q: %w", key, err))
+				} else {
+					resolved = val
+				}
+				break
+			}
+		}
+
+		// 5. Legacy dedicated environment variables, consulted last so the
+		//    generic mapping and config keys keep their documented priority.
+		if !have {
+			for _, envName := range spec.LegacyEnv {
+				raw, ok := lookupEnv(envName)
+				if !ok || strings.TrimSpace(raw) == "" {
+					continue
+				}
+				have = true
+				val, err := readSecretValue(spec.Name, strings.TrimSpace(raw))
+				if err != nil {
+					errs = append(errs, fmt.Errorf("$%s: %w", envName, err))
+				} else {
+					resolved = val
+				}
+				break
+			}
+		}
+
+		if have {
+			if err := flags.Set(target, resolved); err != nil {
+				errs = append(errs, fmt.Errorf("invalid value for --%s: %w", target, err))
+			}
+		}
+	}
+
+	if len(literalCLI) > 0 && warn != nil {
+		fmt.Fprintf(warn,
+			"prism: warning: secret passed on the command line (%s) is visible in process listings and shell history; use a PRISM_* environment variable or --<flag>-file (or @/path/to/file) instead\n",
+			strings.Join(literalCLI, ", "))
+	}
+	return errors.Join(errs...)
+}
+
+var (
+	urlUserinfoRE = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.\-]*://)([^/\s@]+)@`)
+	querySecretRE = regexp.MustCompile(`(?i)([?&](?:password|passwd|pwd|secret|token|api[_-]?key|access_token)=)([^&\s]+)`)
+)
+
+// IsSecretKey reports whether a configuration or log key holds a secret.
+func IsSecretKey(key string) bool {
+	k := strings.ToLower(strings.ReplaceAll(key, "_", "-"))
+	for _, spec := range secretFlagSpecs {
+		for _, name := range append([]string{spec.Name}, spec.Aliases...) {
+			if k == name || k == name+"-file" {
+				return true
+			}
+		}
+	}
+	for _, marker := range []string{"password", "secret", "token", "api-key", "apikey", "passphrase", "private-key", "credential"} {
+		if strings.Contains(k, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// RedactURL masks credentials in URL userinfo and credential-bearing query
+// parameters, even when the URL is embedded in a larger message.
+func RedactURL(text string) string {
+	text = urlUserinfoRE.ReplaceAllString(text, "${1}"+SecretRedacted+"@")
+	text = querySecretRE.ReplaceAllString(text, "${1}"+SecretRedacted)
+	return text
+}
+
+// RedactSecretString masks URL credentials and each supplied secret value in
+// text. Empty secrets are ignored so a blank field never redacts the output.
+func RedactSecretString(text string, secrets ...string) string {
+	text = RedactURL(text)
+	for _, secret := range secrets {
+		if secret == "" {
+			continue
+		}
+		text = strings.ReplaceAll(text, secret, SecretRedacted)
+	}
+	return text
+}
+
+// SecretPartsFromURL returns the credential values embedded in a URL or DSN so
+// callers can redact them even when an error prints only the password.
+func SecretPartsFromURL(raw string) []string {
+	if raw == "" {
+		return nil
+	}
+	var out []string
+	if strings.HasPrefix(raw, "@") {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return out
+	}
+	if u.User != nil {
+		if pw, ok := u.User.Password(); ok && pw != "" {
+			out = append(out, pw)
+		} else if user := u.User.Username(); user != "" {
+			out = append(out, user)
+		}
+	}
+	for name, values := range u.Query() {
+		lower := strings.ToLower(name)
+		if strings.Contains(lower, "pass") || strings.Contains(lower, "secret") ||
+			strings.Contains(lower, "token") || strings.Contains(lower, "key") {
+			out = append(out, values...)
+		}
+	}
+	return out
+}
+
+// RedactConfigMap returns a deep copy of a configuration map with secret keys
+// masked and credentials removed from URL values.
+func RedactConfigMap(in map[string]any) map[string]any {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]any, len(in))
+	for key, value := range in {
+		out[key] = redactConfigValue(key, value)
+	}
+	return out
+}
+
+func redactConfigValue(key string, value any) any {
+	if IsSecretKey(key) {
+		if s, ok := value.(string); ok && s == "" {
+			return ""
+		}
+		return SecretRedacted
+	}
+	switch v := value.(type) {
+	case map[string]any:
+		return RedactConfigMap(v)
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = redactConfigValue(key, item)
+		}
+		return out
+	case string:
+		return RedactURL(v)
+	default:
+		return value
+	}
+}
+
+// RedactedConfig returns the loaded settings with secret values masked. It is
+// the safe form for diagnostics, logs and configuration dumps.
+func (c *Config) RedactedConfig() map[string]any {
+	if c == nil || c.Viper == nil {
+		return nil
+	}
+	return RedactConfigMap(c.Viper.AllSettings())
+}
+
+// secretValues collects every secret value known to the stream flags,
+// including credentials embedded in URLs, so dry-run output can redact them.
+func (s *streamFlags) secretValues() []string {
+	var out []string
+	add := func(raw string) {
+		if raw == "" {
+			return
+		}
+		out = append(out, raw)
+		out = append(out, SecretPartsFromURL(raw)...)
+	}
+	add(s.sinks.webhookSecret)
+	add(s.sinks.esPassword)
+	add(s.sinks.esAPIKey)
+	add(s.sinks.amqpURL)
+	add(s.sinks.natsURL)
+	add(s.sinks.clickhousePassword)
+	add(s.sinks.resolvedTimescaleDSN())
+	add(s.sinks.resolvedTelegramToken())
+	add(s.sinks.resolvedPagerDutyKey())
+	add(s.pgDSN)
+	add(s.statePG)
+	add(s.stateRedisURL)
+	add(s.amqpURL)
+	return out
+}
+
+// redactingWriter masks known secret values before writing bytes to the
+// underlying writer. It preserves short writes for fmt.Fprint callers.
+type redactingWriter struct {
+	w       io.Writer
+	secrets []string
+}
+
+func newRedactingWriter(w io.Writer, secrets []string) io.Writer {
+	if w == nil {
+		return nil
+	}
+	return &redactingWriter{w: w, secrets: secrets}
+}
+
+func (r *redactingWriter) Write(p []byte) (int, error) {
+	clean := RedactSecretString(string(p), r.secrets...)
+	if _, err := io.WriteString(r.w, clean); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }

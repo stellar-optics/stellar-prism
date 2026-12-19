@@ -3,6 +3,7 @@ package rpc
 import (
 	"net/http"
 	"net/url"
+	"slices"
 	"testing"
 )
 
@@ -61,18 +62,57 @@ func TestProxyURLToTransportRejectsBadInput(t *testing.T) {
 	}
 }
 
-// TestApplyNewClientOptionsIgnoresBadProxy checks the documented degradation:
-// a bad proxy is reported and skipped rather than poisoning the client, so a
-// mistyped flag value cannot stop prism from starting.
-func TestApplyNewClientOptionsIgnoresBadProxy(t *testing.T) {
+// TestProxyURLToTransportPreservesDefaults verifies that a proxy transport
+// clones http.DefaultTransport so HTTP/2, dialer keep-alive/timeouts, TLS
+// handshake timeout, and idle connection pooling are preserved.
+func TestProxyURLToTransportPreservesDefaults(t *testing.T) {
 	t.Parallel()
 
-	options := applyNewClientOptions(
+	roundTripper, err := proxyURLToTransport("http://proxy:3128")
+	if err != nil {
+		t.Fatalf("proxyURLToTransport() error = %v", err)
+	}
+	tr, ok := roundTripper.(*http.Transport)
+	if !ok {
+		t.Fatalf("proxyURLToTransport() returned %T, want *http.Transport", roundTripper)
+	}
+
+	def := http.DefaultTransport.(*http.Transport)
+	if !tr.ForceAttemptHTTP2 {
+		t.Error("ForceAttemptHTTP2 = false, want true")
+	}
+	if tr.DialContext == nil {
+		t.Error("DialContext = nil, want default dialer with timeout and keep-alive")
+	}
+	if tr.TLSHandshakeTimeout != def.TLSHandshakeTimeout || tr.TLSHandshakeTimeout <= 0 {
+		t.Errorf("TLSHandshakeTimeout = %v, want %v", tr.TLSHandshakeTimeout, def.TLSHandshakeTimeout)
+	}
+	if tr.IdleConnTimeout != def.IdleConnTimeout || tr.IdleConnTimeout <= 0 {
+		t.Errorf("IdleConnTimeout = %v, want %v", tr.IdleConnTimeout, def.IdleConnTimeout)
+	}
+	if tr.ExpectContinueTimeout != def.ExpectContinueTimeout || tr.ExpectContinueTimeout <= 0 {
+		t.Errorf("ExpectContinueTimeout = %v, want %v", tr.ExpectContinueTimeout, def.ExpectContinueTimeout)
+	}
+	if tr.MaxIdleConns != def.MaxIdleConns || tr.MaxIdleConns <= 0 {
+		t.Errorf("MaxIdleConns = %d, want %d", tr.MaxIdleConns, def.MaxIdleConns)
+	}
+	if tr == def {
+		t.Error("proxyURLToTransport returned http.DefaultTransport directly instead of a clone")
+	}
+}
+
+// TestApplyNewClientOptionsRejectsBadProxy verifies that an invalid proxy URL
+// fails client construction rather than silently falling back to a direct
+// connection.
+func TestApplyNewClientOptionsRejectsBadProxy(t *testing.T) {
+	t.Parallel()
+
+	_, err := applyNewClientOptions(
 		NewClientOption{ProxyURL: "ftp://proxy.example:21"},
 		NewClientOption{ProxyURL: "http://proxy.example:8080"},
 	)
-	if options.transport == nil {
-		t.Fatal("applyNewClientOptions() ignored the valid proxy because of an earlier invalid one")
+	if err == nil {
+		t.Fatal("applyNewClientOptions() error = nil for invalid proxy URL, want error")
 	}
 }
 
@@ -114,5 +154,28 @@ func TestProxyKeepsOriginalHost(t *testing.T) {
 	if req.URL.Host != "rpc.example" || req.URL.Scheme != "https" {
 		t.Errorf("Proxy() rewrote the request to %s://%s, want the original target preserved",
 			req.URL.Scheme, req.URL.Host)
+	}
+}
+
+func TestApplyNewClientOptionsMergesHeaders(t *testing.T) {
+	t.Parallel()
+
+	options, err := applyNewClientOptions(
+		NewClientOption{
+			ProxyURL: "http://proxy.example:8080",
+			Headers:  http.Header{"X-Api-Key": {"first"}, "X-Keep": {"yes"}},
+		},
+		NewClientOption{
+			Headers: http.Header{"x-api-key": {"second"}},
+		},
+	)
+	if err != nil {
+		t.Fatalf("applyNewClientOptions() error = %v", err)
+	}
+	if !slices.Equal(options.headers["X-Api-Key"], []string{"second"}) {
+		t.Errorf("X-Api-Key = %v, want [second]", options.headers["X-Api-Key"])
+	}
+	if !slices.Equal(options.headers["X-Keep"], []string{"yes"}) {
+		t.Errorf("X-Keep = %v, want [yes]", options.headers["X-Keep"])
 	}
 }

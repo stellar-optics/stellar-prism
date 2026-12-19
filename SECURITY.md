@@ -84,6 +84,24 @@ endpoint**, and malformed XDR arriving in its responses.
   command that lands in your history, and be careful pasting a command line
   into an issue.
 - **prism only reads.** It never submits transactions and never touches keys.
+- **Encrypt state files on shared or regulated storage.** `--state-file`
+  journals can be sealed with AES-256-GCM using a passphrase or AWS/GCP KMS
+  envelope encryption, and tampering is detected on read. See
+  [docs/security/kms_and_state_encryption.md](docs/security/kms_and_state_encryption.md)
+  for setup and least-privilege IAM policies.
 - **Exit code 2 means the stream gapped.** If you script around prism, treat
   it as distinct from a generic failure: records were missed, and the range is
   printed on stderr.
+- **Diagnostic listeners bind loopback by default.** `--metrics-port`,
+  `--health-port` and `--pprof-port` all listen on `127.0.0.1`. The metrics
+  and health endpoints have no authentication and may include contract IDs,
+  error stages and RPC latency. Expose them remotely only with an explicit
+  `--metrics-addr` such as `0.0.0.0:9090` behind a firewall or proxy; on
+  Kubernetes, scraping pods over the pod IP requires that explicit flag.
+- **Authenticate served streams.** `prism serve` accepts
+  `--serve-auth-token` / `PRISM_SERVE_AUTH_TOKEN` for bearer-token auth across
+  SSE, WebSocket and gRPC, and `--tls-client-ca` with `--tls-cert`/`--tls-key`
+  for mTLS client certificates. Tokens are compared in constant time and never
+  logged; rejections return `401` or `codes.Unauthenticated` and increment
+  `prism_auth_rejections_total`. Use TLS or a token when binding a listener to
+  a non-loopback address; prism warns at startup when neither is configured.

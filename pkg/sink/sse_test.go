@@ -148,6 +148,50 @@ func TestBroadcastSlowClientDisconnectAndReplay(t *testing.T) {
 		t.Fatal("client not cleaned up")
 	}
 }
+func TestSSEAuthRequiresBearerToken(t *testing.T) {
+	s := NewSSE()
+	rejections := 0
+	s.SetAuth("s3cret", func() { rejections++ })
+	server := httptest.NewServer(s)
+	defer server.Close()
+	defer s.Close()
+
+	for _, auth := range []string{"", "Bearer wrong", "Basic s3cret"} {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/events", nil)
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			cancel()
+			t.Fatalf("request with Authorization %q: %v", auth, err)
+		}
+		_ = resp.Body.Close()
+		cancel()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("Authorization %q: status = %d, want 401", auth, resp.StatusCode)
+		}
+	}
+	if rejections != 3 {
+		t.Fatalf("rejections = %d, want 3", rejections)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/events", nil)
+	req.Header.Set("Authorization", "Bearer s3cret")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("valid token request: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("valid token status = %d, want 200", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+}
+
 func TestSSEDisconnectCleansRegistry(t *testing.T) {
 	s := NewSSE()
 	server := httptest.NewServer(s)

@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -57,7 +58,7 @@ func TestWebhookSinkEndToEnd(t *testing.T) {
 		"--webhook-url", hook.URL,
 		"--webhook-secret", "s3cret",
 		"--webhook-batch-size", "2",
-		"--webhook-timeout", "50ms")
+		"--webhook-batch-timeout", "50ms")
 	if err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -72,13 +73,16 @@ func TestWebhookSinkEndToEnd(t *testing.T) {
 	total := 0
 	for i, body := range bodies {
 		var envelope struct {
-			Delivery string            `json:"delivery"`
-			Records  []json.RawMessage `json:"records"`
+			BatchID string            `json:"batch_id"`
+			Events  []json.RawMessage `json:"events"`
 		}
 		if err := json.Unmarshal(body, &envelope); err != nil {
 			t.Fatalf("webhook body is not JSON: %v\n%s", err, body)
 		}
-		total += len(envelope.Records)
+		total += len(envelope.Events)
+		if envelope.BatchID == "" || headers[i].Get("X-Prism-Batch-ID") != envelope.BatchID {
+			t.Errorf("request %d did not carry its batch ID", i)
+		}
 
 		timestamp := headers[i].Get("X-Prism-Timestamp")
 		mac := hmac.New(sha256.New, []byte("s3cret"))
@@ -189,6 +193,14 @@ func TestCSVOutputEndToEnd(t *testing.T) {
 	}
 	if !strings.Contains(lines[1], ",11150,") || !strings.Contains(lines[2], ",11151,") {
 		t.Errorf("rows do not carry the expected ledgers: %q", stdout)
+	}
+
+	stdout, _, err = run(t, "events", "--from", "11150", "--format", "csv")
+	if err != nil {
+		t.Fatalf("Execute() with default CSV columns: %v", err)
+	}
+	if !strings.HasPrefix(stdout, "timestamp,ledger,tx_hash,contract_id,topics,value\n") {
+		t.Errorf("default CSV header = %q", strings.SplitN(stdout, "\n", 2)[0])
 	}
 }
 
@@ -400,6 +412,44 @@ func TestMetricsSinkServesAndReportsAddress(t *testing.T) {
 	}
 }
 
+func TestMetricsPortBindsLoopback(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	_ = listener.Close()
+
+	srv := fakerpc.NewServer(fakerpc.MakeEvents(14100, 1), fakerpc.WithPageLimit(10))
+	withFake(t, srv)
+
+	_, stderr, err := run(t, "events", "--from", "14100", "--json",
+		"--metrics-port", strconv.Itoa(port))
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	want := "http://127.0.0.1:" + strconv.Itoa(port) + "/metrics"
+	if !strings.Contains(stderr, want) {
+		t.Errorf("stderr = %q, want metrics bound on loopback %q", stderr, want)
+	}
+	if strings.Contains(stderr, "http://:"+strconv.Itoa(port)) || strings.Contains(stderr, "0.0.0.0:"+strconv.Itoa(port)) {
+		t.Errorf("metrics port bound to a wildcard address: %q", stderr)
+	}
+}
+
+func TestIsLoopbackAddress(t *testing.T) {
+	for _, addr := range []string{"127.0.0.1:9090", "localhost:9090", "[::1]:9090"} {
+		if !isLoopbackAddress(addr) {
+			t.Errorf("isLoopbackAddress(%q) = false, want true", addr)
+		}
+	}
+	for _, addr := range []string{":9090", "0.0.0.0:9090", "[::]:9090", "192.0.2.10:9090"} {
+		if isLoopbackAddress(addr) {
+			t.Errorf("isLoopbackAddress(%q) = true, want false", addr)
+		}
+	}
+}
+
 func TestSinkFlagValidation(t *testing.T) {
 	srv := fakerpc.NewServer(fakerpc.MakeEvents(15000, 1), fakerpc.WithPageLimit(10))
 	withFake(t, srv)
@@ -448,6 +498,22 @@ func TestSinkFlagValidation(t *testing.T) {
 			name: "JetStream without NATS",
 			args: []string{"events", "--from", "15000", "--nats-jetstream"},
 		},
+		{
+			name: "invalid ZeroMQ endpoint scheme",
+			args: []string{"events", "--from", "15000", "--sink-zmq-pub", "http://127.0.0.1:5556"},
+		},
+		{
+			name: "AWS batch too small",
+			args: []string{"events", "--from", "15000", "--sink-aws-batch-size", "0"},
+		},
+		{
+			name: "AWS batch too large",
+			args: []string{"events", "--from", "15000", "--sink-sqs-queue", "https://x/q", "--sink-aws-batch-size", "11"},
+		},
+		{
+			name: "negative AWS flush interval",
+			args: []string{"events", "--from", "15000", "--sink-aws-flush-interval", "-1s"},
+		},
 	}
 
 	for _, tc := range tests {
@@ -486,7 +552,8 @@ func TestStreamingHelpAdvertisesSinkFlags(t *testing.T) {
 	for _, flag := range []string{
 		"--webhook-url", "--webhook-secret", "--cloud-provider", "--cloud-bucket",
 		"--metrics-addr", "--syslog-address", "--syslog-format", "--syslog-facility",
-		"--sink-es-url", "--sink-es-index", "--sink-nats", "--nats-subject", "--sink-zmq", "--zmq-topic",
+		"--sink-es-url", "--sink-es-index", "--sink-nats", "--nats-subject", "--sink-zmq", "--sink-zmq-pub", "--zmq-topic",
+		"--sink-sqs-queue", "--sink-sns-topic", "--sink-region", "--sink-aws-batch-size", "--sink-aws-flush-interval",
 		"--sink-audit", "--sink-audit-key", "--sink-audit-checkpoint",
 	} {
 		if !strings.Contains(stdout, flag) {
