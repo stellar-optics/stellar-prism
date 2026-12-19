@@ -98,7 +98,7 @@ prism [flags]
 * [prism health](prism_health.md)	 - Check RPC health and ledger latency
 * [prism ledgers](prism_ledgers.md)	 - Stream ledger close metadata
 * [prism operations](prism_operations.md)	 - Stream individual transaction operations
-* [prism replay](prism_replay.md)	 - Stream historical ledgers and transactions from Stellar history archives
+* [prism replay](prism_replay.md)	 - Stream historical ledgers from Stellar history archive buckets
 * [prism rewind](prism_rewind.md)	 - Rewind a state file so a stream can replay records
 * [prism serve](prism_serve.md)	 - Broadcast live contract events over SSE or WebSocket
 * [prism simulate](prism_simulate.md)	 - Continuously simulate a transaction template

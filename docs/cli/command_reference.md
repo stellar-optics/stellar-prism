@@ -2684,16 +2684,8 @@ prism operations --type payment --type invoke_host_function --follow
 
 ### prism replay
 
-Download and parse a Stellar history archive directly, offline, without
-contacting live RPC nodes.
-
-History archives do not contain ledger close metadata. Each checkpoint's
-ledger-*.xdr.gz (LedgerHeaderHistoryEntry), transactions-*.xdr.gz
-(TransactionHistoryEntry) and results-*.xdr.gz
-(TransactionHistoryResultEntry) files are decoded as the types they
-actually contain and emitted as ledger and transaction records. For
-ledger close metadata (events, Soroban meta), use a SEP-54 datastore
-instead: prism events --datastore-url ...
+Download and parse historical ledger close metadata directly from Stellar
+history archive buckets (GZ/XDR files) offline, without contacting live RPC nodes.
 
 Historical records can be streamed to stdout or fanned out into any configured sink
 (Parquet, ClickHouse, PostgreSQL, Kafka, etc.).
