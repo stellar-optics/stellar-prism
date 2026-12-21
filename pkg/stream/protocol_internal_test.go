@@ -77,6 +77,18 @@ func TestProtocolCompatFeeStatsResourceFeeMetaVersions(t *testing.T) {
 	}
 }
 
+func sorobanResourceFee(b64Meta string) int64 {
+	raw, err := base64.StdEncoding.DecodeString(b64Meta)
+	if err != nil {
+		return 0
+	}
+	var meta xdr.TransactionMeta
+	if err := meta.UnmarshalBinary(raw); err != nil {
+		return 0
+	}
+	return sorobanResourceFeeFromMeta(meta)
+}
+
 func encodeMetaForProtocolTest(t *testing.T, meta xdr.TransactionMeta) string {
 	t.Helper()
 	raw, err := meta.MarshalBinary()

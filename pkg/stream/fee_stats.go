@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/stellar/go-stellar-sdk/network"
 	protocol "github.com/stellar/go-stellar-sdk/protocols/rpc"
 	"github.com/stellar/go-stellar-sdk/xdr"
 
@@ -85,36 +86,22 @@ func (s *FeeStatsSource) Fetch(ctx context.Context, cursor string) (Batch, error
 		if err := xdr.SafeUnmarshalBase64(ledger.Close.HeaderXDR, &header); err != nil {
 			return Batch{}, fmt.Errorf("fee stats source: ledger %d header: %w", ledger.Sequence, err)
 		}
-		txs, truncated, err := s.fetchLedgerTransactions(ctx, ledger.Sequence)
-		if err != nil {
-			return Batch{}, fmt.Errorf("fee stats source: ledger %d transactions: %w", ledger.Sequence, err)
-		}
-		var fees []int64
-		var samples []feeSample
-		var resourceFee, feeBid int64
-		for _, tx := range txs {
-			sample := feeSample{charged: -1}
-			var result xdr.TransactionResult
-			if tx.ResultXDR != "" && xdr.SafeUnmarshalBase64(tx.ResultXDR, &result) == nil {
-				fees = append(fees, int64(result.FeeCharged))
-				sample.charged = int64(result.FeeCharged)
+		var txs []feeLedgerTx
+		var truncated bool
+		if metadata := strings.TrimSpace(ledger.Close.MetadataXDR); metadata != "" {
+			txs, err = feeLedgerTxsFromMetadata(metadata)
+			if err != nil {
+				return Batch{}, fmt.Errorf("fee stats source: ledger %d metadata: %w", ledger.Sequence, err)
 			}
-			txResourceFee := sorobanResourceFee(tx.ResultMetaXDR)
-			resourceFee += txResourceFee
-			sample.resourceCharged = txResourceFee
-			var env xdr.TransactionEnvelope
-			if tx.EnvelopeXDR != "" && xdr.SafeUnmarshalBase64(tx.EnvelopeXDR, &env) == nil {
-				if t, ok := envelopeTransaction(env); ok {
-					if sd, ok := t.Ext.GetSorobanData(); ok {
-						feeBid += int64(sd.ResourceFee)
-						sample.soroban = true
-						sample.resourceBid = int64(sd.ResourceFee)
-					}
-				}
-				sample.ops, sample.bid = envelopeFeeTerms(env)
+		} else {
+			infos, t, err := s.fetchLedgerTransactions(ctx, ledger.Sequence)
+			if err != nil {
+				return Batch{}, fmt.Errorf("fee stats source: ledger %d transactions: %w", ledger.Sequence, err)
 			}
-			samples = append(samples, sample)
+			truncated = t
+			txs = feeLedgerTxsFromInfos(infos)
 		}
+		fees, samples, resourceFee, feeBid := feeSamplesFromLedgerTxs(txs)
 		s.window[ledger.Sequence] = fees
 		if len(s.window) > 50 {
 			var seqs []uint32
@@ -191,14 +178,257 @@ func (s *FeeStatsSource) fetchLedgerTransactions(ctx context.Context, seq uint32
 	return out, true, nil
 }
 
-func sorobanResourceFee(metaXDR string) int64 {
-	if metaXDR == "" {
-		return 0
+// feeLedgerTx is one ledger transaction's fee-relevant inputs, decoded from
+// either getTransactions or the ledger close metadata embedded in getLedgers.
+// The optional fields stay false when the corresponding XDR is missing or
+// malformed, matching the previous getTransactions behaviour.
+type feeLedgerTx struct {
+	envelope    xdr.TransactionEnvelope
+	hasEnvelope bool
+	result      xdr.TransactionResult
+	hasResult   bool
+	meta        xdr.TransactionMeta
+}
+
+// feeLedgerTxsFromInfos decodes transaction rows returned by getTransactions.
+func feeLedgerTxsFromInfos(infos []protocol.TransactionInfo) []feeLedgerTx {
+	out := make([]feeLedgerTx, 0, len(infos))
+	for _, info := range infos {
+		tx := feeLedgerTx{}
+		if info.EnvelopeXDR != "" && xdr.SafeUnmarshalBase64(info.EnvelopeXDR, &tx.envelope) == nil {
+			tx.hasEnvelope = true
+		}
+		if info.ResultXDR != "" && xdr.SafeUnmarshalBase64(info.ResultXDR, &tx.result) == nil {
+			tx.hasResult = true
+		}
+		if info.ResultMetaXDR != "" {
+			_ = xdr.SafeUnmarshalBase64(info.ResultMetaXDR, &tx.meta)
+		}
+		out = append(out, tx)
 	}
-	var meta xdr.TransactionMeta
-	if xdr.SafeUnmarshalBase64(metaXDR, &meta) != nil {
-		return 0
+	return out
+}
+
+// ledgerTxResult is one entry of a LedgerCloseMeta's TxProcessing list.
+type ledgerTxResult struct {
+	result xdr.TransactionResultPair
+	meta   xdr.TransactionMeta
+}
+
+// feeLedgerTxsFromMetadata decodes a base64 LedgerCloseMeta (from
+// getLedgers metadataXdr), pairs its TxSet envelopes with its TxProcessing
+// results, and returns the same per-transaction inputs as getTransactions.
+func feeLedgerTxsFromMetadata(metadata string) ([]feeLedgerTx, error) {
+	var lcm xdr.LedgerCloseMeta
+	if err := xdr.SafeUnmarshalBase64(metadata, &lcm); err != nil {
+		return nil, fmt.Errorf("decode ledger close meta: %w", err)
 	}
+	envelopes, err := ledgerCloseMetaEnvelopes(lcm)
+	if err != nil {
+		return nil, err
+	}
+	results, err := ledgerCloseMetaTxResults(lcm)
+	if err != nil {
+		return nil, err
+	}
+	order := pairEnvelopes(envelopes, results)
+	out := make([]feeLedgerTx, len(results))
+	for i, res := range results {
+		out[i] = feeLedgerTx{result: res.result.Result, hasResult: true, meta: res.meta}
+		if j := order[i]; j >= 0 && j < len(envelopes) {
+			out[i].envelope = envelopes[j]
+			out[i].hasEnvelope = true
+		}
+	}
+	return out, nil
+}
+
+// pairEnvelopes returns, for each TxProcessing result, the index of its
+// envelope in the flattened TxSet. TxSet envelopes are in agreed-set order and
+// TxProcessing in apply order, so pairing uses transaction hashes when a known
+// network passphrase matches; otherwise it falls back to positional pairing.
+func pairEnvelopes(envelopes []xdr.TransactionEnvelope, results []ledgerTxResult) []int {
+	if order, ok := pairEnvelopesByHash(envelopes, results); ok {
+		return order
+	}
+	order := make([]int, len(results))
+	for i := range order {
+		order[i] = i
+		if i >= len(envelopes) {
+			order[i] = -1
+		}
+	}
+	return order
+}
+
+func pairEnvelopesByHash(envelopes []xdr.TransactionEnvelope, results []ledgerTxResult) ([]int, bool) {
+	passphrases := []string{
+		network.TestNetworkPassphrase,
+		network.PublicNetworkPassphrase,
+		network.FutureNetworkPassphrase,
+	}
+	for _, passphrase := range passphrases {
+		byHash := make(map[xdr.Hash][]int, len(envelopes))
+		for i, env := range envelopes {
+			if hash, ok := hashEnvelope(env, passphrase); ok {
+				byHash[hash] = append(byHash[hash], i)
+			}
+		}
+		used := make(map[int]bool, len(envelopes))
+		order := make([]int, len(results))
+		matched := true
+		for i, res := range results {
+			picked := -1
+			for _, idx := range byHash[res.result.TransactionHash] {
+				if !used[idx] {
+					picked = idx
+					break
+				}
+			}
+			if picked < 0 {
+				matched = false
+				break
+			}
+			used[picked] = true
+			order[i] = picked
+		}
+		if matched {
+			return order, true
+		}
+	}
+	return nil, false
+}
+
+func hashEnvelope(env xdr.TransactionEnvelope, passphrase string) (hash xdr.Hash, ok bool) {
+	defer func() {
+		if recover() != nil {
+			hash, ok = xdr.Hash{}, false
+		}
+	}()
+	raw, err := network.HashTransactionInEnvelope(env, passphrase)
+	if err != nil {
+		return xdr.Hash{}, false
+	}
+	return xdr.Hash(raw), true
+}
+
+func ledgerCloseMetaEnvelopes(lcm xdr.LedgerCloseMeta) ([]xdr.TransactionEnvelope, error) {
+	switch lcm.V {
+	case 0:
+		if lcm.V0 == nil {
+			return nil, fmt.Errorf("ledger close meta v0 is missing")
+		}
+		return lcm.V0.TxSet.Txs, nil
+	case 1:
+		if lcm.V1 == nil {
+			return nil, fmt.Errorf("ledger close meta v1 is missing")
+		}
+		return generalizedTxSetEnvelopes(lcm.V1.TxSet)
+	case 2:
+		if lcm.V2 == nil {
+			return nil, fmt.Errorf("ledger close meta v2 is missing")
+		}
+		return generalizedTxSetEnvelopes(lcm.V2.TxSet)
+	default:
+		return nil, fmt.Errorf("unsupported ledger close meta version %d", lcm.V)
+	}
+}
+
+func generalizedTxSetEnvelopes(set xdr.GeneralizedTransactionSet) ([]xdr.TransactionEnvelope, error) {
+	if set.V != 1 || set.V1TxSet == nil {
+		return nil, fmt.Errorf("unsupported generalized transaction set version %d", set.V)
+	}
+	var out []xdr.TransactionEnvelope
+	for _, phase := range set.V1TxSet.Phases {
+		switch phase.V {
+		case 0:
+			if phase.V0Components == nil {
+				continue
+			}
+			for _, comp := range *phase.V0Components {
+				if comp.TxsMaybeDiscountedFee == nil {
+					continue
+				}
+				out = append(out, comp.TxsMaybeDiscountedFee.Txs...)
+			}
+		case 1:
+			if phase.ParallelTxsComponent == nil {
+				continue
+			}
+			for _, stage := range phase.ParallelTxsComponent.ExecutionStages {
+				for _, cluster := range stage {
+					out = append(out, []xdr.TransactionEnvelope(cluster)...)
+				}
+			}
+		default:
+			return nil, fmt.Errorf("unsupported transaction phase version %d", phase.V)
+		}
+	}
+	return out, nil
+}
+
+func ledgerCloseMetaTxResults(lcm xdr.LedgerCloseMeta) ([]ledgerTxResult, error) {
+	switch lcm.V {
+	case 0:
+		if lcm.V0 == nil {
+			return nil, fmt.Errorf("ledger close meta v0 is missing")
+		}
+		out := make([]ledgerTxResult, len(lcm.V0.TxProcessing))
+		for i, tp := range lcm.V0.TxProcessing {
+			out[i] = ledgerTxResult{result: tp.Result, meta: tp.TxApplyProcessing}
+		}
+		return out, nil
+	case 1:
+		if lcm.V1 == nil {
+			return nil, fmt.Errorf("ledger close meta v1 is missing")
+		}
+		out := make([]ledgerTxResult, len(lcm.V1.TxProcessing))
+		for i, tp := range lcm.V1.TxProcessing {
+			out[i] = ledgerTxResult{result: tp.Result, meta: tp.TxApplyProcessing}
+		}
+		return out, nil
+	case 2:
+		if lcm.V2 == nil {
+			return nil, fmt.Errorf("ledger close meta v2 is missing")
+		}
+		out := make([]ledgerTxResult, len(lcm.V2.TxProcessing))
+		for i, tp := range lcm.V2.TxProcessing {
+			out[i] = ledgerTxResult{result: tp.Result, meta: tp.TxApplyProcessing}
+		}
+		return out, nil
+	default:
+		return nil, fmt.Errorf("unsupported ledger close meta version %d", lcm.V)
+	}
+}
+
+// feeSamplesFromLedgerTxs derives the per-transaction fee samples and totals
+// from decoded ledger transactions.
+func feeSamplesFromLedgerTxs(txs []feeLedgerTx) (fees []int64, samples []feeSample, resourceFee, feeBid int64) {
+	for _, tx := range txs {
+		sample := feeSample{charged: -1}
+		if tx.hasResult {
+			fees = append(fees, int64(tx.result.FeeCharged))
+			sample.charged = int64(tx.result.FeeCharged)
+		}
+		txResourceFee := sorobanResourceFeeFromMeta(tx.meta)
+		resourceFee += txResourceFee
+		sample.resourceCharged = txResourceFee
+		if tx.hasEnvelope {
+			if t, ok := envelopeTransaction(tx.envelope); ok {
+				if sd, ok := t.Ext.GetSorobanData(); ok {
+					feeBid += int64(sd.ResourceFee)
+					sample.soroban = true
+					sample.resourceBid = int64(sd.ResourceFee)
+				}
+			}
+			sample.ops, sample.bid = envelopeFeeTerms(tx.envelope)
+		}
+		samples = append(samples, sample)
+	}
+	return fees, samples, resourceFee, feeBid
+}
+
+func sorobanResourceFeeFromMeta(meta xdr.TransactionMeta) int64 {
 	var ext xdr.SorobanTransactionMetaExt
 	if meta.V == 3 && meta.V3 != nil && meta.V3.SorobanMeta != nil {
 		ext = meta.V3.SorobanMeta.Ext
