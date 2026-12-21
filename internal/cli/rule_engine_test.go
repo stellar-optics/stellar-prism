@@ -3,7 +3,12 @@ package cli
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stellar/go-stellar-sdk/xdr"
 
@@ -600,6 +605,37 @@ func encodeSymbol(t *testing.T, symbol string) string {
 	return encoded
 }
 
+func TestRulesEngineYAMLAndWebhookDispatch(t *testing.T) {
+	received := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("method = %s, want POST", r.Method)
+		}
+		received <- struct{}{}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	path := filepath.Join(t.TempDir(), "rules.yaml")
+	yamlContent := fmt.Sprintf("rules:\n  - name: large-transfer\n    condition: value.amount > 100000\n    action:\n      type: webhook\n      url: %s\n", server.URL)
+	if err := os.WriteFile(path, []byte(yamlContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	engine, err := LoadRulesEngine(path)
+	if err != nil {
+		t.Fatalf("LoadRulesEngine: %v", err)
+	}
+	defer engine.Close()
+
+	record := makeEventRecord(t, map[string]any{"amount": int64(150000)})
+	engine.Dispatch(record)
+	select {
+	case <-received:
+	case <-time.After(2 * time.Second):
+		t.Fatal("webhook was not dispatched")
+	}
+}
+
 type mockAlertSink struct {
 	dispatched []sink.AlertNotification
 }
@@ -633,7 +669,6 @@ func TestRuleEngineAlertDispatch(t *testing.T) {
 		t.Fatalf("AddAlertRule() error = %v", err)
 	}
 
-	// Record with sequence 50 (should not trigger)
 	recLow := stream.Record{
 		Kind:     stream.KindEvent,
 		Sequence: 50,
@@ -650,7 +685,6 @@ func TestRuleEngineAlertDispatch(t *testing.T) {
 		t.Errorf("expected 0 dispatched alerts, got %d", len(mockSink.dispatched))
 	}
 
-	// Record with sequence 150 (should trigger)
 	recHigh := stream.Record{
 		Kind:     stream.KindEvent,
 		Sequence: 150,

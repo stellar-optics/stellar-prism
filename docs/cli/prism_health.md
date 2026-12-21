@@ -54,6 +54,8 @@ prism health [flags]
       --config string                 explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md
       --dry-run                       validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming
   -H, --header stringArray            custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS)
+      --highlight string              alias for --highlight-regex
+      --highlight-regex string        highlight terminal text matching this regular expression
       --insecure-skip-network-check   skip RPC network passphrase validation
       --metrics-port int              serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence)
       --network string                expected Stellar network: testnet, mainnet, futurenet, or standalone (default "testnet")
@@ -64,6 +66,7 @@ prism health [flags]
       --rpc-max-lag uint32            maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing (default 10)
       --rpc-timeout duration          timeout for a single RPC call (default 30s)
       --rpc-url stringArray           Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org)
+      --rules string                  load dynamic event alert rules from a YAML file
       --serve-auth-token string       require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN)
       --serve-grpc string             serve gRPC PrismStream at this listen address
       --serve-sse string              broadcast SSE at this listen address (/events); retains 1024 records for replay
