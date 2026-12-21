@@ -142,6 +142,7 @@ prism diff [<txHash1> <txHash2>] [flags]
       --rotate-interval duration                  rotate the output file after this long (0 disables)
       --rotate-keep int                           keep at most this many rotated files (0 keeps all)
       --rotate-size int                           rotate the output file before a write would exceed this many bytes (0 disables)
+      --sample float                              fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables)
       --since duration                            start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from)
       --sink-amqp-exchange string                 topic exchange to declare; routing keys are contract.<contract_id>.<event_type> (default "stellar.events")
       --sink-amqp-queue string                    durable AMQP queue to declare and bind to the exchange (default "stellar.events")
@@ -205,6 +206,8 @@ prism diff [<txHash1> <txHash2>] [flags]
       --timescale-flush-interval duration         flush a partial TimescaleDB batch after this interval (default 2s)
       --timescale-table string                    PostgreSQL/TimescaleDB destination table (optionally schema.table) (default "prism_records")
       --tsv                                       write tab-separated output (equivalent to --format tsv)
+      --until-ledger uint32                       stop gracefully after this ledger is processed (0 means no ledger boundary)
+      --until-time string                         stop gracefully after this RFC3339 ledger close time
       --wal-dir string                            directory for the write-ahead log that journals in-flight pages before sink delivery
       --webhook-batch-size int                    records per webhook POST (default 50)
       --webhook-batch-timeout duration            POST a partial webhook batch after this long (default 250ms)
@@ -223,6 +226,8 @@ prism diff [<txHash1> <txHash2>] [flags]
       --config string                 explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md
       --dry-run                       validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming
   -H, --header stringArray            custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS)
+      --highlight string              alias for --highlight-regex
+      --highlight-regex string        highlight terminal text matching this regular expression
       --insecure-skip-network-check   skip RPC network passphrase validation
       --metrics-port int              serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence)
       --network string                expected Stellar network: testnet, mainnet, futurenet, or standalone (default "testnet")
@@ -233,6 +238,7 @@ prism diff [<txHash1> <txHash2>] [flags]
       --rpc-max-lag uint32            maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing (default 10)
       --rpc-timeout duration          timeout for a single RPC call (default 30s)
       --rpc-url stringArray           Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org)
+      --rules string                  load dynamic event alert rules from a YAML file
       --serve-auth-token string       require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN)
       --serve-grpc string             serve gRPC PrismStream at this listen address
       --serve-sse string              broadcast SSE at this listen address (/events); retains 1024 records for replay

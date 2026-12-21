@@ -11,6 +11,8 @@ Accepted by every command.
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -21,6 +23,7 @@ Accepted by every command.
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -66,6 +69,8 @@ prism abi <contract-id> [flags]
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--function` | string | — | show only this function and decode any --arg values against it |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -76,6 +81,7 @@ prism abi <contract-id> [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -129,6 +135,8 @@ prism abi diff <old> <new> [flags]
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit the diff as JSON |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
@@ -140,6 +148,7 @@ prism abi diff <old> <new> [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -178,6 +187,8 @@ prism abi encode <contract-id> <function> [flags]
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -188,6 +199,7 @@ prism abi encode <contract-id> <function> [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -231,6 +243,8 @@ prism abi inspect <contract-id> [flags]
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit the ABI inspection as JSON |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
@@ -242,6 +256,7 @@ prism abi inspect <contract-id> [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -352,6 +367,8 @@ prism aggregate [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--health-port` | int | — | serve /healthz, /readyz and /metrics on this port (0 disables the health server) |
 | `--heartbeat` | duration | — | print a line on stderr after this long waiting in silence (with --follow; 0 disables) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
@@ -404,6 +421,8 @@ prism aggregate [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -479,6 +498,8 @@ prism aggregate [flags]
 | `--topic` | stringArray | — | topic filter as comma-separated base64 ScVals, with "*" and "**" wildcards; repeatable, up to 5 |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
 | `--type` | stringSlice | — | event type to include: contract, system or diagnostic (default: all) |
+| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
+| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -537,6 +558,8 @@ prism audit [file|--] [flags]
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--file` | string | — | path to NDJSON file to audit (defaults to stdin) |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -547,6 +570,7 @@ prism audit [file|--] [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -601,6 +625,8 @@ prism audit-verify [file|--] [flags]
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--file` | string | — | path to the audit trail to verify (defaults to stdin) |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -613,6 +639,7 @@ prism audit-verify [file|--] [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -682,6 +709,8 @@ prism benchmark [flags]
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--duration` | duration | `30s` | run the benchmark for this long |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--max-backups` | int | `5` | keep at most this many rotated --sink-file-rotate archives, oldest deleted first (0 keeps all) |
 | `--max-size-mb` | int64 | `100` | rotate --sink-file-rotate before the active file exceeds this many megabytes (0 disables size rotation) |
@@ -704,6 +733,7 @@ prism benchmark [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -806,6 +836,8 @@ prism completion [bash|zsh|fish|powershell]
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -816,6 +848,7 @@ prism completion [bash|zsh|fish|powershell]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -919,6 +952,8 @@ prism contracts [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--health-port` | int | — | serve /healthz, /readyz and /metrics on this port (0 disables the health server) |
 | `--heartbeat` | duration | — | print a line on stderr after this long waiting in silence (with --follow; 0 disables) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
@@ -971,6 +1006,8 @@ prism contracts [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -1049,6 +1086,8 @@ prism contracts [flags]
 | `--ttl-warning-persistent-ledgers` | string | — | remaining TTL threshold for persistent entries; overrides --ttl-warning-ledgers (0 disables) |
 | `--ttl-warning-temporary` | string | — | alias for --ttl-warning-temporary-ledgers |
 | `--ttl-warning-temporary-ledgers` | string | — | remaining TTL threshold for temporary entries; overrides --ttl-warning-ledgers (0 disables) |
+| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
+| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--watch` | stringSlice | — | contract ID to watch; repeatable |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
@@ -1168,6 +1207,8 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--health-port` | int | — | serve /healthz, /readyz and /metrics on this port (0 disables the health server) |
 | `--heartbeat` | duration | — | print a line on stderr after this long waiting in silence (with --follow; 0 disables) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
@@ -1220,6 +1261,8 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -1293,6 +1336,8 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
 | `--tls-key` | string | — | path to TLS private key file (PEM) |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
+| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
+| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -1378,6 +1423,8 @@ prism dlq replay <file|dir> [flags]
 | `--dlq-file` | string | — | path to the DLQ NDJSON file |
 | `--dry-run` | bool | — | print what would be sent without emitting |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--max-backups` | int | `5` | keep at most this many rotated --sink-file-rotate archives, oldest deleted first (0 keeps all) |
@@ -1401,6 +1448,7 @@ prism dlq replay <file|dir> [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -1490,6 +1538,8 @@ prism doctor [flags]
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (host:port) to test connectivity |
 | `--kafka-topic` | string | — | Kafka topic for sink connectivity |
@@ -1504,6 +1554,7 @@ prism doctor [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -1646,6 +1697,8 @@ prism events [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--health-port` | int | — | serve /healthz, /readyz and /metrics on this port (0 disables the health server) |
 | `--heartbeat` | duration | — | print a line on stderr after this long waiting in silence (with --follow; 0 disables) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--include-fee-events` | bool | — | include CAP-67 transaction-level fee events (off by default) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
@@ -1699,6 +1752,8 @@ prism events [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--sample-rate` | float64 | — | fraction of matching events to emit deterministically (0.0 to 1.0; 0 disables) |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
@@ -1778,6 +1833,8 @@ prism events [flags]
 | `--topic-regex` | stringArray | — | client-side topic rule as segment-index:regexp; repeatable and all rules must match |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
 | `--type` | stringSlice | — | event type to include: contract, system or diagnostic (default: all) |
+| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
+| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--watchlist` | string | — | read contract IDs from this file (one per line, # comments allowed) and hot-reload it while streaming; lifts the 5-contract limit |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
@@ -1908,6 +1965,8 @@ prism fee-stats [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--health-port` | int | — | serve /healthz, /readyz and /metrics on this port (0 disables the health server) |
 | `--heartbeat` | duration | — | print a line on stderr after this long waiting in silence (with --follow; 0 disables) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
@@ -1959,6 +2018,8 @@ prism fee-stats [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -2032,6 +2093,8 @@ prism fee-stats [flags]
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
 | `--tls-key` | string | — | path to TLS private key file (PEM) |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
+| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
+| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -2072,6 +2135,8 @@ prism gendocs [man|markdown]
 | `--dir` | string | `docs` | directory to write generated documentation into |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -2082,6 +2147,7 @@ prism gendocs [man|markdown]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -2130,6 +2196,8 @@ prism generate-types --contract CDLZF... --out ./events_gen.go [flags]
 | `--contract` | string | — | contract ID to generate types for (required) |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -2141,6 +2209,7 @@ prism generate-types --contract CDLZF... --out ./events_gen.go [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -2183,6 +2252,8 @@ prism health [flags]
 | `--follow` | bool | — | keep checking on an interval instead of exiting after one probe |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--health-timeout` | duration | `5s` | timeout for a single getHealth request |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--interval` | duration | `30s` | how long to wait between checks with --follow |
 | `--json` | bool | — | emit one JSON object per check, one per line |
@@ -2196,6 +2267,7 @@ prism health [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -2309,6 +2381,8 @@ prism ledgers [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--health-port` | int | — | serve /healthz, /readyz and /metrics on this port (0 disables the health server) |
 | `--heartbeat` | duration | — | print a line on stderr after this long waiting in silence (with --follow; 0 disables) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
@@ -2360,6 +2434,8 @@ prism ledgers [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -2433,6 +2509,8 @@ prism ledgers [flags]
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
 | `--tls-key` | string | — | path to TLS private key file (PEM) |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
+| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
+| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -2534,6 +2612,8 @@ prism operations [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--health-port` | int | — | serve /healthz, /readyz and /metrics on this port (0 disables the health server) |
 | `--heartbeat` | duration | — | print a line on stderr after this long waiting in silence (with --follow; 0 disables) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--horizon-url` | string | — | Horizon base URL for --source horizon (default $PRISM_HORIZON_URL or https://horizon.stellar.org) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
@@ -2586,6 +2666,8 @@ prism operations [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -2662,6 +2744,8 @@ prism operations [flags]
 | `--tls-key` | string | — | path to TLS private key file (PEM) |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
 | `--type` | stringSlice | — | operation type to include, such as payment or invoke_host_function |
+| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
+| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -2726,6 +2810,8 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--end-ledger` | uint32 | — | end ledger sequence (inclusive) |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--max-backups` | int | `5` | keep at most this many rotated --sink-file-rotate archives, oldest deleted first (0 keeps all) |
@@ -2748,6 +2834,7 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -2846,6 +2933,8 @@ prism rewind [flags]
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -2856,6 +2945,7 @@ prism rewind [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -2959,6 +3049,8 @@ prism serve [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--health-port` | int | — | serve /healthz, /readyz and /metrics on this port (0 disables the health server) |
 | `--heartbeat` | duration | — | print a line on stderr after this long waiting in silence (with --follow; 0 disables) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--include-fee-events` | bool | — | include CAP-67 transaction-level fee events (off by default) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
@@ -3013,6 +3105,8 @@ prism serve [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--sample-rate` | float64 | — | fraction of matching events to emit deterministically (0.0 to 1.0; 0 disables) |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
@@ -3092,6 +3186,8 @@ prism serve [flags]
 | `--topic-regex` | stringArray | — | client-side topic rule as segment-index:regexp; repeatable and all rules must match |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
 | `--type` | stringSlice | — | event type to include: contract, system or diagnostic (default: all) |
+| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
+| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--watchlist` | string | — | read contract IDs from this file (one per line, # comments allowed) and hot-reload it while streaming; lifts the 5-contract limit |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
@@ -3192,6 +3288,8 @@ prism simulate [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--health-port` | int | — | serve /healthz, /readyz and /metrics on this port (0 disables the health server) |
 | `--heartbeat` | duration | — | print a line on stderr after this long waiting in silence (with --follow; 0 disables) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
@@ -3243,6 +3341,8 @@ prism simulate [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -3317,6 +3417,8 @@ prism simulate [flags]
 | `--tls-key` | string | — | path to TLS private key file (PEM) |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
 | `--tx-envelope` | string | — | base64 TransactionEnvelope to simulate |
+| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
+| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -3431,6 +3533,8 @@ prism storage [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--health-port` | int | — | serve /healthz, /readyz and /metrics on this port (0 disables the health server) |
 | `--heartbeat` | duration | — | print a line on stderr after this long waiting in silence (with --follow; 0 disables) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
@@ -3483,6 +3587,8 @@ prism storage [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -3562,6 +3668,8 @@ prism storage [flags]
 | `--ttl-warning-persistent-ledgers` | string | — | remaining TTL threshold for persistent entries; overrides --ttl-warning-ledgers (0 disables) |
 | `--ttl-warning-temporary` | string | — | alias for --ttl-warning-temporary-ledgers |
 | `--ttl-warning-temporary-ledgers` | string | — | remaining TTL threshold for temporary entries; overrides --ttl-warning-ledgers (0 disables) |
+| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
+| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -3666,6 +3774,8 @@ prism trades [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--health-port` | int | — | serve /healthz, /readyz and /metrics on this port (0 disables the health server) |
 | `--heartbeat` | duration | — | print a line on stderr after this long waiting in silence (with --follow; 0 disables) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
@@ -3718,6 +3828,8 @@ prism trades [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -3791,6 +3903,8 @@ prism trades [flags]
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
 | `--tls-key` | string | — | path to TLS private key file (PEM) |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
+| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
+| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -3912,6 +4026,8 @@ prism transactions [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--health-port` | int | — | serve /healthz, /readyz and /metrics on this port (0 disables the health server) |
 | `--heartbeat` | duration | — | print a line on stderr after this long waiting in silence (with --follow; 0 disables) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
@@ -3964,6 +4080,8 @@ prism transactions [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -4039,6 +4157,8 @@ prism transactions [flags]
 | `--tls-key` | string | — | path to TLS private key file (PEM) |
 | `--trapped` | bool | — | only emit Soroban transactions whose contract execution trapped or panicked |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
+| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
+| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -4089,6 +4209,8 @@ prism tx <hash> [flags]
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--fail-on-error` | bool | — | exit with a non-zero status when the transaction failed |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit the summary as JSON |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
@@ -4100,6 +4222,7 @@ prism tx <hash> [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -4135,6 +4258,8 @@ prism version [flags]
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | print build metadata as JSON |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
@@ -4146,6 +4271,7 @@ prism version [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -4250,6 +4376,8 @@ prism wasm [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--health-port` | int | — | serve /healthz, /readyz and /metrics on this port (0 disables the health server) |
 | `--heartbeat` | duration | — | print a line on stderr after this long waiting in silence (with --follow; 0 disables) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--include-failed` | bool | — | include uploads and creations from failed transactions |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
@@ -4303,6 +4431,8 @@ prism wasm [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -4376,6 +4506,8 @@ prism wasm [flags]
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
 | `--tls-key` | string | — | path to TLS private key file (PEM) |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
+| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
+| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -4427,6 +4559,8 @@ prism wasm disasm <contract-id> [flags]
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -4437,6 +4571,7 @@ prism wasm disasm <contract-id> [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
@@ -4474,6 +4609,8 @@ prism wasm dump <contract-id> [flags]
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -4485,6 +4622,7 @@ prism wasm dump <contract-id> [flags]
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
