@@ -4,25 +4,167 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
+
+	"github.com/stellar/go-stellar-sdk/xdr"
 
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
 )
 
-// SSE broadcasts NDJSON records at /events. Replay retains the latest 1024
-// records in memory; an unknown/expired Last-Event-ID receives HTTP 409. Replay
-// does not survive process restarts. Slow clients are disconnected and may replay.
-type SSE struct {
-	hub          *broadcastHub
-	pingInterval time.Duration
+// sseFilter narrows a browser's /events feed to the requested contracts and
+// topics. Multiple values are ORed within a category and ANDed across them.
+type sseFilter struct {
+	contracts map[string]struct{}
+	topics    []string
+	patterns  *stream.TopicPatternMatcher
 }
 
-// NewSSE constructs an SSE sink with bounded replay and 15-second keepalives.
-func NewSSE() *SSE { return &SSE{hub: newBroadcastHub(1024), pingInterval: 15 * time.Second} }
+func newSSEFilter(query url.Values) *sseFilter {
+	contracts := splitFilterValues(query["contract"])
+	topics := splitFilterValues(query["topic"])
+	if len(contracts) == 0 && len(topics) == 0 {
+		return nil
+	}
+	f := &sseFilter{topics: topics}
+	if len(contracts) > 0 {
+		f.contracts = make(map[string]struct{}, len(contracts))
+		for _, id := range contracts {
+			f.contracts[id] = struct{}{}
+		}
+	}
+	if len(topics) > 0 {
+		patterns := make([]string, 0, len(topics))
+		for _, topic := range topics {
+			if _, err := stream.CompileTopicPattern(topic); err == nil {
+				patterns = append(patterns, topic)
+			}
+		}
+		if len(patterns) > 0 {
+			if matcher, err := stream.CompileTopicPatternMatcher(patterns); err == nil {
+				f.patterns = matcher
+			}
+		}
+	}
+	return f
+}
+
+func splitFilterValues(values []string) []string {
+	var out []string
+	seen := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		for _, part := range strings.Split(value, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			if _, ok := seen[part]; ok {
+				continue
+			}
+			seen[part] = struct{}{}
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+func (f *sseFilter) match(r stream.Record) bool {
+	if f == nil {
+		return true
+	}
+	if r.Event == nil {
+		return false
+	}
+	if f.contracts != nil {
+		if _, ok := f.contracts[r.Event.ContractID]; !ok {
+			return false
+		}
+	}
+	if len(f.topics) == 0 {
+		return true
+	}
+	if f.patterns != nil && f.patterns.MatchesXDR(r.Event.TopicXDR) {
+		return true
+	}
+	for _, segment := range r.Event.TopicXDR {
+		for _, topic := range f.topics {
+			if segment == topic || topicSegmentMatches(segment, topic) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func topicSegmentMatches(segment, topic string) bool {
+	var val xdr.ScVal
+	if err := xdr.SafeUnmarshalBase64(segment, &val); err != nil {
+		return false
+	}
+	switch val.Type {
+	case xdr.ScValTypeScvSymbol:
+		return val.Sym != nil && string(*val.Sym) == topic
+	case xdr.ScValTypeScvString:
+		return val.Str != nil && string(*val.Str) == topic
+	default:
+		return false
+	}
+}
+
+// SseServerSink broadcasts NDJSON records at /events. Replay retains the latest
+// 1024 records in memory; an unknown/expired Last-Event-ID receives HTTP 409.
+// Replay does not survive process restarts. Slow clients are disconnected and
+// may replay.
+//
+// Clients may narrow the feed with query filters:
+//
+//	GET /events?contract=C...&contract=C...&topic=transfer
+//
+// Multiple contract or topic values are ORed within their category and ANDed
+// across categories. A topic matches either a raw base64 XDR segment or the
+// decoded topic text, so a browser can ask for ?topic=transfer directly.
+//
+// See docs/tutorials/web_streaming_sse_websocket.md for browser examples and
+// the supported filtering and resume behavior.
+type SseServerSink struct {
+	hub          *broadcastHub
+	pingInterval time.Duration
+	authToken    string
+	onAuthReject func()
+}
+
+// SSE is kept as an alias for the original exported name.
+type SSE = SseServerSink
+
+// NewSseServerSink constructs an SSE sink with bounded replay and 15-second
+// keepalives.
+func NewSseServerSink() *SseServerSink {
+	return &SseServerSink{hub: newBroadcastHub(1024), pingInterval: 15 * time.Second}
+}
+
+// NewSSE is kept for callers of the original constructor.
+func NewSSE() *SSE { return NewSseServerSink() }
+
+// SetPingInterval overrides the heartbeat interval. A non-positive duration
+// restores the 15-second default.
+func (s *SseServerSink) SetPingInterval(d time.Duration) {
+	if d <= 0 {
+		d = 15 * time.Second
+	}
+	s.pingInterval = d
+}
+
+// SetAuth requires Authorization: Bearer <token> on every request. An empty
+// token disables authentication. onReject, when set, is called for each
+// rejected request so the caller can count it in metrics.
+func (s *SseServerSink) SetAuth(token string, onReject func()) {
+	s.authToken = token
+	s.onAuthReject = onReject
+}
 
 // Emit implements stream.Sink.
-func (s *SSE) Emit(r stream.Record) error {
+func (s *SseServerSink) Emit(r stream.Record) error {
 	if strings.ContainsAny(r.ID, "\r\n\x00") || r.ID == "" {
 		return fmt.Errorf("sse: invalid event ID")
 	}
@@ -30,13 +172,13 @@ func (s *SSE) Emit(r stream.Record) error {
 }
 
 // Flush implements stream.Sink; records are queued immediately.
-func (s *SSE) Flush() error { return nil }
+func (s *SseServerSink) Flush() error { return nil }
 
 // Close disconnects clients and rejects future writes.
-func (s *SSE) Close() error { return s.hub.close() }
+func (s *SseServerSink) Close() error { return s.hub.close() }
 
 // ServeHTTP implements http.Handler.
-func (s *SSE) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (s *SseServerSink) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/events" {
 		http.NotFound(w, r)
 		return
@@ -46,11 +188,20 @@ func (s *SSE) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if !authorizedHTTP(r, s.authToken) {
+		rejectHTTP(w, s.onAuthReject)
+		return
+	}
 	if _, ok := w.(http.Flusher); !ok {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 		return
 	}
-	c, err := s.hub.subscribe(r.Header.Get("Last-Event-ID"), nil)
+	filter := newSSEFilter(r.URL.Query())
+	var match func(stream.Record) bool
+	if filter != nil {
+		match = filter.match
+	}
+	c, err := s.hub.subscribe(r.Header.Get("Last-Event-ID"), match)
 	if err != nil {
 		code := http.StatusServiceUnavailable
 		if errors.Is(err, errReplayExpired) {

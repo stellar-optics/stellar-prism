@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/stellar/go-stellar-sdk/xdr"
 
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
 )
@@ -57,6 +60,9 @@ type ClickHouseConfig struct {
 	FlushInterval time.Duration
 	// FlushTimeout bounds a single insert operation.
 	FlushTimeout time.Duration
+	// OnDrop observes a record whose kind has no table in this sink. It is
+	// optional; the sink logs and counts every dropped record either way.
+	OnDrop func(stream.Kind)
 }
 
 func (c ClickHouseConfig) withDefaults() ClickHouseConfig {
@@ -97,10 +103,13 @@ type ClickHouseSink struct {
 	mu         sync.Mutex
 	eventsBuf  [][]any
 	txBuf      [][]any
+	ledgerBuf  [][]any
+	opBuf      [][]any
 	closed     bool
 	pendingErr error
 	written    int64
 	flushes    int
+	dropped    int64
 
 	stop      chan struct{}
 	done      chan struct{}
@@ -153,37 +162,106 @@ func newClickHouseWithClient(ctx context.Context, client ClickHouseClient, cfg C
 	return s, nil
 }
 
-// ensureClickHouseSchema automatically creates the required tables:
-// stellar_events: timestamp, ledger, contract_id, topics, data.
-// stellar_transactions: timestamp, ledger, tx_hash, status, fee, ops_count.
+// ensureClickHouseSchema automatically creates the tables the sink stores:
+// stellar_events, stellar_transactions, stellar_ledgers and stellar_operations.
 func ensureClickHouseSchema(ctx context.Context, client ClickHouseClient, db string) error {
-	createEventsSQL := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s.stellar_events (
+	stmts := []struct {
+		name string
+		sql  string
+	}{
+		{"stellar_events", `CREATE TABLE IF NOT EXISTS %s.stellar_events (
+	id String,
 	timestamp DateTime64(3, 'UTC'),
 	ledger UInt32,
 	contract_id String,
+	tx_hash String,
+	op_index UInt32,
+	event_index UInt32,
 	topics Array(String),
 	data String
 ) ENGINE = ReplacingMergeTree()
-ORDER BY (ledger, contract_id, timestamp)`, db)
-
-	if err := client.Exec(ctx, createEventsSQL); err != nil {
-		return fmt.Errorf("creating stellar_events table: %w", err)
-	}
-
-	createTxSQL := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s.stellar_transactions (
+ORDER BY (ledger, contract_id, timestamp)`},
+		{"stellar_transactions", `CREATE TABLE IF NOT EXISTS %s.stellar_transactions (
 	timestamp DateTime64(3, 'UTC'),
 	ledger UInt32,
 	tx_hash String,
 	status String,
+	successful UInt8,
 	fee UInt64,
-	ops_count UInt32
+	ops_count UInt32,
+	fee_bump UInt8,
+	source_account String
 ) ENGINE = MergeTree()
-ORDER BY (ledger, tx_hash, timestamp)`, db)
-
-	if err := client.Exec(ctx, createTxSQL); err != nil {
-		return fmt.Errorf("creating stellar_transactions table: %w", err)
+ORDER BY (ledger, tx_hash, timestamp)`},
+		{"stellar_ledgers", `CREATE TABLE IF NOT EXISTS %s.stellar_ledgers (
+	timestamp DateTime64(3, 'UTC'),
+	ledger UInt32,
+	hash String,
+	header_xdr String
+) ENGINE = ReplacingMergeTree()
+ORDER BY (ledger, timestamp)`},
+		{"stellar_operations", `CREATE TABLE IF NOT EXISTS %s.stellar_operations (
+	timestamp DateTime64(3, 'UTC'),
+	ledger UInt32,
+	tx_hash String,
+	op_index UInt32,
+	type String,
+	source_account String,
+	result_code String,
+	parameters_xdr String,
+	result_xdr String
+) ENGINE = MergeTree()
+ORDER BY (ledger, tx_hash, op_index, timestamp)`},
+	}
+	for _, stmt := range stmts {
+		if err := client.Exec(ctx, fmt.Sprintf(stmt.sql, db)); err != nil {
+			return fmt.Errorf("creating %s table: %w", stmt.name, err)
+		}
 	}
 	return nil
+}
+
+// transactionMetrics decodes the envelope and result so the stored row carries
+// the actual charged fee and operation count. A fee-bump transaction records
+// the inner transaction's operations and source account; fee_bump marks the
+// wrapper separately.
+func transactionMetrics(tx *stream.Transaction) (fee uint64, opsCount uint32, feeBump, successful uint8, sourceAccount string) {
+	if tx.Successful {
+		successful = 1
+	}
+	if tx.ResultXDR != "" {
+		var result xdr.TransactionResult
+		if err := xdr.SafeUnmarshalBase64(tx.ResultXDR, &result); err == nil && result.FeeCharged > 0 {
+			fee = uint64(result.FeeCharged)
+		}
+	}
+	if tx.EnvelopeXDR == "" {
+		return fee, opsCount, feeBump, successful, sourceAccount
+	}
+	var env xdr.TransactionEnvelope
+	if err := xdr.SafeUnmarshalBase64(tx.EnvelopeXDR, &env); err != nil {
+		return fee, opsCount, feeBump, successful, sourceAccount
+	}
+	switch env.Type {
+	case xdr.EnvelopeTypeEnvelopeTypeTx:
+		if env.V1 != nil {
+			opsCount = uint32(len(env.V1.Tx.Operations))
+			sourceAccount = env.V1.Tx.SourceAccount.ToAccountId().Address()
+		}
+	case xdr.EnvelopeTypeEnvelopeTypeTxV0:
+		if env.V0 != nil {
+			opsCount = uint32(len(env.V0.Tx.Operations))
+			sourceAccount = env.SourceAccount().ToAccountId().Address()
+		}
+	case xdr.EnvelopeTypeEnvelopeTypeTxFeeBump:
+		feeBump = 1
+		if env.FeeBump != nil && env.FeeBump.Tx.InnerTx.V1 != nil {
+			inner := env.FeeBump.Tx.InnerTx.V1.Tx
+			opsCount = uint32(len(inner.Operations))
+			sourceAccount = inner.SourceAccount.ToAccountId().Address()
+		}
+	}
+	return fee, opsCount, feeBump, successful, sourceAccount
 }
 
 // Emit stages a record for bulk insert.
@@ -213,9 +291,13 @@ func (s *ClickHouseSink) Emit(r stream.Record) error {
 				topics = []string{}
 			}
 			row := []any{
+				r.ID,
 				recordTime.UTC(),
 				r.Sequence,
 				r.Event.ContractID,
+				r.Event.TxHash,
+				r.Event.OpIndex,
+				r.Event.EventIndex,
 				topics,
 				r.Event.ValueXDR,
 			}
@@ -227,23 +309,56 @@ func (s *ClickHouseSink) Emit(r stream.Record) error {
 			if !r.Transaction.Successful {
 				status = "FAILED"
 			}
-			opsCount := uint32(1)
-			fee := uint64(0)
+			fee, opsCount, feeBump, successful, sourceAccount := transactionMetrics(r.Transaction)
 			row := []any{
 				recordTime.UTC(),
 				r.Sequence,
 				r.Transaction.Hash,
 				status,
+				successful,
 				fee,
 				opsCount,
+				feeBump,
+				sourceAccount,
 			}
 			s.txBuf = append(s.txBuf, row)
 		}
+	case stream.KindLedger:
+		if r.Close != nil {
+			s.ledgerBuf = append(s.ledgerBuf, []any{
+				recordTime.UTC(),
+				r.Sequence,
+				r.Close.Hash,
+				r.Close.HeaderXDR,
+			})
+		}
+	case stream.KindOperation:
+		if r.Operation != nil {
+			txHash := r.Operation.TransactionHash
+			if txHash == "" && r.Transaction != nil {
+				txHash = r.Transaction.Hash
+			}
+			s.opBuf = append(s.opBuf, []any{
+				recordTime.UTC(),
+				r.Sequence,
+				txHash,
+				r.Operation.Index,
+				r.Operation.Type,
+				r.Operation.SourceAccount,
+				r.Operation.ResultCode,
+				r.Operation.ParametersXDR,
+				r.Operation.ResultXDR,
+			})
+		}
 	default:
-		// Other kinds can be recorded as transactions or events if applicable
+		s.dropped++
+		log.Printf("clickhouse: dropping unsupported record kind %q (record %s)", r.Kind, r.ID)
+		if s.cfg.OnDrop != nil {
+			s.cfg.OnDrop(r.Kind)
+		}
 	}
 
-	if len(s.eventsBuf)+len(s.txBuf) >= s.cfg.BatchSize {
+	if len(s.eventsBuf)+len(s.txBuf)+len(s.ledgerBuf)+len(s.opBuf) >= s.cfg.BatchSize {
 		return s.flushLocked(context.Background())
 	}
 	return nil
@@ -294,6 +409,13 @@ func (s *ClickHouseSink) Flushes() int {
 	return s.flushes
 }
 
+// Dropped returns how many records of unsupported kinds were discarded.
+func (s *ClickHouseSink) Dropped() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.dropped
+}
+
 func (s *ClickHouseSink) run() {
 	defer close(s.done)
 
@@ -315,7 +437,7 @@ func (s *ClickHouseSink) run() {
 }
 
 func (s *ClickHouseSink) flushLocked(ctx context.Context) error {
-	if len(s.eventsBuf) == 0 && len(s.txBuf) == 0 {
+	if len(s.eventsBuf) == 0 && len(s.txBuf) == 0 && len(s.ledgerBuf) == 0 && len(s.opBuf) == 0 {
 		return nil
 	}
 
@@ -325,27 +447,22 @@ func (s *ClickHouseSink) flushLocked(ctx context.Context) error {
 	var errs []error
 	var inserted int64
 
-	if len(s.eventsBuf) > 0 {
-		cols := []string{"timestamp", "ledger", "contract_id", "topics", "data"}
-		table := fmt.Sprintf("%s.stellar_events", s.cfg.Database)
-		if err := s.client.Insert(ctx, table, cols, s.eventsBuf); err != nil {
-			errs = append(errs, fmt.Errorf("bulk insert stellar_events (%d rows): %w", len(s.eventsBuf), err))
-		} else {
-			inserted += int64(len(s.eventsBuf))
-			s.eventsBuf = nil
+	flush := func(name string, cols []string, buf *[][]any) {
+		if len(*buf) == 0 {
+			return
 		}
-	}
-
-	if len(s.txBuf) > 0 {
-		cols := []string{"timestamp", "ledger", "tx_hash", "status", "fee", "ops_count"}
-		table := fmt.Sprintf("%s.stellar_transactions", s.cfg.Database)
-		if err := s.client.Insert(ctx, table, cols, s.txBuf); err != nil {
-			errs = append(errs, fmt.Errorf("bulk insert stellar_transactions (%d rows): %w", len(s.txBuf), err))
-		} else {
-			inserted += int64(len(s.txBuf))
-			s.txBuf = nil
+		table := fmt.Sprintf("%s.%s", s.cfg.Database, name)
+		if err := s.client.Insert(ctx, table, cols, *buf); err != nil {
+			errs = append(errs, fmt.Errorf("bulk insert %s (%d rows): %w", name, len(*buf), err))
+			return
 		}
+		inserted += int64(len(*buf))
+		*buf = nil
 	}
+	flush("stellar_events", []string{"id", "timestamp", "ledger", "contract_id", "tx_hash", "op_index", "event_index", "topics", "data"}, &s.eventsBuf)
+	flush("stellar_transactions", []string{"timestamp", "ledger", "tx_hash", "status", "successful", "fee", "ops_count", "fee_bump", "source_account"}, &s.txBuf)
+	flush("stellar_ledgers", []string{"timestamp", "ledger", "hash", "header_xdr"}, &s.ledgerBuf)
+	flush("stellar_operations", []string{"timestamp", "ledger", "tx_hash", "op_index", "type", "source_account", "result_code", "parameters_xdr", "result_xdr"}, &s.opBuf)
 
 	s.written += inserted
 	if inserted > 0 {

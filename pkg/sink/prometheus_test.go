@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stellar-optics/stellar-prism/pkg/rpc"
 	"github.com/stellar-optics/stellar-prism/pkg/sink"
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
 )
@@ -255,5 +256,87 @@ func TestPrometheusValidation(t *testing.T) {
 	}
 	if err := p.Close(); err != nil {
 		t.Errorf("Close() error = %v", err)
+	}
+}
+
+func TestPrometheusOperationalMetricFamilies(t *testing.T) {
+	t.Parallel()
+
+	p, err := sink.NewPrometheus(sink.PrometheusOptions{})
+	if err != nil {
+		t.Fatalf("NewPrometheus() error = %v", err)
+	}
+
+	if err := p.Emit(eventRecord()); err != nil {
+		t.Fatalf("Emit() error = %v", err)
+	}
+	if err := p.EmitBatch([]stream.Record{ledgerRecord()}); err != nil {
+		t.Fatalf("EmitBatch() error = %v", err)
+	}
+	p.SetLedgerLag(7)
+	p.ObserveRPCLatency(150 * time.Millisecond)
+	p.SetQueueDepth(3)
+
+	body := gatherMetrics(t, p)
+	for _, want := range []string{
+		"prism_events_processed_total 2",
+		"prism_ledger_lag_ledgers 7",
+		`prism_rpc_latency_seconds_bucket{le="0.1"} 0`,
+		`prism_rpc_latency_seconds_bucket{le="0.25"} 1`,
+		`prism_rpc_latency_seconds_bucket{le="+Inf"} 1`,
+		"prism_rpc_latency_seconds_sum 0.15",
+		"prism_rpc_latency_seconds_count 1",
+		"prism_queue_depth 3",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("metrics body does not contain %q:\n%s", want, body)
+		}
+	}
+
+	// Gauges clamp at zero rather than exporting an impossible negative lag
+	// or queue depth.
+	p.SetLedgerLag(-4)
+	p.SetQueueDepth(-1)
+	body = gatherMetrics(t, p)
+	for _, want := range []string{"prism_ledger_lag_ledgers 0", "prism_queue_depth 0"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("metrics body does not contain %q:\n%s", want, body)
+		}
+	}
+
+	p.SetRPCInfo("22.1.0", "v22.0.0", 22)
+	body = gatherMetrics(t, p)
+	wantRPCInfo := `prism_rpc_info{rpc_version="22.1.0",captive_core_version="v22.0.0",protocol_version="22"} 1`
+	if !strings.Contains(body, wantRPCInfo) {
+		t.Errorf("metrics body does not contain %q:\n%s", wantRPCInfo, body)
+	}
+}
+
+func TestPrometheusRPCEndpointMetrics(t *testing.T) {
+	t.Parallel()
+
+	p, err := sink.NewPrometheus(sink.PrometheusOptions{})
+	if err != nil {
+		t.Fatalf("NewPrometheus() error = %v", err)
+	}
+
+	p.SetRPCEndpoints([]rpc.EndpointStatus{
+		{URL: "https://rpc-a.example", State: rpc.EndpointStateHealthy, Healthy: true, LatestLedger: 500, Lag: 0},
+		{URL: "https://rpc-b.example", State: rpc.EndpointStateLagging, Healthy: false, LatestLedger: 470, Lag: 30},
+	})
+
+	body := gatherMetrics(t, p)
+	for _, want := range []string{
+		`prism_rpc_endpoint_latest_ledger{endpoint="https://rpc-a.example"} 500`,
+		`prism_rpc_endpoint_latest_ledger{endpoint="https://rpc-b.example"} 470`,
+		`prism_rpc_endpoint_lag_ledgers{endpoint="https://rpc-a.example"} 0`,
+		`prism_rpc_endpoint_lag_ledgers{endpoint="https://rpc-b.example"} 30`,
+		`prism_rpc_endpoint_state{endpoint="https://rpc-a.example",state="healthy"} 1`,
+		`prism_rpc_endpoint_state{endpoint="https://rpc-b.example",state="lagging"} 1`,
+		`prism_rpc_endpoint_state{endpoint="https://rpc-b.example",state="healthy"} 0`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("metrics body does not contain %q:\n%s", want, body)
+		}
 	}
 }

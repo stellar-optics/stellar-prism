@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/stellar/go-stellar-sdk/xdr"
 
+	"github.com/stellar-optics/stellar-prism/pkg/sink"
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
 )
 
@@ -615,14 +617,8 @@ func TestRulesEngineYAMLAndWebhookDispatch(t *testing.T) {
 	defer server.Close()
 
 	path := filepath.Join(t.TempDir(), "rules.yaml")
-	yaml := fmt.Sprintf(`rules:
-  - name: large-transfer
-    condition: value.amount > 100000
-    action:
-      type: webhook
-      url: %s
-`, server.URL)
-	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
+	yamlContent := fmt.Sprintf("rules:\n  - name: large-transfer\n    condition: value.amount > 100000\n    action:\n      type: webhook\n      url: %s\n", server.URL)
+	if err := os.WriteFile(path, []byte(yamlContent), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	engine, err := LoadRulesEngine(path)
@@ -637,5 +633,86 @@ func TestRulesEngineYAMLAndWebhookDispatch(t *testing.T) {
 	case <-received:
 	case <-time.After(2 * time.Second):
 		t.Fatal("webhook was not dispatched")
+	}
+}
+
+type mockAlertSink struct {
+	dispatched []sink.AlertNotification
+}
+
+func (m *mockAlertSink) Dispatch(ctx context.Context, alert sink.AlertNotification) error {
+	m.dispatched = append(m.dispatched, alert)
+	return nil
+}
+
+func (m *mockAlertSink) DispatchAsync(alert sink.AlertNotification) bool {
+	m.dispatched = append(m.dispatched, alert)
+	return true
+}
+
+func (m *mockAlertSink) Close() error {
+	return nil
+}
+
+func TestRuleEngineAlertDispatch(t *testing.T) {
+	engine := NewRuleEngine()
+	mockSink := &mockAlertSink{}
+	engine.AddAlertSink(mockSink)
+
+	err := engine.AddAlertRule(AlertRule{
+		Name:        "HighSeqAlert",
+		Expression:  "ledger > 100",
+		Severity:    "critical",
+		Description: "Ledger sequence is high",
+	})
+	if err != nil {
+		t.Fatalf("AddAlertRule() error = %v", err)
+	}
+
+	recLow := stream.Record{
+		Kind:     stream.KindEvent,
+		Sequence: 50,
+		Event: &stream.Event{
+			TxHash:     "hash123",
+			ContractID: "contract456",
+		},
+	}
+	triggeredLow := engine.EvaluateAndAlert(context.Background(), recLow)
+	if len(triggeredLow) != 0 {
+		t.Errorf("expected 0 triggered alerts, got %d", len(triggeredLow))
+	}
+	if len(mockSink.dispatched) != 0 {
+		t.Errorf("expected 0 dispatched alerts, got %d", len(mockSink.dispatched))
+	}
+
+	recHigh := stream.Record{
+		Kind:     stream.KindEvent,
+		Sequence: 150,
+		Event: &stream.Event{
+			TxHash:     "hash123",
+			ContractID: "contract456",
+		},
+	}
+	triggeredHigh := engine.EvaluateAndAlert(context.Background(), recHigh)
+	if len(triggeredHigh) != 1 {
+		t.Fatalf("expected 1 triggered alert, got %d", len(triggeredHigh))
+	}
+	if len(mockSink.dispatched) != 1 {
+		t.Fatalf("expected 1 dispatched alert, got %d", len(mockSink.dispatched))
+	}
+
+	alert := mockSink.dispatched[0]
+	if alert.RuleName != "HighSeqAlert" {
+		t.Errorf("rule name = %q, want HighSeqAlert", alert.RuleName)
+	}
+	if alert.Severity != "critical" {
+		t.Errorf("severity = %q, want critical", alert.Severity)
+	}
+	if alert.TxHash != "hash123" {
+		t.Errorf("txHash = %q, want hash123", alert.TxHash)
+	}
+
+	if err := engine.Close(); err != nil {
+		t.Errorf("engine.Close() error = %v", err)
 	}
 }

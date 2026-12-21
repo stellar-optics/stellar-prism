@@ -135,7 +135,7 @@ Multiple --metric flags can be specified. Each window emits one aggregate record
 
 	sf.register(cmd, stream.DefaultPageLimit)
 	registerFlagCompletion(cmd, "type", "contract", "system", "diagnostic")
-	registerFlagCompletion(cmd, "gap-strategy", string(stream.GapFail), string(stream.GapResume))
+	registerFlagCompletion(cmd, "gap-strategy", string(stream.GapFail), string(stream.GapResume), string(stream.GapArchive))
 
 	return cmd
 }
@@ -313,6 +313,9 @@ func runAggregate(
 	}
 	dsn := sf.pgDSN
 	if dsn == "" {
+		dsn = sf.statePG
+	}
+	if dsn == "" {
 		dsn = os.Getenv(envPGDSN)
 	}
 	store, closeStore, err := openCursorStore(ctx, dsn)
@@ -355,7 +358,11 @@ func runAggregate(
 	// Wrap with aggregator
 	aggSrc := stream.NewAggregateSource(src, window, metrics)
 
-	tailer := stream.NewTailer(aggSrc, out, opts)
+	tailer, err := stream.NewTailer(aggSrc, out, opts)
+	if err != nil {
+		closeSink(out)
+		return err
+	}
 	summary := newRunStats(sf.stats)
 	summary.start()
 	runErr := tailer.Run(ctx)

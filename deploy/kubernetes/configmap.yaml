@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prism-config
+  labels:
+    app.kubernetes.io/name: prism
+data:
+  config.yaml: |
+    rpc-url: https://soroban-testnet.stellar.org
+    network: testnet
+    health-port: 8080
+    drain-timeout: 30s
+    ha-backend: kubernetes
+    ha-k8s-lease-name: prism-leader
+    ha-heartbeat: 5s
+    ha-ttl: 15s
+    ha-standby-poll: 1s

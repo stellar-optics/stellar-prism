@@ -148,6 +148,211 @@ func TestBroadcastSlowClientDisconnectAndReplay(t *testing.T) {
 		t.Fatal("client not cleaned up")
 	}
 }
+func readSSEFrameErr(r *bufio.Reader) (string, error) {
+	var b strings.Builder
+	for {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			return b.String(), err
+		}
+		b.WriteString(line)
+		if line == "\n" {
+			return b.String(), nil
+		}
+	}
+}
+
+func TestSSEConcurrentClientsFiltersBroadcastAndHeartbeat(t *testing.T) {
+	s := NewSseServerSink()
+	s.SetPingInterval(10 * time.Millisecond)
+	server := httptest.NewServer(s)
+	defer server.Close()
+	defer s.Close()
+
+	type client struct {
+		ids   chan string
+		pings chan struct{}
+	}
+	open := func(query string) (*client, context.CancelFunc) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/events?"+query, nil)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		resp, err := http.DefaultClient.Do(req) //nolint:bodyclose // closed by the test cleanup registered below
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			cancel()
+			_ = resp.Body.Close()
+			t.Fatalf("status = %d", resp.StatusCode)
+		}
+		c := &client{ids: make(chan string, 16), pings: make(chan struct{}, 16)}
+		go func() {
+			defer resp.Body.Close()
+			r := bufio.NewReader(resp.Body)
+			for {
+				frame, err := readSSEFrameErr(r)
+				if err != nil {
+					return
+				}
+				if strings.HasPrefix(frame, ": ping") {
+					select {
+					case c.pings <- struct{}{}:
+					default:
+					}
+					continue
+				}
+				for _, line := range strings.Split(frame, "\n") {
+					if strings.HasPrefix(line, "id: ") {
+						c.ids <- strings.TrimPrefix(line, "id: ")
+						break
+					}
+				}
+			}
+		}()
+		return c, cancel
+	}
+
+	contractOnly, cancelA := open("contract=CA")
+	defer cancelA()
+	combined, cancelB := open("contract=CA&topic=TA")
+	defer cancelB()
+	topicOnly, cancelC := open("topic=TA")
+	defer cancelC()
+
+	// Let all three handlers subscribe before broadcasting.
+	time.Sleep(50 * time.Millisecond)
+
+	for _, r := range []stream.Record{
+		broadcastRecord("1", "CA", "TA"),
+		broadcastRecord("2", "CA", "TB"),
+		broadcastRecord("3", "CB", "TA"),
+	} {
+		if err := s.Emit(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	collect := func(c *client) []string {
+		var got []string
+		timeout := time.After(500 * time.Millisecond)
+		for {
+			select {
+			case id := <-c.ids:
+				got = append(got, id)
+			case <-timeout:
+				return got
+			}
+		}
+	}
+
+	if got := collect(contractOnly); strings.Join(got, ",") != "1,2" {
+		t.Fatalf("contract filter = %v, want [1 2]", got)
+	}
+	if got := collect(combined); strings.Join(got, ",") != "1" {
+		t.Fatalf("combined filter = %v, want [1]", got)
+	}
+	if got := collect(topicOnly); strings.Join(got, ",") != "1,3" {
+		t.Fatalf("topic filter = %v, want [1 3]", got)
+	}
+
+	for name, c := range map[string]*client{"contract": contractOnly, "combined": combined, "topic": topicOnly} {
+		select {
+		case <-c.pings:
+		case <-time.After(500 * time.Millisecond):
+			t.Fatalf("%s client received no heartbeat", name)
+		}
+	}
+}
+
+func TestSSEFilteredReplay(t *testing.T) {
+	s := NewSseServerSink()
+	server := httptest.NewServer(s)
+	defer server.Close()
+	defer s.Close()
+	for _, r := range []stream.Record{
+		broadcastRecord("1", "CA", "TA"),
+		broadcastRecord("2", "CB", "TA"),
+		broadcastRecord("3", "CA", "TB"),
+	} {
+		if err := s.Emit(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/events?contract=CA", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Last-Event-ID", "1")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	r := bufio.NewReader(resp.Body)
+	if got := readSSEFrame(t, r); !strings.Contains(got, ": connected") {
+		t.Fatalf("first frame = %q", got)
+	}
+	if got := readSSEFrame(t, r); !strings.Contains(got, "id: 3\n") {
+		t.Fatalf("filtered replay = %q, want id 3", got)
+	}
+}
+
+func TestSSEAuthRequiresBearerToken(t *testing.T) {
+	s := NewSSE()
+	rejections := 0
+	s.SetAuth("s3cret", func() { rejections++ })
+	server := httptest.NewServer(s)
+	defer server.Close()
+	defer s.Close()
+
+	for _, auth := range []string{"", "Bearer wrong", "Basic s3cret"} {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/events", nil)
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		resp, err := http.DefaultClient.Do(req) //nolint:bodyclose // closed by the test cleanup registered below
+		if err != nil {
+			cancel()
+			t.Fatalf("request with Authorization %q: %v", auth, err)
+		}
+		_ = resp.Body.Close()
+		cancel()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("Authorization %q: status = %d, want 401", auth, resp.StatusCode)
+		}
+	}
+	if rejections != 3 {
+		t.Fatalf("rejections = %d, want 3", rejections)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/events", nil)
+	req.Header.Set("Authorization", "Bearer s3cret")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("valid token request: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("valid token status = %d, want 200", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+}
+
 func TestSSEDisconnectCleansRegistry(t *testing.T) {
 	s := NewSSE()
 	server := httptest.NewServer(s)

@@ -90,9 +90,12 @@ func TestTailDoesNotReportAPageTheSinkRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewEventSource() error = %v", err)
 	}
-	tailer := stream.NewTailer(src, sink, stream.Options{
+	tailer, newTailerErr := stream.NewTailer(src, sink, stream.Options{
 		OnPage: func(p stream.Page) { pages = append(pages, p) },
 	})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tailer.Run(context.Background()); err == nil {
 		t.Fatal("Run() error = nil, want the sink failure")
 	}
@@ -138,7 +141,10 @@ func TestTailChecksForAGapAfterResuming(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewEventSource() error = %v", err)
 	}
-	tailer := stream.NewTailer(src, &collector{}, opts)
+	tailer, newTailerErr := stream.NewTailer(src, &collector{}, opts)
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	err = tailer.Run(context.Background())
 
 	var gap *stream.GapError

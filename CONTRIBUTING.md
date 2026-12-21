@@ -24,10 +24,10 @@ it that way.
 ## Running the checks CI runs
 
 ```sh
-gofmt -l .                  # must print nothing
+gofmt -l .                                # must print nothing
 go vet ./...
 go test -race ./...
-golangci-lint run ./...
+go tool golangci-lint run ./...           # or simply `make lint`
 ```
 
 There is one deliberate exception to the offline rule: an end-to-end suite
@@ -43,11 +43,9 @@ For step-by-step instructions on running a standalone Quickstart container,
 deploying a sample contract, and tailing local events, see the
 [local Quickstart testing guide](docs/development/local_quickstart_testing.md).
 
-Install the linter if you need it:
-
-```sh
-go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
-```
+The linter is pinned by the `tool` directive in `go.mod`. You do not need to
+install `golangci-lint` separately: `go tool golangci-lint run ./...` (and
+`make lint`) downloads and runs the same pinned version locally and in CI.
 
 For coverage:
 
@@ -81,7 +79,9 @@ and tested Redis Streams sink, and how to wire a new sink into the CLI flags.
 
 `internal/fakerpc` is where new failure modes get simulated. If you can think
 of a way a real RPC misbehaves that prism does not yet survive, adding the
-scenario is a genuinely valuable contribution even without a fix.
+scenario is a genuinely valuable contribution even without a fix. The offline
+RPC golden corpus and its recapture steps are documented in
+[docs/development/rpc_corpus.md](docs/development/rpc_corpus.md).
 
 ## Project conventions
 
@@ -182,7 +182,7 @@ Before opening one:
 
 - [ ] `go build ./...` passes
 - [ ] `go test -race ./...` passes
-- [ ] `golangci-lint run ./...` reports no issues
+- [ ] `go tool golangci-lint run ./...` reports no issues
 - [ ] `gofmt -l .` prints nothing
 - [ ] New behaviour has tests, and no test touches the network
 - [ ] Public API changes carry doc comments
@@ -192,6 +192,22 @@ Include the linked issue, what changed and why, and **evidence it works** —
 actual command output, not a claim that you ran it.
 
 Please open an issue before starting anything large.
+
+## Branch protection
+
+The `main` branch is protected. Direct pushes are disabled; every change
+lands through a pull request that satisfies these required checks and review
+rules:
+
+- At least one approving review, with review from a code owner when a path in
+  `.github/CODEOWNERS` is touched.
+- Required status checks from the CI workflow: **Build and vet**, **Lint**,
+  **Test**, **Fuzz**, **CLI smoke test** and **Repository allowlist**.
+- The repository allowlist check must pass; it rejects new top-level
+  directories and non-Go source files outside the documented paths.
+- Branches must be up to date with `main`, and stale approvals are dismissed
+  when new commits are pushed.
+- Force pushes and branch deletion are disabled on `main`.
 
 ## Reporting bugs
 

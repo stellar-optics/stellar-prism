@@ -61,9 +61,10 @@ func (s *streamFlags) newKafkaSink() (*sink.Kafka, error) {
 	}
 
 	k, err := sink.NewKafka(sink.KafkaConfig{
-		Topic:       s.kafkaTopic,
-		PartitionBy: partitionBy,
-		Decode:      !s.raw,
+		Topic:          s.kafkaTopic,
+		PartitionBy:    partitionBy,
+		Decode:         !s.raw,
+		DisableHeaders: !s.kafkaHeaders,
 	}, producer)
 	if err != nil {
 		return nil, errors.Join(err, producer.Close())

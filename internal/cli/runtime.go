@@ -2,14 +2,17 @@ package cli
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	redisstate "github.com/stellar-optics/stellar-prism/pkg/state"
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
 )
 
@@ -80,7 +83,7 @@ func startHealthServer(ctx context.Context, sf *streamFlags, stderr io.Writer) (
 	}
 	monitor := stream.NewHealthMonitor(stream.HealthMonitorOptions{MaxLag: sf.maxLag})
 	server, err := stream.NewHealthServer(stream.HealthServerOptions{
-		Addr:    fmt.Sprintf(":%d", sf.healthPort),
+		Addr:    fmt.Sprintf("127.0.0.1:%d", sf.healthPort),
 		Monitor: monitor,
 	})
 	if err != nil {
@@ -89,21 +92,44 @@ func startHealthServer(ctx context.Context, sf *streamFlags, stderr io.Writer) (
 	if err := server.Start(ctx); err != nil {
 		return nil, nil, err
 	}
-	fmt.Fprintf(stderr, "prism: serving health probes on http://localhost:%d/healthz and /readyz\n",
+	fmt.Fprintf(stderr, "prism: serving health probes on http://127.0.0.1:%d/healthz and /readyz\n",
 		sf.healthPort)
 	return server, monitor, nil
 }
 
+type closableLeaseBackend struct {
+	stream.LeaseBackend
+	closeOnce sync.Once
+	closeFn   func() error
+	closeErr  error
+}
+
+func (c *closableLeaseBackend) Close() error {
+	c.closeOnce.Do(func() {
+		if c.closeFn != nil {
+			c.closeErr = c.closeFn()
+		}
+	})
+	return c.closeErr
+}
+
 // leaderElection starts the lease that makes an instance the leader.
 //
-// It returns nil when no lease file was configured, which every caller
-// reads as "there is no election and this instance always leads".
+// It returns nil when no HA backend or lease file was configured, which every
+// caller reads as "there is no election and this instance always leads".
 func leaderElection(ctx context.Context, sf *streamFlags, health *stream.HealthMonitor, stderr io.Writer) (*stream.LeaderElection, error) {
-	if sf.haLeaseFile == "" {
+	backendKind := sf.resolvedHABackend()
+	if backendKind == "" {
 		return nil, nil
 	}
-	election, err := stream.NewLeaderElection(stream.LeaderElectionOptions{
-		Path:        sf.haLeaseFile,
+
+	holder := sf.haHolder
+	if holder == "" {
+		holder = os.Getenv("POD_NAME")
+	}
+
+	opts := stream.LeaderElectionOptions{
+		Holder:      holder,
 		Heartbeat:   sf.haHeartbeat,
 		TTL:         sf.haTTL,
 		StandbyPoll: sf.haStandbyPoll,
@@ -120,11 +146,84 @@ func leaderElection(ctx context.Context, sf *streamFlags, health *stream.HealthM
 		OnError: func(err error) {
 			fmt.Fprintf(stderr, "prism: leader election: %v\n", err)
 		},
-	})
+	}
+
+	switch backendKind {
+	case "file":
+		opts.Path = sf.haLeaseFile
+	case "postgres":
+		dsn := sf.haPGDSN
+		if dsn == "" {
+			dsn = sf.pgDSN
+		}
+		if dsn == "" {
+			dsn = os.Getenv(envPGDSN)
+		}
+		db, err := sql.Open(pgDriverName, dsn)
+		if err != nil {
+			return nil, fmt.Errorf("opening postgres HA connection: %w", err)
+		}
+		pgBackend, err := stream.NewPGLeaseBackend(db, stream.PGLeaseConfig{
+			Table: sf.haPGTable,
+			Name:  sf.haLeaseName,
+		})
+		if err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		if err := pgBackend.EnsureSchema(ctx); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		opts.Backend = &closableLeaseBackend{LeaseBackend: pgBackend, closeFn: db.Close}
+	case "redis":
+		redisURL := sf.haRedisURL
+		if redisURL == "" {
+			redisURL = sf.stateRedisURL
+		}
+		if redisURL == "" {
+			redisURL = os.Getenv("PRISM_STATE_REDIS_URL")
+		}
+		client, err := redisstate.NewRedisClient(redisURL)
+		if err != nil {
+			return nil, fmt.Errorf("opening redis HA connection: %w", err)
+		}
+		leaseKey := sf.haLeaseName
+		if leaseKey == "" {
+			leaseKey = "prism:ha:leader"
+		}
+		redisBackend, err := redisstate.NewRedisLeaseBackend(client, leaseKey, nil)
+		if err != nil {
+			_ = client.Close()
+			return nil, err
+		}
+		opts.Backend = &closableLeaseBackend{LeaseBackend: redisBackend, closeFn: client.Close}
+	case "kubernetes":
+		leaseName := sf.haK8sLeaseName
+		if leaseName == "" {
+			leaseName = sf.haLeaseName
+		}
+		k8sBackend, err := stream.NewK8sLeaseBackend(stream.K8sLeaseConfig{
+			Name:      leaseName,
+			Namespace: sf.haK8sNamespace,
+		})
+		if err != nil {
+			return nil, err
+		}
+		opts.Backend = k8sBackend
+	default:
+		return nil, fmt.Errorf("unsupported --ha-backend %q", backendKind)
+	}
+
+	election, err := stream.NewLeaderElection(opts)
 	if err != nil {
+		if c, ok := opts.Backend.(io.Closer); ok {
+			_ = c.Close()
+		}
 		return nil, err
 	}
 	if err := election.Start(ctx); err != nil {
+		_ = election.Close()
 		return nil, err
 	}
 	return election, nil
@@ -157,6 +256,11 @@ func stateKeySource(sf *streamFlags) (stream.KeySource, error) {
 
 	case sf.stateKMSProvider != "":
 		return kmsKeySource(sf)
+
+	default:
+		if key := os.Getenv("PRISM_STATE_KEY"); key != "" {
+			return &stream.PassphraseKeySource{Passphrase: key}, nil
+		}
 	}
 	return nil, nil
 }

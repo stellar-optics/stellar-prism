@@ -215,6 +215,33 @@ go tool pprof -top -sample_index=alloc_space mem.out
 
 ---
 
+## 2a. Diagnostic listener binding rule
+
+All three diagnostic endpoints bind **`127.0.0.1` by default**:
+
+| Flag | Default bind | Notes |
+|---|---|---|
+| `--pprof-port` | `127.0.0.1:PORT` | port only; cannot be exposed by accident |
+| `--health-port` | `127.0.0.1:PORT` | `/healthz`, `/readyz`, `/metrics` |
+| `--metrics-port` | `127.0.0.1:PORT` | Prometheus metrics sink `/metrics` |
+
+The metrics and health endpoints have no authentication and can reveal
+contract IDs, error stages and RPC latency. To expose them to another host,
+use the explicit address flag instead of a port:
+
+```sh
+prism events --follow --metrics-addr 0.0.0.0:9090
+prism events --follow --metrics-addr :9090
+```
+
+`--metrics-addr` takes precedence over `--metrics-port`. **Kubernetes users**
+who scrape pods over the pod IP must pass `--metrics-addr 0.0.0.0:9090` (or
+`:9090`); the default `127.0.0.1` binding is not reachable from the kubelet.
+For a single-node deployment, `kubectl port-forward pod/prism-0 9090:9090`
+reaches the loopback-bound endpoint without exposing it.
+
+---
+
 ## 3. GC tuning: `GOGC` and `GOMEMLIMIT`
 
 prism doesn't set any runtime knobs itself. It uses whatever the environment

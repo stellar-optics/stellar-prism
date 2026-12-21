@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stellar/go-stellar-sdk/xdr"
+
 	"github.com/stellar-optics/stellar-prism/pkg/sink"
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
 )
@@ -99,25 +101,29 @@ func TestClickHouseSinkSchemaCreation(t *testing.T) {
 	foundEvents := false
 	foundTx := false
 	for _, q := range queries {
-		if strings.Contains(q, "stellar_events") && strings.Contains(q, "ReplacingMergeTree") {
+		if strings.Contains(q, "stellar_events") && strings.Contains(q, "ReplacingMergeTree()") {
 			foundEvents = true
-			if !strings.Contains(q, "contract_id") || !strings.Contains(q, "topics") || !strings.Contains(q, "data") {
-				t.Errorf("stellar_events missing expected columns: %s", q)
+			for _, want := range []string{"id String", "contract_id String", "tx_hash String", "op_index UInt32", "event_index UInt32", "topics Array(String)", "data String", "ORDER BY (ledger, contract_id, timestamp)"} {
+				if !strings.Contains(q, want) {
+					t.Errorf("stellar_events DDL missing %q:\n%s", want, q)
+				}
 			}
 		}
-		if strings.Contains(q, "stellar_transactions") && strings.Contains(q, "MergeTree") {
+		if strings.Contains(q, "stellar_transactions") && strings.Contains(q, "MergeTree()") && !strings.Contains(q, "ReplacingMergeTree()") {
 			foundTx = true
-			if !strings.Contains(q, "tx_hash") || !strings.Contains(q, "status") || !strings.Contains(q, "ops_count") {
-				t.Errorf("stellar_transactions missing expected columns: %s", q)
+			for _, want := range []string{"tx_hash String", "status String", "ops_count UInt32", "ORDER BY (ledger, tx_hash, timestamp)"} {
+				if !strings.Contains(q, want) {
+					t.Errorf("stellar_transactions DDL missing %q:\n%s", want, q)
+				}
 			}
 		}
 	}
 
 	if !foundEvents {
-		t.Errorf("did not find CREATE TABLE stellar_events with ReplacingMergeTree in queries: %v", queries)
+		t.Errorf("did not find CREATE TABLE stellar_events with ReplacingMergeTree() in queries: %v", queries)
 	}
 	if !foundTx {
-		t.Errorf("did not find CREATE TABLE stellar_transactions with MergeTree in queries: %v", queries)
+		t.Errorf("did not find CREATE TABLE stellar_transactions with MergeTree() in queries: %v", queries)
 	}
 }
 
@@ -143,6 +149,9 @@ func TestClickHouseSinkBulkBufferingAndFlush(t *testing.T) {
 		Kind:     stream.KindEvent,
 		Event: &stream.Event{
 			ContractID: "CAAA",
+			TxHash:     "txhash1",
+			OpIndex:    2,
+			EventIndex: 3,
 			TopicXDR:   []string{"topic1", "topic2"},
 			ValueXDR:   "val1",
 		},
@@ -191,15 +200,18 @@ func TestClickHouseSinkBulkBufferingAndFlush(t *testing.T) {
 
 	// Verify columns
 	eventCols := mock.GetColumns("default.stellar_events")
-	expectedEventCols := []string{"timestamp", "ledger", "contract_id", "topics", "data"}
+	expectedEventCols := []string{"id", "timestamp", "ledger", "contract_id", "tx_hash", "op_index", "event_index", "topics", "data"}
 	for i, c := range expectedEventCols {
 		if i >= len(eventCols) || eventCols[i] != c {
 			t.Errorf("expected event col %d to be %s, got %v", i, c, eventCols)
 		}
 	}
+	if events[0][0] != "evt-1" || events[0][4] != "txhash1" || events[0][5] != uint32(2) || events[0][6] != uint32(3) {
+		t.Errorf("unexpected event row values: %#v", events[0])
+	}
 
 	txCols := mock.GetColumns("default.stellar_transactions")
-	expectedTxCols := []string{"timestamp", "ledger", "tx_hash", "status", "fee", "ops_count"}
+	expectedTxCols := []string{"timestamp", "ledger", "tx_hash", "status", "successful", "fee", "ops_count", "fee_bump", "source_account"}
 	for i, c := range expectedTxCols {
 		if i >= len(txCols) || txCols[i] != c {
 			t.Errorf("expected tx col %d to be %s, got %v", i, c, txCols)
@@ -208,6 +220,92 @@ func TestClickHouseSinkBulkBufferingAndFlush(t *testing.T) {
 
 	if s.Written() != 5 {
 		t.Errorf("Written() = %d, want 5", s.Written())
+	}
+}
+
+func TestClickHouseSinkFeeBumpStoresInnerOpsAndChargedFee(t *testing.T) {
+	mock := newMockClickHouseClient()
+	cfg := sink.ClickHouseConfig{Addr: "127.0.0.1:9000", Database: "default", BatchSize: 100, FlushInterval: time.Hour}
+	s, err := sink.NewClickHouseWithClient(context.Background(), mock, cfg)
+	if err != nil {
+		t.Fatalf("NewClickHouseWithClient() error = %v", err)
+	}
+	defer s.Close()
+
+	source := "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
+	envelope := xdr.TransactionEnvelope{
+		Type: xdr.EnvelopeTypeEnvelopeTypeTxFeeBump,
+		FeeBump: &xdr.FeeBumpTransactionEnvelope{Tx: xdr.FeeBumpTransaction{
+			FeeSource: xdr.MustMuxedAddress(source),
+			InnerTx: xdr.FeeBumpTransactionInnerTx{
+				Type: xdr.EnvelopeTypeEnvelopeTypeTx,
+				V1: &xdr.TransactionV1Envelope{Tx: xdr.Transaction{
+					SourceAccount: xdr.MustMuxedAddress(source),
+					Operations:    make([]xdr.Operation, 3),
+				}},
+			},
+		}},
+	}
+	for i := range envelope.FeeBump.Tx.InnerTx.V1.Tx.Operations {
+		envelope.FeeBump.Tx.InnerTx.V1.Tx.Operations[i] = xdr.Operation{Body: xdr.OperationBody{Type: xdr.OperationTypeInflation}}
+	}
+	envelopeXDR, err := xdr.MarshalBase64(envelope)
+	if err != nil {
+		t.Fatalf("marshalling envelope: %v", err)
+	}
+	empty := []xdr.OperationResult{}
+	resultXDR, err := xdr.MarshalBase64(xdr.TransactionResult{
+		FeeCharged: 420,
+		Result:     xdr.TransactionResultResult{Code: xdr.TransactionResultCodeTxSuccess, Results: &empty},
+	})
+	if err != nil {
+		t.Fatalf("marshalling result: %v", err)
+	}
+
+	rec := stream.Record{
+		ID: "tx-1", Sequence: 123, Time: time.Unix(1700000000, 0).UTC(), Kind: stream.KindTransaction,
+		Transaction: &stream.Transaction{
+			Hash: "abc", Successful: true, EnvelopeXDR: envelopeXDR, ResultXDR: resultXDR,
+		},
+	}
+	if err := s.Emit(rec); err != nil {
+		t.Fatalf("Emit() error = %v", err)
+	}
+	if err := s.Flush(); err != nil {
+		t.Fatalf("Flush() error = %v", err)
+	}
+	rows := mock.GetInserts("default.stellar_transactions")
+	if len(rows) != 1 {
+		t.Fatalf("inserted %d rows, want 1", len(rows))
+	}
+	row := rows[0]
+	if row[5] != uint64(420) {
+		t.Errorf("fee = %v, want 420", row[5])
+	}
+	if row[6] != uint32(3) {
+		t.Errorf("ops_count = %v, want 3 (inner operations)", row[6])
+	}
+	if row[4] != uint8(1) || row[7] != uint8(1) {
+		t.Errorf("successful/fee_bump = %v/%v, want 1/1", row[4], row[7])
+	}
+	if row[8] != source {
+		t.Errorf("source_account = %v, want %s", row[8], source)
+	}
+}
+
+func TestClickHouseSinkCountsDroppedKinds(t *testing.T) {
+	mock := newMockClickHouseClient()
+	s, err := sink.NewClickHouseWithClient(context.Background(), mock, sink.ClickHouseConfig{Addr: "127.0.0.1:9000", BatchSize: 100, FlushInterval: time.Hour})
+	if err != nil {
+		t.Fatalf("NewClickHouseWithClient() error = %v", err)
+	}
+	defer s.Close()
+
+	if err := s.Emit(stream.Record{ID: "t-1", Kind: stream.KindTrade, Trade: &stream.Trade{}}); err != nil {
+		t.Fatalf("Emit() error = %v", err)
+	}
+	if s.Dropped() != 1 {
+		t.Errorf("Dropped() = %d, want 1", s.Dropped())
 	}
 }
 
@@ -293,5 +391,63 @@ func TestClickHouseSinkInsertErrorPreservesBuffer(t *testing.T) {
 	err = s.Emit(event)
 	if err == nil {
 		t.Fatalf("Emit() expected error on insert failure, got nil")
+	}
+}
+
+func TestClickHouseSinkDistinctEventsInSameLedgerHaveDistinctSortKeys(t *testing.T) {
+	mock := newMockClickHouseClient()
+	cfg := sink.ClickHouseConfig{
+		Addr:          "127.0.0.1:9000",
+		Database:      "default",
+		BatchSize:     10,
+		FlushInterval: time.Hour,
+	}
+	s, err := sink.NewClickHouseWithClient(context.Background(), mock, cfg)
+	if err != nil {
+		t.Fatalf("NewClickHouseWithClient() error = %v", err)
+	}
+	defer s.Close()
+
+	ts := time.Unix(1_700_000_000, 0).UTC()
+	e1 := stream.Record{
+		ID:       "0000001000-0000001-0000",
+		Sequence: 1000,
+		Time:     ts,
+		Kind:     stream.KindEvent,
+		Event:    &stream.Event{ContractID: "CSAME", TxHash: "tx1", OpIndex: 0, EventIndex: 0, ValueXDR: "v1"},
+	}
+	e2 := stream.Record{
+		ID:       "0000001000-0000001-0001",
+		Sequence: 1000,
+		Time:     ts,
+		Kind:     stream.KindEvent,
+		Event:    &stream.Event{ContractID: "CSAME", TxHash: "tx1", OpIndex: 0, EventIndex: 1, ValueXDR: "v2"},
+	}
+	// Emit two distinct events sharing ledger/contract/timestamp, plus an exact replay of e1.
+	for _, r := range []stream.Record{e1, e2, e1} {
+		if err := s.Emit(r); err != nil {
+			t.Fatalf("Emit() error = %v", err)
+		}
+	}
+	if err := s.Flush(); err != nil {
+		t.Fatalf("Flush() error = %v", err)
+	}
+
+	rows := mock.GetInserts("default.stellar_events")
+	if len(rows) != 3 {
+		t.Fatalf("inserted %d rows, want 3", len(rows))
+	}
+	// Simulate ReplacingMergeTree deduplication by ORDER BY (ledger, id).
+	type eventKey struct {
+		ledger uint32
+		id     string
+	}
+	dedup := make(map[eventKey][]any)
+	for _, row := range rows {
+		k := eventKey{ledger: row[2].(uint32), id: row[0].(string)}
+		dedup[k] = row
+	}
+	if len(dedup) != 2 {
+		t.Fatalf("after ReplacingMergeTree dedup on (ledger, id): got %d rows, want 2", len(dedup))
 	}
 }

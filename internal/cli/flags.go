@@ -28,6 +28,10 @@ type stateFlags struct {
 	pruneAfter string
 	// retention is pruneAfter parsed. Zero keeps the whole history.
 	retention time.Duration
+	// checkpointMode selects how checkpoints are recorded: "record" (per record),
+	// "page" (per page, default), or "ledger" (per ledger). Affects how the
+	// state file position is persisted and interpreted on resume.
+	checkpointMode string
 	// operational lists the flags streamFlags.register added. They shape
 	// how a stream is delivered, not which records it selects, so they are
 	// left out of a derived stream ID.
@@ -51,6 +55,12 @@ func (s *streamFlags) registerStateFlags(cmd *cobra.Command, before map[string]b
 			"(default: a hash of the command, its arguments and its filters)")
 	cmd.Flags().StringVar(&s.state.pruneAfter, "prune-after", defaultPruneAfter,
 		`drop --state-file history checkpoints older than this, e.g. "7d" or "36h"; the latest checkpoint and the resume cursor are always kept (0 keeps all)`)
+	cmd.Flags().StringVar(&s.state.checkpointMode, "checkpoint", "page",
+		`checkpoint mode: "record" (per record), "page" (per page, default), or "+
+			"ledger" (per ledger). Affects how the state file position is persisted and`+
+			`interpreted on resume`)
+	cmd.Flags().DurationVar(&s.checkpointInterval, "checkpoint-interval", stream.DefaultCheckpointInterval,
+		"flush and checkpoint emitted progress at least this often when no page boundary arrives")
 
 	s.state.operational = map[string]bool{}
 	cmd.Flags().VisitAll(func(f *pflag.Flag) {

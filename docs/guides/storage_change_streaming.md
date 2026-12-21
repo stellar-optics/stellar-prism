@@ -62,7 +62,8 @@ Each record has `kind: "storage_change"`. With `--json` the NDJSON fields are:
 | `change` / `changeXdr` | all | The `LedgerEntryChange` exactly as the ledger emitted it |
 | `liveUntilLedger` | `ttl` | Last ledger the entry stays live |
 | `remainingTtl` | `ttl` | `liveUntilLedger - ledger`, or 0 if already expired |
-| `ttlWarning` | `ttl` | `true` when `remainingTtl` is below 1,000 ledgers |
+| `ttlWarning` | `ttl` | `true` when `remainingTtl` is below the active threshold (1,000 ledgers by default) |
+| `ttlWarningThreshold` | `ttl` | The threshold that was applied to this record, so alerting can explain the flag |
 
 An example persistent `contract_data` update, trimmed:
 
@@ -191,6 +192,18 @@ different keys keep separate cursors in the same file, just as different
 
 ## State diffing
 
+For an in-process, path-level diff of one contract's successive storage
+entries, use the `diff` command. It uses transaction metadata to capture the
+previous entry value and `stellar-xdr-lens` to render the structural change:
+
+```sh
+prism diff --contract CBGSB... --from 123456 --follow --json
+```
+
+Updated entries include `structuralDiff`; creates and removals are marked
+explicitly. The state cache is in memory, so a restart begins a new diff
+stream.
+
 A storage stream is a changelog. To turn it into before/after diffs, keep a map
 from storage key to last-seen value and compare each record against it. The
 `keyXdr` field (or `key` when decoded) is a stable map key for every entry type.
@@ -241,12 +254,14 @@ Some things to know:
 ## TTL remaining projections
 
 Every `ttl` record that has an entry (`created`, `updated`, `restored`) gets
-three extra fields, computed in `StorageChangeSource.extract`:
+four extra fields, computed in `StorageChangeSource.extract`:
 
 ```
-liveUntilLedger = TtlEntry.LiveUntilLedgerSeq
-remainingTtl    = liveUntilLedger - ledger      (0 if liveUntilLedger <= ledger)
-ttlWarning      = remainingTtl < 1000
+liveUntilLedger    = TtlEntry.LiveUntilLedgerSeq
+remainingTtl       = liveUntilLedger - ledger      (0 if liveUntilLedger <= ledger)
+ttlWarningThreshold = configured threshold for the entry's durability
+                     (1,000 ledgers by default)
+ttlWarning         = remainingTtl < ttlWarningThreshold
 ```
 
 `ledger` is the ledger the change was applied in, so `remainingTtl` is the
@@ -257,6 +272,35 @@ it. Human output shows the same data inline:
 2026-11-20T09:14:05Z  ledger 512340  updated  ttl  key 9f3a…c21e  live until 3622340 (3110000 ledgers)
 2026-11-20T09:15:00Z  ledger 512351  updated  ttl  key 77be…04d1  live until 513100 (749 ledgers)  TTL WARNING
 ```
+
+### Configuring the warning threshold
+
+`prism storage` and `prism contracts` accept these flags:
+
+| Flag | Meaning |
+|---|---|
+| `--ttl-warning-ledgers` | Threshold for all TTL records, unless a durability-specific value is set. Default: `1000`. |
+| `--ttl-warning-persistent-ledgers` | Threshold for persistent entries. Overrides `--ttl-warning-ledgers` for those entries. |
+| `--ttl-warning-temporary-ledgers` | Threshold for temporary entries. Overrides `--ttl-warning-ledgers` for those entries. |
+
+Each value is either a ledger count (`50000`) or a duration (`7d`, `36h`).
+Durations are converted with an average close time of **5 seconds per ledger**,
+so `7d` becomes `120960` ledgers. Set a threshold to `0` to disable warnings.
+The default remains `1000` ledgers when no flag is set.
+
+Persistent entries are archived at expiry and can be restored, while temporary
+entries are deleted permanently. You can therefore set a longer warning window
+for persistent entries and a shorter one for temporary entries:
+
+```sh
+prism storage --ttl-warning-persistent-ledgers 14d \
+  --ttl-warning-temporary-ledgers 12h --follow
+```
+
+A TTL entry names its target only by `keyHash`. prism remembers each storage
+key's durability from `contract_data` changes it has seen in the stream and
+applies the matching threshold. If the target durability has not been seen,
+the general `--ttl-warning-ledgers` threshold is used.
 
 ### Estimating an expiration date
 
@@ -306,8 +350,9 @@ prism storage --entry ttl --follow --json \
   | while read -r rec; do notify "TTL low: $rec"; done
 ```
 
-`prism contracts --watch C...` applies the same 1,000-ledger warning in a
-per-contract lifecycle view. See the README.
+`prism contracts --watch C...` applies the same 1,000-ledger default warning
+in a per-contract lifecycle view, and also accepts the threshold flags above.
+See the README.
 
 ---
 
@@ -332,4 +377,8 @@ prism storage --change restored --follow --json
 # Resumable indexer feed
 prism storage --contract CBGSB... --follow --json \
   --state-file /var/lib/prism/storage.state --resume
+
+# Warn earlier for persistent entries (14 days) than for temporary ones (12 hours)
+prism storage --ttl-warning-persistent-ledgers 14d \
+  --ttl-warning-temporary-ledgers 12h --follow --json
 ```

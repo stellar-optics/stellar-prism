@@ -1,7 +1,8 @@
 /prism
 /dist/
 *.exe
-coverage.out
+*.out
+!testdata/**/*.out
 coverage.html
 .DS_Store
 .idea/

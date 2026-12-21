@@ -191,7 +191,7 @@ func TestTailerAdaptivePollIntervals(t *testing.T) {
 	clock.maxSleeps = 3
 	clock.onBudget = cancel
 
-	tl := NewTailer(src, &collector{}, Options{
+	tl, newTailerErr := NewTailer(src, &collector{}, Options{
 		Follow:   true,
 		Adaptive: true,
 		// Deterministic tuning, starting at 2s.
@@ -199,6 +199,9 @@ func TestTailerAdaptivePollIntervals(t *testing.T) {
 		AdaptiveMax: 30 * time.Second,
 		Clock:       clock,
 	})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	runErr := tl.Run(ctx)
 	if runErr != nil {
 		t.Fatalf("Run() error = %v, want a clean stop on budget exhaustion", runErr)

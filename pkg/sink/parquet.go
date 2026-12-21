@@ -1,18 +1,18 @@
 package sink
 
 import (
+	"cmp"
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	_ "github.com/marcboeker/go-duckdb/v2" // registers the duckdb SQL driver
 	"github.com/parquet-go/parquet-go"
 
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
@@ -84,21 +84,7 @@ func (s *ParquetSink) Emit(r stream.Record) error {
 			return err
 		}
 		s.file = f
-		var writerOpts []parquet.WriterOption
-		switch strings.ToLower(s.compression) {
-		case "snappy":
-			writerOpts = append(writerOpts, parquet.Compression(&parquet.Snappy))
-		case "zstd":
-			writerOpts = append(writerOpts, parquet.Compression(&parquet.Zstd))
-		case "gzip":
-			writerOpts = append(writerOpts, parquet.Compression(&parquet.Gzip))
-		case "uncompressed":
-			writerOpts = append(writerOpts, parquet.Compression(&parquet.Uncompressed))
-		}
-		if s.rowGroupSize > 0 {
-			writerOpts = append(writerOpts, parquet.WriteBufferSize(int(s.rowGroupSize)))
-		}
-		s.writer = parquet.NewGenericWriter[parquetSinkRow](f, writerOpts...)
+		s.writer = parquet.NewGenericWriter[parquetSinkRow](f, parquetWriterOptions(s.compression, s.rowGroupSize)...)
 		s.day = day
 	}
 	b, err := MarshalRecord(r, false)
@@ -185,6 +171,10 @@ type ParquetConfig struct {
 	Compression string
 	// RowGroupSize controls the row group buffer size before writing columnar chunks.
 	RowGroupSize int64
+	// MaxFileBytes rotates the current part early once the staged rows reach
+	// this many bytes, so a part is bounded by size as well as row count.
+	// Zero disables size rotation and leaves parts bounded by BatchSize only.
+	MaxFileBytes int64
 }
 
 func (c ParquetConfig) withDefaults() ParquetConfig {
@@ -222,6 +212,9 @@ func (c ParquetConfig) validate() error {
 	if c.RowGroupSize < 0 {
 		return fmt.Errorf("parquet: row group size must not be negative, got %d", c.RowGroupSize)
 	}
+	if c.MaxFileBytes < 0 {
+		return fmt.Errorf("parquet: max file size must not be negative, got %d", c.MaxFileBytes)
+	}
 	if !parquetCompressions[strings.ToLower(c.Compression)] {
 		return fmt.Errorf(
 			"parquet: unknown compression %q; expected one of zstd, snappy, gzip, uncompressed",
@@ -230,29 +223,28 @@ func (c ParquetConfig) validate() error {
 	return nil
 }
 
-// Parquet writes records as columnar Parquet part files, encoded by an
-// embedded DuckDB instance.
+// Parquet writes records as columnar Parquet part files using a pure-Go
+// encoder (parquet-go).
 //
-// Rows are staged in an in-memory DuckDB table and copied out with
-// `COPY … TO`. Each flush becomes one part file, so memory stays bounded even
-// on a long backfill and a matching glob (`read_parquet('dir/*.parquet')`)
-// reads the whole stream back. Part files are written to a temporary name and
-// renamed, so an interrupted COPY cannot leave a truncated part behind.
+// Rows are staged in an in-memory buffer and flushed as sorted Parquet part
+// files. Each flush becomes one part file, so memory stays bounded even on a
+// long backfill and a matching glob (`*.parquet`) reads the whole stream back.
+// Part files are written to a temporary name and renamed, so an interrupted
+// flush cannot leave a truncated part behind.
 //
 // A background goroutine performs the timed flushes; Close stops it and waits
 // for it to finish.
 type Parquet struct {
-	db   *sql.DB
-	stmt *sql.Stmt
-	cfg  ParquetConfig
+	cfg ParquetConfig
 
-	mu         sync.Mutex
-	pending    int
-	pendingErr error
-	closed     bool
-	partSeq    int
-	parts      int
-	written    int64
+	mu           sync.Mutex
+	staged       []parquetRecordRow
+	pendingBytes int64
+	pendingErr   error
+	closed       bool
+	partSeq      int
+	parts        int
+	written      int64
 
 	stop      chan struct{}
 	done      chan struct{}
@@ -260,13 +252,52 @@ type Parquet struct {
 	closeErr  error
 }
 
+// parquetRecordRow is the columnar schema for part files written by Parquet.
+type parquetRecordRow struct {
+	ID            string     `parquet:"id"`
+	Ledger        uint64     `parquet:"ledger"`
+	Kind          string     `parquet:"kind"`
+	ClosedAt      *time.Time `parquet:"closed_at,optional,timestamp(microsecond)"`
+	Hash          *string    `parquet:"hash,optional"`
+	ContractID    *string    `parquet:"contract_id,optional"`
+	TxHash        *string    `parquet:"tx_hash,optional"`
+	TxIndex       *uint32    `parquet:"tx_index,optional"`
+	OpIndex       *uint32    `parquet:"op_index,optional"`
+	Successful    *bool      `parquet:"successful,optional"`
+	TopicsXDR     []string   `parquet:"topics_xdr,list,optional"`
+	ValueXDR      *string    `parquet:"value_xdr,optional"`
+	EnvelopeXDR   *string    `parquet:"envelope_xdr,optional"`
+	ResultXDR     *string    `parquet:"result_xdr,optional"`
+	ResultMetaXDR *string    `parquet:"result_meta_xdr,optional"`
+	HeaderXDR     *string    `parquet:"header_xdr,optional"`
+	MetadataXDR   *string    `parquet:"metadata_xdr,optional"`
+}
+
+func parquetWriterOptions(compression string, rowGroupSize int64) []parquet.WriterOption {
+	var writerOpts []parquet.WriterOption
+	switch strings.ToLower(compression) {
+	case "snappy":
+		writerOpts = append(writerOpts, parquet.Compression(&parquet.Snappy))
+	case "zstd":
+		writerOpts = append(writerOpts, parquet.Compression(&parquet.Zstd))
+	case "gzip":
+		writerOpts = append(writerOpts, parquet.Compression(&parquet.Gzip))
+	case "uncompressed":
+		writerOpts = append(writerOpts, parquet.Compression(&parquet.Uncompressed))
+	}
+	if rowGroupSize > 0 {
+		writerOpts = append(writerOpts, parquet.WriteBufferSize(int(rowGroupSize)))
+	}
+	return writerOpts
+}
+
 // NewParquet starts a Parquet sink writing part files into cfg.Dir.
-//
-// It uses DuckDB in memory purely as the Parquet encoder; nothing is
-// persisted outside the part files themselves.
 func NewParquet(ctx context.Context, cfg ParquetConfig) (*Parquet, error) {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 
 	cfg = cfg.withDefaults()
@@ -282,36 +313,7 @@ func NewParquet(ctx context.Context, cfg ParquetConfig) (*Parquet, error) {
 		return nil, fmt.Errorf("parquet: creating %s: %w", dir, err)
 	}
 
-	db, err := sql.Open("duckdb", "")
-	if err != nil {
-		return nil, fmt.Errorf("parquet: opening duckdb: %w", err)
-	}
-	// One connection serialises access to the in-memory staging table, which
-	// keeps the table visible to every call regardless of pooling.
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
-
-	if err := db.PingContext(ctx); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("parquet: opening duckdb: %w", err)
-	}
-	if _, err := db.ExecContext(ctx, "SET preserve_insertion_order=false"); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("parquet: configuring duckdb: %w", err)
-	}
-	if _, err := db.ExecContext(ctx, createParquetTableSQL); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("parquet: preparing staging table: %w", err)
-	}
-	stmt, err := db.PrepareContext(ctx, insertParquetRowSQL)
-	if err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("parquet: preparing insert: %w", err)
-	}
-
 	t := &Parquet{
-		db:   db,
-		stmt: stmt,
 		cfg:  cfg,
 		stop: make(chan struct{}),
 		done: make(chan struct{}),
@@ -321,7 +323,7 @@ func NewParquet(ctx context.Context, cfg ParquetConfig) (*Parquet, error) {
 	return t, nil
 }
 
-// Emit implements stream.Sink by staging the row in DuckDB and writing a part
+// Emit implements stream.Sink by staging the row in memory and writing a part
 // file once the batch fills.
 func (t *Parquet) Emit(r stream.Record) error {
 	row, err := parquetRow(r)
@@ -341,11 +343,10 @@ func (t *Parquet) Emit(r stream.Record) error {
 		return err
 	}
 
-	if _, err := t.stmt.ExecContext(context.Background(), row...); err != nil {
-		return fmt.Errorf("parquet: staging record %s: %w", r.ID, err)
-	}
-	t.pending++
-	if t.pending < t.cfg.BatchSize {
+	t.staged = append(t.staged, row)
+	t.pendingBytes += estimateParquetRowBytes(row)
+	if len(t.staged) < t.cfg.BatchSize &&
+		(t.cfg.MaxFileBytes <= 0 || t.pendingBytes < t.cfg.MaxFileBytes) {
 		return nil
 	}
 	return t.flushLocked(context.Background())
@@ -366,9 +367,8 @@ func (t *Parquet) Flush() error {
 	return err
 }
 
-// Close writes the final part, stops the background flusher and releases
-// DuckDB. It is safe to call more than once, and always waits for the
-// goroutine it starts.
+// Close writes the final part and stops the background flusher. It is safe to
+// call more than once, and always waits for the goroutine it starts.
 func (t *Parquet) Close() error {
 	t.closeOnce.Do(func() {
 		close(t.stop)
@@ -379,7 +379,7 @@ func (t *Parquet) Close() error {
 		err := t.flushLocked(context.Background())
 		t.mu.Unlock()
 
-		t.closeErr = errors.Join(err, t.stmt.Close(), t.db.Close())
+		t.closeErr = err
 	})
 	return t.closeErr
 }
@@ -419,10 +419,10 @@ func (t *Parquet) run() {
 	}
 }
 
-// flushLocked copies the staged rows into a new part file. The caller must
-// hold t.mu.
+// flushLocked writes the staged rows into a new part file, sorted by id so
+// output is deterministic. The caller must hold t.mu.
 func (t *Parquet) flushLocked(ctx context.Context) error {
-	if t.pending == 0 {
+	if len(t.staged) == 0 {
 		return nil
 	}
 
@@ -433,9 +433,18 @@ func (t *Parquet) flushLocked(ctx context.Context) error {
 
 	ctx, cancel := context.WithTimeout(ctx, t.cfg.FlushTimeout)
 	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("parquet: writing %s: %w", path, err)
+	}
+
+	rows := make([]parquetRecordRow, len(t.staged))
+	copy(rows, t.staged)
+	slices.SortFunc(rows, func(a, b parquetRecordRow) int {
+		return cmp.Compare(a.ID, b.ID)
+	})
 
 	tmp := path + ".tmp"
-	if _, err := t.db.ExecContext(ctx, copyParquetSQL(tmp, t.cfg.Compression, t.cfg.RowGroupSize)); err != nil {
+	if err := writeParquetPart(tmp, rows, t.cfg.Compression, t.cfg.RowGroupSize); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("parquet: writing %s: %w", path, err)
 	}
@@ -444,17 +453,55 @@ func (t *Parquet) flushLocked(ctx context.Context) error {
 		return fmt.Errorf("parquet: finalising %s: %w", path, err)
 	}
 
-	rows := t.pending
-	// The part is on disk before the staging table is cleared, so a failure
-	// below stops the stream without re-writing rows that already landed.
-	t.pending = 0
+	t.staged = t.staged[:0]
+	t.pendingBytes = 0
 	t.parts++
-	t.written += int64(rows)
-
-	if _, err := t.db.ExecContext(ctx, `DELETE FROM prism_records`); err != nil {
-		return fmt.Errorf("parquet: clearing staging table after %s: %w", path, err)
-	}
+	t.written += int64(len(rows))
 	return nil
+}
+
+func writeParquetPart(path string, rows []parquetRecordRow, compression string, rowGroupSize int64) (err error) {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil && err == nil {
+			err = closeErr
+		}
+	}()
+
+	w := parquet.NewGenericWriter[parquetRecordRow](f, parquetWriterOptions(compression, rowGroupSize)...)
+	if _, err := w.Write(rows); err != nil {
+		_ = w.Close()
+		return err
+	}
+	return w.Close()
+}
+
+// estimateParquetRowBytes approximates the uncompressed size of one staged
+// row. It only drives size-based rotation, so an estimate is enough: strings
+// dominate, and fixed-width columns contribute their width.
+func estimateParquetRowBytes(row parquetRecordRow) int64 {
+	size := int64(len(row.ID) + len(row.Kind) + 64)
+	addPtr := func(s *string) {
+		if s != nil {
+			size += int64(len(*s))
+		}
+	}
+	addPtr(row.Hash)
+	addPtr(row.ContractID)
+	addPtr(row.TxHash)
+	addPtr(row.ValueXDR)
+	addPtr(row.EnvelopeXDR)
+	addPtr(row.ResultXDR)
+	addPtr(row.ResultMetaXDR)
+	addPtr(row.HeaderXDR)
+	addPtr(row.MetadataXDR)
+	for _, s := range row.TopicsXDR {
+		size += int64(len(s))
+	}
+	return size
 }
 
 // nextPartPath picks the next free part file name, continuing after any files
@@ -498,92 +545,72 @@ func highestPart(dir, prefix string) int {
 	return highest
 }
 
-const createParquetTableSQL = `CREATE TABLE IF NOT EXISTS prism_records (
-	id              VARCHAR   NOT NULL,
-	ledger          UBIGINT   NOT NULL,
-	kind            VARCHAR   NOT NULL,
-	closed_at       TIMESTAMP,
-	hash            VARCHAR,
-	contract_id     VARCHAR,
-	tx_hash         VARCHAR,
-	tx_index        UINTEGER,
-	op_index        UINTEGER,
-	successful      BOOLEAN,
-	topics_xdr      VARCHAR[],
-	value_xdr       VARCHAR,
-	envelope_xdr    VARCHAR,
-	result_xdr      VARCHAR,
-	result_meta_xdr VARCHAR,
-	header_xdr      VARCHAR,
-	metadata_xdr    VARCHAR
-)`
-
-const insertParquetRowSQL = `INSERT INTO prism_records VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
-
-// copyParquetSQL renders the COPY that turns the staging table into one part
-// file, ordered by id so output is deterministic.
-func copyParquetSQL(path, compression string, rowGroupSize int64) string {
-	if rowGroupSize > 0 {
-		return fmt.Sprintf(
-			`COPY (SELECT * FROM prism_records ORDER BY id) TO '%s' (FORMAT PARQUET, COMPRESSION %s, ROW_GROUP_SIZE_BYTES %d)`,
-			escapeLiteral(path), compression, rowGroupSize)
+func optionalString(s string) *string {
+	if s == "" {
+		return nil
 	}
-	return fmt.Sprintf(
-		`COPY (SELECT * FROM prism_records ORDER BY id) TO '%s' (FORMAT PARQUET, COMPRESSION %s)`,
-		escapeLiteral(path), compression)
+	return &s
 }
 
-// parquetRow flattens a record into the staging table's column order.
+// parquetRow flattens a record into the Parquet part file schema.
 //
-// Absent fields are passed as nil so Parquet reads NULL, not a zero value.
+// Absent fields are left nil so Parquet stores NULL, not a zero value.
 // A zero time.Time would otherwise be stored as year 1 rather than NULL.
-func parquetRow(r stream.Record) ([]any, error) {
-	row := make([]any, 17)
-	row[0] = r.ID
-	row[1] = uint64(r.Sequence)
-	row[2] = string(r.Kind)
+func parquetRow(r stream.Record) (parquetRecordRow, error) {
+	row := parquetRecordRow{
+		ID:     r.ID,
+		Ledger: uint64(r.Sequence),
+		Kind:   string(r.Kind),
+	}
 	if !r.Time.IsZero() {
-		row[3] = r.Time.UTC()
+		ts := r.Time.UTC()
+		row.ClosedAt = &ts
 	}
 
 	switch r.Kind {
 	case stream.KindEvent:
 		e := r.Event
 		if e == nil {
-			return nil, fmt.Errorf("parquet: event record %s has no payload", r.ID)
+			return parquetRecordRow{}, fmt.Errorf("parquet: event record %s has no payload", r.ID)
 		}
-		row[5] = nullString(e.ContractID)
-		row[6] = nullString(e.TxHash)
-		row[7] = e.TxIndex
-		row[8] = e.OpIndex
+		row.ContractID = optionalString(e.ContractID)
+		row.TxHash = optionalString(e.TxHash)
+		txIdx := e.TxIndex
+		opIdx := e.OpIndex
+		row.TxIndex = &txIdx
+		row.OpIndex = &opIdx
 		if len(e.TopicXDR) > 0 {
-			row[10] = e.TopicXDR
+			topics := make([]string, len(e.TopicXDR))
+			copy(topics, e.TopicXDR)
+			row.TopicsXDR = topics
 		}
-		row[11] = nullString(e.ValueXDR)
+		row.ValueXDR = optionalString(e.ValueXDR)
 
 	case stream.KindLedger:
 		c := r.Close
 		if c == nil {
-			return nil, fmt.Errorf("parquet: ledger record %s has no payload", r.ID)
+			return parquetRecordRow{}, fmt.Errorf("parquet: ledger record %s has no payload", r.ID)
 		}
-		row[4] = nullString(c.Hash)
-		row[15] = nullString(c.HeaderXDR)
-		row[16] = nullString(c.MetadataXDR)
+		row.Hash = optionalString(c.Hash)
+		row.HeaderXDR = optionalString(c.HeaderXDR)
+		row.MetadataXDR = optionalString(c.MetadataXDR)
 
 	case stream.KindTransaction:
 		tx := r.Transaction
 		if tx == nil {
-			return nil, fmt.Errorf("parquet: transaction record %s has no payload", r.ID)
+			return parquetRecordRow{}, fmt.Errorf("parquet: transaction record %s has no payload", r.ID)
 		}
-		row[6] = nullString(tx.Hash)
-		row[7] = tx.Index
-		row[9] = tx.Successful
-		row[12] = nullString(tx.EnvelopeXDR)
-		row[13] = nullString(tx.ResultXDR)
-		row[14] = nullString(tx.ResultMetaXDR)
+		row.TxHash = optionalString(tx.Hash)
+		txIdx := tx.Index
+		ok := tx.Successful
+		row.TxIndex = &txIdx
+		row.Successful = &ok
+		row.EnvelopeXDR = optionalString(tx.EnvelopeXDR)
+		row.ResultXDR = optionalString(tx.ResultXDR)
+		row.ResultMetaXDR = optionalString(tx.ResultMetaXDR)
 
 	default:
-		return nil, fmt.Errorf("parquet: unknown record kind %q", r.Kind)
+		return parquetRecordRow{}, fmt.Errorf("parquet: unknown record kind %q", r.Kind)
 	}
 
 	return row, nil

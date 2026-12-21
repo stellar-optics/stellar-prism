@@ -250,7 +250,11 @@ func TestDedupSinkThroughTailerSuppressesReplayedPages(t *testing.T) {
 		return nil
 	}), 4)
 
-	if err := stream.NewTailer(src, sink, stream.Options{}).Run(context.Background()); err != nil {
+	tailer, err := stream.NewTailer(src, sink, stream.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tailer.Run(context.Background()); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
 

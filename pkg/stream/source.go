@@ -86,6 +86,35 @@ type Sink interface {
 	Flush() error
 }
 
+// ContextSink is a Sink that accepts the caller's context.
+//
+// The tailer passes the context of the page being processed, so a sink that
+// creates trace spans can nest them under the poll_page span and see where a
+// record's time was actually spent. Sinks that do not implement it are still
+// supported: the tailer falls back to Emit and the sink's work appears in the
+// stream's own sink_write span instead.
+type ContextSink interface {
+	Sink
+	// EmitContext writes a single record. The context carries cancellation,
+	// deadlines and the active trace span.
+	EmitContext(ctx context.Context, r Record) error
+}
+
+// ContextFlusher is a Sink that accepts the caller's context when flushing.
+// The tailer uses it instead of Flush when available, so a cancellation or
+// drain deadline reaches the sink.
+type ContextFlusher interface {
+	FlushContext(ctx context.Context) error
+}
+
+// ImmediateCheckpointer is implemented by unbuffered sinks whose Emit is
+// already durable when it returns (for example NDJSON written to stdout and
+// flushed per record). Such a sink opts out of waiting for a batch flush
+// before the tailer checkpoints the position.
+type ImmediateCheckpointer interface {
+	ImmediateCheckpoint() bool
+}
+
 // SinkFunc adapts a plain function to the Sink interface, for tests and for
 // trivial sinks with nothing to flush.
 type SinkFunc func(r Record) error

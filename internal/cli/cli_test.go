@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -116,14 +117,64 @@ func TestEventsCommandDryRunHasNoOutputSideEffects(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
-	if stdout != "" {
-		t.Fatalf("stdout = %q, want no delivered records", stdout)
+	for _, want := range []string{
+		"dry-run readiness:",
+		"[ok] filter syntax",
+		"[ok] rpc health",
+		"[ok] latest ledger",
+		"[ok] sink configuration",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout missing %q\n%s", want, stdout)
+		}
 	}
-	if !strings.Contains(stderr, "dry-run: match") {
-		t.Fatalf("stderr = %q, want dry-run diagnostics", stderr)
+	if strings.Contains(stdout, `"kind":"event"`) {
+		t.Fatalf("stdout contains streamed records\n%s", stdout)
+	}
+	if strings.Contains(stderr, "dry-run: match") {
+		t.Fatalf("stderr = %q, want no record diagnostics", stderr)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("output file exists or stat failed: %v", err)
+	}
+}
+
+func TestEventsCommandDryRunFailsOnUnhealthyRPC(t *testing.T) {
+	srv := fakerpc.NewServer(fakerpc.MakeEvents(2200, 1))
+	srv.SetHealthError(errors.New("endpoint down"))
+	withFake(t, srv)
+
+	stdout, _, err := run(t, "events", "--from", "2200", "--dry-run")
+	if err == nil {
+		t.Fatal("Execute() error = nil, want a readiness failure")
+	}
+	if !strings.Contains(stdout, "[FAIL] rpc health") {
+		t.Fatalf("stdout = %q, want failed RPC health check", stdout)
+	}
+}
+
+func TestEventsCommandDryRunFailsOnInvalidContract(t *testing.T) {
+	withFake(t, fakerpc.NewServer(fakerpc.MakeEvents(2300, 1)))
+
+	stdout, _, err := run(t, "events", "--from", "2300", "--dry-run", "--contract", "not-a-contract")
+	if err == nil {
+		t.Fatal("Execute() error = nil, want a readiness failure")
+	}
+	if !strings.Contains(stdout, "[FAIL] contract addresses") || !strings.Contains(stdout, "invalid contract address") {
+		t.Fatalf("stdout = %q, want failed contract validation", stdout)
+	}
+}
+
+func TestEventsCommandDryRunFailsOnUnreachableSink(t *testing.T) {
+	withFake(t, fakerpc.NewServer(fakerpc.MakeEvents(2400, 1)))
+
+	stdout, _, err := run(t, "events", "--from", "2400", "--dry-run",
+		"--webhook-url", "http://127.0.0.1:1")
+	if err == nil {
+		t.Fatal("Execute() error = nil, want a readiness failure")
+	}
+	if !strings.Contains(stdout, "[FAIL] webhook sink") {
+		t.Fatalf("stdout = %q, want failed webhook check", stdout)
 	}
 }
 
@@ -306,6 +357,27 @@ func TestVersionCommand(t *testing.T) {
 	}
 	if strings.TrimSpace(stdout) == "" {
 		t.Error("version printed nothing")
+	}
+}
+
+func TestVersionCommandWithMetadata(t *testing.T) {
+	origVersion, origCommit, origDate := Version, Commit, Date
+	t.Cleanup(func() {
+		Version, Commit, Date = origVersion, origCommit, origDate
+	})
+
+	Version = "v1.2.3"
+	Commit = "abc1234"
+	Date = "2026-01-02T03:04:05Z"
+
+	stdout, _, err := run(t, "version")
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	for _, want := range []string{"prism v1.2.3", "commit: abc1234", "commit time: 2026-01-02T03:04:05Z"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("version output missing %q:\n%s", want, stdout)
+		}
 	}
 }
 
@@ -844,6 +916,7 @@ func waitForOutput(t *testing.T, b *safeBuffer, want string) {
 // SIGTERM stops the fetching, the records still in memory are flushed, the
 // final cursor is committed, and the command exits cleanly.
 func TestEventsCommandShutsDownCleanlyOnSignal(t *testing.T) {
+	skipWithoutUnixSignals(t)
 	// The signal is delivered to this process, so its disposition is
 	// claimed before anything else happens: without a handler the runtime
 	// would terminate the test binary.
@@ -875,7 +948,7 @@ func TestEventsCommandShutsDownCleanlyOnSignal(t *testing.T) {
 	waitForOutput(t, stdout, `"ledger":1000`)
 
 	// Interrupt the run the way an orchestrator does.
-	if err := syscall.Kill(syscall.Getpid(), syscall.SIGTERM); err != nil {
+	if err := sigtermSelf(); err != nil {
 		t.Fatalf("Kill() error = %v", err)
 	}
 
