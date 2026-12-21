@@ -325,11 +325,14 @@ func TestTailResumesAfterRetentionGap(t *testing.T) {
 
 	sink := &collector{}
 	var gaps []stream.GapEvent
-	tl := stream.NewTailer(src, sink, stream.Options{
+	tl, newTailerErr := stream.NewTailer(src, sink, stream.Options{
 		Clock:       newFakeClock(),
 		GapStrategy: stream.GapResume,
 		OnGap:       func(event stream.GapEvent) { gaps = append(gaps, event) },
 	})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tl.Run(context.Background()); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}

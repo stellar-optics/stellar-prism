@@ -346,7 +346,7 @@ func TestHealthServerReadinessQuietContractStaysReady(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewEventSource() error = %v", err)
 	}
-	tailer := stream.NewTailer(src, &collector{}, stream.Options{
+	tailer, tErr := stream.NewTailer(src, &collector{}, stream.Options{
 		Follow:       true,
 		PollInterval: time.Second,
 		Clock:        clock,
@@ -358,6 +358,9 @@ func TestHealthServerReadinessQuietContractStaysReady(t *testing.T) {
 			}
 		},
 	})
+	if tErr != nil {
+		t.Fatal(tErr)
+	}
 
 	if err := tailer.Run(ctx); err != nil {
 		t.Fatalf("Run() error = %v", err)

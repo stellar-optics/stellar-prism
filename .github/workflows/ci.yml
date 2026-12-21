@@ -18,6 +18,15 @@ env:
   GO_VERSION: "1.26"
 
 jobs:
+  allowlist:
+    name: Repository allowlist
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check repository allowlist
+        run: bash .github/scripts/check-allowlist.sh
+
   build:
     name: Build and vet
     runs-on: ubuntu-latest
@@ -69,8 +78,21 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-  static-build:
-    name: Static and cross-arch build (CGO_ENABLED=0)
+      - name: Check Markdown for unresolved Verify placeholders
+        run: |
+          if grep -rn --include='*.md' --exclude-dir=.git '⚠ *Verify' .; then
+            echo "::error::Unresolved '⚠ Verify' placeholders remain in Markdown"
+            exit 1
+          fi
+
+      - name: Verify generated CLI reference is up to date
+        run: |
+          go run ./cmd/prism gendocs markdown --dir docs/cli
+          git diff --exit-code -- docs/cli \
+            || { echo "::error::docs/cli is not up to date; run 'make docs'"; exit 1; }
+
+  lint:
+    name: Lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -166,9 +188,9 @@ jobs:
           if-no-files-found: error
 
   fuzz:
-    name: Topic pattern fuzzing
+    name: Fuzz
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
@@ -177,11 +199,27 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           cache: true
 
-      - name: Fuzz topic pattern parser and matcher
-        # Disable input minimization: minimizing large generated patterns can
+      - name: Short fuzz smoke run
+        # Disable input minimization: minimizing large generated inputs can
         # outlast -fuzztime, and Go then reports "context deadline exceeded" as
         # a failure even when no bug was found.
-        run: go test -fuzz=FuzzTopicPattern -fuzztime=10s -fuzzminimizetime=0 ./pkg/stream
+        run: |
+          set -euo pipefail
+          targets=(
+            "FuzzTopicPattern ./pkg/stream"
+            "FuzzCompileExpression ./pkg/stream"
+            "FuzzSSEDecoder ./pkg/stream"
+            "FuzzTransactionMetaStorage ./pkg/stream"
+            "FuzzLedgerCloseMetaEvents ./pkg/stream"
+            "FuzzParseHeaders ./pkg/rpc"
+            "FuzzParseLedgerCloseMetaStream ./internal/cli"
+          )
+          for entry in "${targets[@]}"; do
+            read -r target pkg <<< "$entry"
+            echo "::group::Fuzzing $target ($pkg)"
+            go test -fuzz="^${target}$" -fuzztime=10s -fuzzminimizetime=0 "$pkg"
+            echo "::endgroup::"
+          done
 
   cli:
     name: CLI smoke test

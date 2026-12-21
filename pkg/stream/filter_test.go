@@ -281,7 +281,10 @@ func TestWatchlistFilterUpdatesDuringActiveStream(t *testing.T) {
 			cancel()
 		}
 	}}
-	tailer := NewTailer(src, out, Options{Follow: true, Clock: clock, Filter: FilterSet{filter}})
+	tailer, newTailerErr := NewTailer(src, out, Options{Follow: true, Clock: clock, Filter: FilterSet{filter}})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tailer.Run(ctx); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -427,4 +430,59 @@ func TestWatchlistFilterKeepsPreviousSetOnInvalidReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForWatchlist(t, filter, []string{c1, c2})
+}
+
+func FuzzCompileExpression(f *testing.F) {
+	for _, seed := range []string{
+		`value.amount * 2 > 100 && value.asset.code == "USD"`,
+		`topics[0].symbol == "transfer" && contract != "C456"`,
+		`topic[0] == "transfer" && contains(topic[0], "fer")`,
+		`value.amount + 3 < 100`,
+		`contains(value, "amount")`,
+		`value / 0 == 1`,
+		`(`,
+		`unknown(1)`,
+		``,
+	} {
+		f.Add(seed)
+	}
+	symbol, err := xdr.NewScVal(xdr.ScValTypeScvSymbol, xdr.ScSymbol("transfer"))
+	if err != nil {
+		f.Fatal(err)
+	}
+	topic, err := xdr.MarshalBase64(symbol)
+	if err != nil {
+		f.Fatal(err)
+	}
+	value, err := xdr.NewScVal(xdr.ScValTypeScvI128, xdr.Int128Parts{Hi: 0, Lo: xdr.Uint64(150)})
+	if err != nil {
+		f.Fatal(err)
+	}
+	payload, err := xdr.MarshalBase64(value)
+	if err != nil {
+		f.Fatal(err)
+	}
+	record := Record{
+		Sequence: 1,
+		Kind:     KindEvent,
+		Event: &Event{
+			ContractID: "C123",
+			TopicXDR:   []string{topic},
+			ValueXDR:   payload,
+		},
+	}
+
+	f.Fuzz(func(t *testing.T, source string) {
+		if len(source) > 4096 {
+			t.Skip()
+		}
+		filter, err := CompileExpression(source)
+		if err != nil {
+			return
+		}
+		if filter.Expression() != source {
+			t.Fatalf("Expression() = %q, want %q", filter.Expression(), source)
+		}
+		_, _ = filter.Match(record)
+	})
 }

@@ -182,7 +182,10 @@ func TestHandoverDatastoreToRPCExactlyOnce(t *testing.T) {
 		})
 
 	sink := &idCollector{}
-	tailer := NewTailer(handover, sink, Options{})
+	tailer, tErr := NewTailer(handover, sink, Options{})
+	if tErr != nil {
+		t.Fatal(tErr)
+	}
 	if err := tailer.Run(context.Background()); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}

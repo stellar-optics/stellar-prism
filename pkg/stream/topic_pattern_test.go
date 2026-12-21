@@ -332,7 +332,10 @@ func TestTailAppliesPatternSink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CompileTopicPatterns() error = %v", err)
 	}
-	tl := stream.NewTailer(src, stream.NewPatternSink(inner, patterns), stream.Options{Clock: newFakeClock()})
+	tl, newTailerErr := stream.NewTailer(src, stream.NewPatternSink(inner, patterns), stream.Options{Clock: newFakeClock()})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if err := tl.Run(context.Background()); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -353,7 +356,10 @@ func TestTailAppliesPatternSink(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CompileTopicPatterns(%q) error = %v", tc.spec, err)
 		}
-		tl := stream.NewTailer(src, stream.NewPatternSink(filtered, patterns), stream.Options{Clock: newFakeClock()})
+		tl, newTailerErr := stream.NewTailer(src, stream.NewPatternSink(filtered, patterns), stream.Options{Clock: newFakeClock()})
+		if newTailerErr != nil {
+			t.Fatal(newTailerErr)
+		}
 		if err := tl.Run(context.Background()); err != nil {
 			t.Fatalf("Run() error = %v", err)
 		}
@@ -381,7 +387,10 @@ func TestPatternSinkErrorPropagates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CompileTopicPatterns() error = %v", err)
 	}
-	tl := stream.NewTailer(src, stream.NewPatternSink(inner, patterns), stream.Options{Clock: newFakeClock()})
+	tl, newTailerErr := stream.NewTailer(src, stream.NewPatternSink(inner, patterns), stream.Options{Clock: newFakeClock()})
+	if newTailerErr != nil {
+		t.Fatal(newTailerErr)
+	}
 	if got := tl.Run(context.Background()); !errors.Is(got, wantErr) {
 		t.Fatalf("Run() error = %v, want it to wrap %v", got, wantErr)
 	}

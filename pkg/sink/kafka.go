@@ -3,6 +3,7 @@ package sink
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -48,8 +49,9 @@ func ParseKafkaPartition(s string) (KafkaPartition, error) {
 type KafkaMessage struct {
 	Topic string
 	// Key selects the partition. A nil key lets the balancer choose.
-	Key   []byte
-	Value []byte
+	Key     []byte
+	Value   []byte
+	Headers map[string][]byte
 }
 
 // KafkaProducer is the broker seam: Kafka writes messages and reports
@@ -74,6 +76,9 @@ type KafkaConfig struct {
 	// Decode enables lens decoding of XDR payloads. When false the base64
 	// XDR is published as-is, matching --raw on stdout.
 	Decode bool
+	// DisableHeaders turns off the prism-* metadata headers. Headers are on
+	// by default.
+	DisableHeaders bool
 	// Timeout bounds a single publish. Zero means 10 seconds, so a wedged
 	// broker fails the stream instead of hanging it.
 	Timeout time.Duration
@@ -89,11 +94,12 @@ type KafkaConfig struct {
 // synchronously, which gives the tailer natural backpressure and means a
 // broker failure is never silent.
 type Kafka struct {
-	producer    KafkaProducer
-	topic       string
-	partitionBy KafkaPartition
-	decode      bool
-	timeout     time.Duration
+	producer       KafkaProducer
+	topic          string
+	partitionBy    KafkaPartition
+	decode         bool
+	disableHeaders bool
+	timeout        time.Duration
 }
 
 // Kafka never buffers, so it satisfies both sink interfaces.
@@ -119,11 +125,12 @@ func NewKafka(cfg KafkaConfig, producer KafkaProducer) (*Kafka, error) {
 		timeout = 10 * time.Second
 	}
 	return &Kafka{
-		producer:    producer,
-		topic:       cfg.Topic,
-		partitionBy: partitionBy,
-		decode:      cfg.Decode,
-		timeout:     timeout,
+		producer:       producer,
+		topic:          cfg.Topic,
+		partitionBy:    partitionBy,
+		decode:         cfg.Decode,
+		disableHeaders: cfg.DisableHeaders,
+		timeout:        timeout,
 	}, nil
 }
 
@@ -145,11 +152,18 @@ func (k *Kafka) EmitBatch(records []stream.Record) error {
 		if err != nil {
 			return fmt.Errorf("kafka: encoding record %s: %w", r.ID, err)
 		}
-		msgs = append(msgs, KafkaMessage{
+		msg := KafkaMessage{
 			Topic: k.topic,
 			Key:   kafkaKey(r, k.partitionBy),
 			Value: body,
-		})
+		}
+		if !k.disableHeaders {
+			msg.Headers = make(map[string][]byte)
+			for key, value := range recordMetadataHeaders(r) {
+				msg.Headers[key] = []byte(value)
+			}
+		}
+		msgs = append(msgs, msg)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), k.timeout)
@@ -240,7 +254,19 @@ type kafkaProducer struct {
 func (p *kafkaProducer) WriteMessages(ctx context.Context, msgs ...KafkaMessage) error {
 	batch := make([]kafka.Message, len(msgs))
 	for i, m := range msgs {
-		batch[i] = kafka.Message{Topic: m.Topic, Key: m.Key, Value: m.Value}
+		msg := kafka.Message{Topic: m.Topic, Key: m.Key, Value: m.Value}
+		if len(m.Headers) > 0 {
+			keys := make([]string, 0, len(m.Headers))
+			for key := range m.Headers {
+				keys = append(keys, key)
+			}
+			sort.Strings(keys)
+			msg.Headers = make([]kafka.Header, 0, len(keys))
+			for _, key := range keys {
+				msg.Headers = append(msg.Headers, kafka.Header{Key: key, Value: m.Headers[key]})
+			}
+		}
+		batch[i] = msg
 	}
 	return p.w.WriteMessages(ctx, batch...)
 }

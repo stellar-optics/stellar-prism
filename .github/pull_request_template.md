@@ -37,7 +37,7 @@ $ # the command your change affects, with its real output
 
 - [ ] `go build ./...` passes
 - [ ] `go test -race ./...` passes
-- [ ] `golangci-lint run ./...` reports no issues
+- [ ] `go tool golangci-lint run ./...` reports no issues
 - [ ] `gofmt -l .` prints nothing
 - [ ] New behaviour is covered by tests
 - [ ] Public API changes carry doc comments

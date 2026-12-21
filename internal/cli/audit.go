@@ -49,8 +49,8 @@ Examples:
   # Validate a specific file
   prism audit /data/events/2026-10-20.ndjson
 
-  # Start checking from line N (skip header lines)
-  prism audit --from-line 1 /data/events.ndjson`,
+  # Skip a header line before validating
+  tail -n +2 events.ndjson | prism audit`,
 
 		Args: cobra.MaximumNArgs(1),
 
