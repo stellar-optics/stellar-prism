@@ -66,10 +66,8 @@ type Checkpoint struct {
 	// RecordedAt is when the checkpoint was taken. Retention is measured
 	// against it.
 	RecordedAt time.Time `json:"recorded_at"`
-	// Mode is the checkpoint mode that was in effect when this checkpoint
-	// was recorded. One of "record", "page", or "ledger". When resuming,
-	// the mode stored in the state file is used to determine how to
-	// interpret the resume position.
+	// Mode is the checkpoint mode ("record", "page" or "ledger") of the run
+	// that recorded this checkpoint.
 	Mode string `json:"mode,omitempty"`
 }
 
@@ -98,10 +96,11 @@ type State struct {
 	LastID string `json:"last_id"`
 	// UpdatedAt is when the position was last persisted.
 	UpdatedAt time.Time `json:"updated_at"`
-	// CheckpointMode is the mode in which checkpoints are recorded. One of
-	// "record", "page", or "ledger". This mode determines how the resume
-	// position is interpreted when the stream is restarted. The mode is
-	// stored in the state file so that --resume uses the correct mode.
+	// CheckpointMode is the checkpoint mode ("record", "page" or "ledger")
+	// of the run that saved this position, which says how much a crash of
+	// that run could have replayed. Resuming does not depend on it: every
+	// mode saves a position that resumes after the last flushed record.
+	// A file written before modes existed loads as "page".
 	CheckpointMode string `json:"checkpoint_mode,omitempty"`
 	// History is the checkpoint journal, oldest first. StateFile.Save
 	// maintains it: a caller that leaves it nil keeps the persisted history
@@ -554,6 +553,7 @@ func (s *StateFile) mergeHistory(prev, st State, now time.Time) []Checkpoint {
 		PagingToken: token,
 		LastID:      st.LastID,
 		RecordedAt:  at.UTC(),
+		Mode:        st.CheckpointMode,
 	})
 }
 
