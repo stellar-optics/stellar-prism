@@ -40,6 +40,10 @@ func newServeCmd(g *globalFlags, stdout, stderr io.Writer) *cobra.Command {
 	cmd.Flags().StringVar(&g.serveJWKSURL, "serve-jwks-url", "", "JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL)")
 	cmd.Flags().StringVar(&g.serveJWTIssuer, "serve-jwt-issuer", "", "expected JWT issuer (iss) claim")
 	cmd.Flags().StringVar(&g.serveJWTAudience, "serve-jwt-audience", "", "expected JWT audience (aud) claim")
+	cmd.Flags().StringSliceVar(&g.serveAllowedOrigins, "serve-allowed-origins", nil, "allowed Origin headers for served SSE and WebSocket endpoints")
+	cmd.Flags().DurationVar(&g.serveTokenTTL, "serve-token-ttl", 15*time.Minute, "lifetime for minted browser URL tokens")
+	cmd.Flags().StringVar(&g.serveTokenScope, "serve-token-scope", "*", "scope for minted browser URL tokens (sse, ws, or *)")
+	cmd.AddCommand(newServeTokenCmd(g, stdout))
 	flag := cmd.Flags().Lookup("follow")
 	flag.DefValue = "true"
 	if err := flag.Value.Set("true"); err != nil {
@@ -61,6 +65,29 @@ const (
 	initialServeRestartDelay = 5 * time.Second
 	maxServeRestartDelay     = 5 * time.Minute
 )
+
+func newServeTokenCmd(g *globalFlags, stdout io.Writer) *cobra.Command {
+	return &cobra.Command{
+		Use:   "token",
+		Short: "Mint a short-lived scoped URL token for browser SSE/WebSocket clients",
+		Args:  cobra.NoArgs,
+		RunE: func(_ *cobra.Command, _ []string) error {
+			secret := g.serveAuthToken
+			if secret == "" {
+				secret = os.Getenv("PRISM_SERVE_AUTH_TOKEN")
+			}
+			if secret == "" {
+				return fmt.Errorf("--serve-auth-token or PRISM_SERVE_AUTH_TOKEN is required")
+			}
+			tok, err := sink.SignServeToken(secret, g.serveTokenScope, g.serveTokenTTL, time.Now())
+			if err != nil {
+				return err
+			}
+			fmt.Fprintln(stdout, tok)
+			return nil
+		},
+	}
+}
 
 func superviseServe(
 	ctx context.Context,
@@ -212,12 +239,14 @@ func startBroadcasts(ctx context.Context, g *globalFlags, out stream.Sink, stder
 		s := sink.NewSseServerSink()
 		s.SetAuth(authToken, g.onAuthReject)
 		s.SetAuthenticator(authenticator)
+		s.SetAllowedOrigins(g.serveAllowedOrigins)
 		endpoints = append(endpoints, endpoint{g.serveSSE, s, s, s.Close})
 	}
 	if g.serveWS != "" {
 		s := sink.NewWebSocketServerSink()
 		s.SetAuth(authToken, g.onAuthReject)
 		s.SetAuthenticator(authenticator)
+		s.SetAllowedOrigins(g.serveAllowedOrigins)
 		endpoints = append(endpoints, endpoint{g.serveWS, s, s, s.Close})
 	}
 	var servers []*http.Server

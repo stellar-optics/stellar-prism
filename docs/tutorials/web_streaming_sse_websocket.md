@@ -424,11 +424,18 @@ re-establishing an HTTP stream.
   requests are rejected with `401` / `codes.Unauthenticated`; startup prints a
   warning if exposed on a non-loopback address with no TLS and no token. The
   `--header` flag authenticates *outbound* RPC requests and does not protect
-  these inbound endpoints. Browser `EventSource` cannot set custom headers, so
-  use a same-origin proxy or a non-browser client when token auth is enabled.
-- **No CORS headers are added.** For a cross-origin SSE page, configure CORS at
-  the proxy. A cross-origin WebSocket handshake is rejected (`403`) by the
-  default same-origin check.
+  these inbound endpoints. For browser clients that cannot set an
+  `Authorization` header, pass a short-lived signed URL token (`?token=<signed>`,
+  minted via `prism serve token --serve-token-ttl 15m --serve-token-scope sse`)
+  for `EventSource` or `WebSocket`, or pass `prism-bearer.<token>` in
+  `Sec-WebSocket-Protocol` for `WebSocket`.
+- **CORS and Origin allowlist.** Pass `--serve-allowed-origins` (for example
+  `--serve-allowed-origins https://app.example.com`) to enable CORS headers
+  (`Access-Control-Allow-Origin`, `Vary: Origin`) on SSE `/events` and permit
+  those origins on WebSocket upgrades. Disallowed browser `Origin` headers are
+  rejected with `403 Forbidden`. When `--serve-allowed-origins` is omitted, no
+  CORS headers are added to SSE and WebSocket enforces the default same-origin
+  check.
 - **Slow clients are disconnected.** Each subscriber has a bounded queue; when
   it fills, the client is removed. SSE clients can resume with `Last-Event-ID`;
   WebSocket clients must reconnect and subscribe again.

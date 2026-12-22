@@ -142,11 +142,14 @@ prism serve [flags]
       --rotate-size int                           rotate the output file before a write would exceed this many bytes (0 disables)
       --sample float                              fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables)
       --sample-rate float                         fraction of matching events to emit deterministically (0.0 to 1.0; 0 disables)
+      --serve-allowed-origins strings             allowed Origin headers for served SSE and WebSocket endpoints
       --serve-auth-token string                   require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN)
       --serve-jwks-url string                     JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL)
       --serve-jwt-audience string                 expected JWT audience (aud) claim
       --serve-jwt-issuer string                   expected JWT issuer (iss) claim
       --serve-token-file string                   path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE)
+      --serve-token-scope string                  scope for minted browser URL tokens (sse, ws, or *) (default "*")
+      --serve-token-ttl duration                  lifetime for minted browser URL tokens (default 15m0s)
       --since duration                            start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from)
       --sink-amqp-exchange string                 topic exchange to declare; routing keys are contract.<contract_id>.<event_type> (default "stellar.events")
       --sink-amqp-queue string                    durable AMQP queue to declare and bind to the exchange (default "stellar.events")
@@ -303,4 +306,5 @@ prism serve [flags]
 ### SEE ALSO
 
 * [prism](prism.md)	 - Tail, filter and decode live Stellar and Soroban data
+* [prism serve token](prism_serve_token.md)	 - Mint a short-lived scoped URL token for browser SSE/WebSocket clients
 

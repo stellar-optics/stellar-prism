@@ -252,6 +252,9 @@ type globalFlags struct {
 	serveJWKSURL          string
 	serveJWTIssuer        string
 	serveJWTAudience      string
+	serveAllowedOrigins   []string
+	serveTokenTTL         time.Duration
+	serveTokenScope       string
 	serveGRPCMaxRecvBytes int
 	serveGRPCMaxSendBytes int
 	serveGRPCMaxStreams   uint32
@@ -495,6 +498,9 @@ redacted before anything is written.`,
 	root.PersistentFlags().StringVar(&g.serveJWKSURL, "serve-jwks-url", "", "JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL)")
 	root.PersistentFlags().StringVar(&g.serveJWTIssuer, "serve-jwt-issuer", "", "expected JWT issuer (iss) claim")
 	root.PersistentFlags().StringVar(&g.serveJWTAudience, "serve-jwt-audience", "", "expected JWT audience (aud) claim")
+	root.PersistentFlags().StringSliceVar(&g.serveAllowedOrigins, "serve-allowed-origins", nil, "allowed Origin headers for served SSE and WebSocket endpoints")
+	root.PersistentFlags().DurationVar(&g.serveTokenTTL, "serve-token-ttl", 15*time.Minute, "lifetime for minted browser URL tokens")
+	root.PersistentFlags().StringVar(&g.serveTokenScope, "serve-token-scope", "*", "scope for minted browser URL tokens (sse, ws, or *)")
 	root.PersistentFlags().IntVar(&g.serveGRPCMaxRecvBytes, "serve-grpc-max-recv-bytes", 4<<20, "maximum gRPC receive message size in bytes")
 	root.PersistentFlags().IntVar(&g.serveGRPCMaxSendBytes, "serve-grpc-max-send-bytes", 16<<20, "maximum gRPC send message size in bytes")
 	root.PersistentFlags().Uint32Var(&g.serveGRPCMaxStreams, "serve-grpc-max-streams", 128, "maximum concurrent gRPC streams per connection")
