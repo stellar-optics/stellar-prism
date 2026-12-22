@@ -6,7 +6,7 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/hmac"
+	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -18,18 +18,37 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"golang.org/x/crypto/argon2"
+	"golang.org/x/crypto/scrypt"
 )
 
-// DefaultPBKDF2Iterations is the work factor used to turn a passphrase into
-// an AES-256 key.
-//
-// A hundred thousand iterations of PBKDF2-HMAC-SHA256 costs a fraction of a
-// second, which is paid once when the state file is opened, and makes a
-// stolen passphrase far more expensive to attack offline.
-const DefaultPBKDF2Iterations = 100000
+// KDF constants and defaults for passphrase-derived state encryption keys.
+const (
+	KDFPBKDF2SHA256 = "pbkdf2-hmac-sha256"
+	KDFArgon2id     = "argon2id"
+	KDFScrypt       = "scrypt"
 
-// stateFileVersion is the version of the encrypted state file format.
-const stateFileVersion = 1
+	// DefaultPBKDF2Iterations is the default work factor used to turn a
+	// passphrase into an AES-256 key with PBKDF2-HMAC-SHA256.
+	DefaultPBKDF2Iterations = 600000
+
+	// DefaultArgon2Time, DefaultArgon2MemoryKiB, and DefaultArgon2Threads
+	// are the default Argon2id parameters (64 MiB, 3 passes, 4 lanes).
+	DefaultArgon2Time      uint32 = 3
+	DefaultArgon2MemoryKiB uint32 = 64 * 1024
+	DefaultArgon2Threads   uint8  = 4
+
+	// DefaultScryptN, DefaultScryptR, and DefaultScryptP are the default
+	// scrypt parameters (N=32768, r=8, p=1).
+	DefaultScryptN = 32768
+	DefaultScryptR = 8
+	DefaultScryptP = 1
+)
+
+// stateFileVersion is the current version of the encrypted state file format.
+// Files written at version 1 remain readable for backward compatibility.
+const stateFileVersion = 2
 
 // stateAAD is the additional data every sealed entry is bound to.
 //
@@ -50,12 +69,20 @@ var ErrStateAuthentication = errors.New("state file: authentication failed")
 // reproduce the key, not the key itself, so a file can be read again by
 // whoever holds the same secret.
 type KeyDescriptor struct {
-	// KDF names how the key was derived: "pbkdf2-hmac-sha256" for a
-	// passphrase, or the name of the key management service.
+	// KDF names how the key was derived: "pbkdf2-hmac-sha256", "argon2id",
+	// "scrypt" for a passphrase, or the name of the key management service.
 	KDF string `json:"kdf"`
-	// Iterations is the PBKDF2 work factor. It is zero for a KMS key.
+	// Iterations is the PBKDF2 work factor. It is zero for non-PBKDF2 keys.
 	Iterations int `json:"iterations,omitempty"`
-	// Salt is the PBKDF2 salt. It is empty for a KMS key.
+	// Time, Memory, and Threads record Argon2id parameters when KDF is "argon2id".
+	Time    uint32 `json:"time,omitempty"`
+	Memory  uint32 `json:"memory,omitempty"`
+	Threads uint8  `json:"threads,omitempty"`
+	// N, R, and P record scrypt parameters when KDF is "scrypt".
+	N int `json:"n,omitempty"`
+	R int `json:"r,omitempty"`
+	P int `json:"p,omitempty"`
+	// Salt is the KDF salt. It is empty for a KMS key.
 	Salt []byte `json:"salt,omitempty"`
 	// Wrapped is the KMS-wrapped data key. It is empty for a passphrase.
 	Wrapped []byte `json:"wrapped,omitempty"`
@@ -82,12 +109,25 @@ type KeySource interface {
 type PassphraseKeySource struct {
 	// Passphrase is the secret the key is derived from.
 	Passphrase string
-	// Salt is the PBKDF2 salt. When empty, a random one is generated for
+	// KDF selects the key derivation function: "pbkdf2-hmac-sha256" (default),
+	// "argon2id", or "scrypt".
+	KDF string
+	// Salt is the KDF salt. When empty, a random 16-byte salt is generated for
 	// each new file.
 	Salt []byte
 	// Iterations is the PBKDF2 work factor. Zero uses
 	// DefaultPBKDF2Iterations.
 	Iterations int
+	// Time, Memory, and Threads configure Argon2id when KDF is "argon2id".
+	// Zero values use the corresponding DefaultArgon2* constants.
+	Time    uint32
+	Memory  uint32
+	Threads uint8
+	// N, R, and P configure scrypt when KDF is "scrypt".
+	// Zero values use the corresponding DefaultScrypt* constants.
+	N int
+	R int
+	P int
 	// Rand is the source of randomness for the salt. Nil uses
 	// crypto/rand.Reader.
 	Rand io.Reader
@@ -101,10 +141,7 @@ func (s *PassphraseKeySource) Resolve(ctx context.Context) ([]byte, KeyDescripto
 	if s.Passphrase == "" {
 		return nil, KeyDescriptor{}, errors.New("state key: a passphrase is required")
 	}
-	iterations := s.Iterations
-	if iterations <= 0 {
-		iterations = DefaultPBKDF2Iterations
-	}
+
 	salt := s.Salt
 	if len(salt) == 0 {
 		salt = make([]byte, 16)
@@ -116,13 +153,78 @@ func (s *PassphraseKeySource) Resolve(ctx context.Context) ([]byte, KeyDescripto
 			return nil, KeyDescriptor{}, fmt.Errorf("state key: generating the salt: %w", err)
 		}
 	}
-	key := pbkdf2SHA256([]byte(s.Passphrase), salt, iterations, 32)
-	desc := KeyDescriptor{
-		KDF:        "pbkdf2-hmac-sha256",
-		Iterations: iterations,
-		Salt:       salt,
+
+	kdf := s.KDF
+	if kdf == "" {
+		kdf = KDFPBKDF2SHA256
 	}
-	return key, desc, nil
+
+	switch kdf {
+	case KDFPBKDF2SHA256:
+		iterations := s.Iterations
+		if iterations <= 0 {
+			iterations = DefaultPBKDF2Iterations
+		}
+		key, err := pbkdf2.Key(sha256.New, s.Passphrase, salt, iterations, 32)
+		if err != nil {
+			return nil, KeyDescriptor{}, fmt.Errorf("state key: deriving pbkdf2 key: %w", err)
+		}
+		return key, KeyDescriptor{
+			KDF:        KDFPBKDF2SHA256,
+			Iterations: iterations,
+			Salt:       salt,
+		}, nil
+
+	case KDFArgon2id:
+		t := s.Time
+		if t == 0 {
+			t = DefaultArgon2Time
+		}
+		m := s.Memory
+		if m == 0 {
+			m = DefaultArgon2MemoryKiB
+		}
+		p := s.Threads
+		if p == 0 {
+			p = DefaultArgon2Threads
+		}
+		key := argon2.IDKey([]byte(s.Passphrase), salt, t, m, p, 32)
+		return key, KeyDescriptor{
+			KDF:     KDFArgon2id,
+			Time:    t,
+			Memory:  m,
+			Threads: p,
+			Salt:    salt,
+		}, nil
+
+	case KDFScrypt:
+		n := s.N
+		if n <= 0 {
+			n = DefaultScryptN
+		}
+		r := s.R
+		if r <= 0 {
+			r = DefaultScryptR
+		}
+		p := s.P
+		if p <= 0 {
+			p = DefaultScryptP
+		}
+		key, err := scrypt.Key([]byte(s.Passphrase), salt, n, r, p, 32)
+		if err != nil {
+			return nil, KeyDescriptor{}, fmt.Errorf("state key: deriving scrypt key: %w", err)
+		}
+		return key, KeyDescriptor{
+			KDF:  KDFScrypt,
+			N:    n,
+			R:    r,
+			P:    p,
+			Salt: salt,
+		}, nil
+
+	default:
+		return nil, KeyDescriptor{}, fmt.Errorf("state key: unsupported KDF %q", kdf)
+	}
 }
 
 // Restore implements KeySource.
@@ -130,26 +232,66 @@ func (s *PassphraseKeySource) Restore(ctx context.Context, desc KeyDescriptor) (
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if desc.KDF != "pbkdf2-hmac-sha256" {
-		return nil, fmt.Errorf("state key: the file was written with %q, not a passphrase", desc.KDF)
-	}
 	if len(desc.Salt) == 0 {
 		return nil, errors.New("state key: the file has no salt")
 	}
-	if desc.Iterations <= 0 {
-		return nil, errors.New("state key: the file has no work factor")
+
+	switch desc.KDF {
+	case KDFPBKDF2SHA256:
+		if desc.Iterations <= 0 {
+			return nil, errors.New("state key: the file has no work factor")
+		}
+		if desc.Iterations > maxPBKDF2Iterations {
+			// A tampered header must not be able to make prism spend minutes
+			// deriving a key.
+			return nil, fmt.Errorf("state key: the file asks for %d iterations, more than the %d allowed",
+				desc.Iterations, maxPBKDF2Iterations)
+		}
+		key, err := pbkdf2.Key(sha256.New, s.Passphrase, desc.Salt, desc.Iterations, 32)
+		if err != nil {
+			return nil, fmt.Errorf("state key: deriving pbkdf2 key: %w", err)
+		}
+		return key, nil
+
+	case KDFArgon2id:
+		if desc.Time == 0 || desc.Memory == 0 || desc.Threads == 0 {
+			return nil, errors.New("state key: the file has incomplete argon2id parameters")
+		}
+		if desc.Time > maxArgon2Time || desc.Memory > maxArgon2MemoryKiB || desc.Threads > maxArgon2Threads {
+			return nil, fmt.Errorf("state key: argon2id parameters (%d, %d KiB, %d) exceed maximums",
+				desc.Time, desc.Memory, desc.Threads)
+		}
+		return argon2.IDKey([]byte(s.Passphrase), desc.Salt, desc.Time, desc.Memory, desc.Threads, 32), nil
+
+	case KDFScrypt:
+		if desc.N <= 1 || desc.R <= 0 || desc.P <= 0 {
+			return nil, errors.New("state key: the file has incomplete scrypt parameters")
+		}
+		if desc.N > maxScryptN || desc.R > maxScryptR || desc.P > maxScryptP {
+			return nil, fmt.Errorf("state key: scrypt parameters (N=%d, r=%d, p=%d) exceed maximums",
+				desc.N, desc.R, desc.P)
+		}
+		key, err := scrypt.Key([]byte(s.Passphrase), desc.Salt, desc.N, desc.R, desc.P, 32)
+		if err != nil {
+			return nil, fmt.Errorf("state key: deriving scrypt key: %w", err)
+		}
+		return key, nil
+
+	default:
+		return nil, fmt.Errorf("state key: the file was written with %q, not a passphrase", desc.KDF)
 	}
-	if desc.Iterations > maxPBKDF2Iterations {
-		// A tampered header must not be able to make prism spend minutes
-		// deriving a key.
-		return nil, fmt.Errorf("state key: the file asks for %d iterations, more than the %d allowed",
-			desc.Iterations, maxPBKDF2Iterations)
-	}
-	return pbkdf2SHA256([]byte(s.Passphrase), desc.Salt, desc.Iterations, 32), nil
 }
 
-// maxPBKDF2Iterations bounds the work factor a state file may ask for.
-const maxPBKDF2Iterations = 10_000_000
+// KDF parameter upper bounds to prevent DoS via tampered state headers.
+const (
+	maxPBKDF2Iterations        = 10_000_000
+	maxArgon2Time       uint32 = 32
+	maxArgon2MemoryKiB  uint32 = 1024 * 1024
+	maxArgon2Threads    uint8  = 64
+	maxScryptN                 = 1 << 20
+	maxScryptR                 = 32
+	maxScryptP                 = 16
+)
 
 // KMSKeySource derives the key of a state file from a key management
 // service.
@@ -204,44 +346,6 @@ func (s *KMSKeySource) Restore(ctx context.Context, desc KeyDescriptor) ([]byte,
 		return nil, fmt.Errorf("state key: the key management service returned a %d byte key, want 32", len(key))
 	}
 	return key, nil
-}
-
-// pbkdf2SHA256 implements PBKDF2 (RFC 8018) with HMAC-SHA256.
-//
-// It is written out rather than pulled in, because the state file needs one
-// key derivation and prism has no business carrying a cryptography library
-// for it.
-func pbkdf2SHA256(password, salt []byte, iterations, keyLen int) []byte {
-	prf := hmac.New(sha256.New, password)
-	hashLen := prf.Size()
-	blocks := (keyLen + hashLen - 1) / hashLen
-
-	out := make([]byte, 0, blocks*hashLen)
-	block := make([]byte, 4)
-	u := make([]byte, 0, hashLen)
-	for i := 1; i <= blocks; i++ {
-		prf.Reset()
-		prf.Write(salt)
-		block[0] = byte(i >> 24)
-		block[1] = byte(i >> 16)
-		block[2] = byte(i >> 8)
-		block[3] = byte(i)
-		prf.Write(block)
-		u = prf.Sum(u[:0])
-
-		t := make([]byte, hashLen)
-		copy(t, u)
-		for n := 1; n < iterations; n++ {
-			prf.Reset()
-			prf.Write(u)
-			u = prf.Sum(u[:0])
-			for j := range t {
-				t[j] ^= u[j]
-			}
-		}
-		out = append(out, t...)
-	}
-	return out[:keyLen]
 }
 
 // stateHeader is the first line of an encrypted state file.
@@ -638,9 +742,9 @@ func (s *EncryptedStateStore) readHeader() (KeyDescriptor, bool, error) {
 		return KeyDescriptor{}, false, fmt.Errorf(
 			"encrypted state file %s is not a prism state file: %w", s.path, err)
 	}
-	if header.Version != stateFileVersion {
+	if header.Version < 1 || header.Version > stateFileVersion {
 		return KeyDescriptor{}, false, fmt.Errorf(
-			"encrypted state file %s has version %d, want %d", s.path, header.Version, stateFileVersion)
+			"encrypted state file %s has version %d, want 1..%d", s.path, header.Version, stateFileVersion)
 	}
 	if header.Alg != "aes-256-gcm" {
 		return KeyDescriptor{}, false, fmt.Errorf(
