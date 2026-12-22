@@ -93,7 +93,7 @@ To forward records directly to a local or remote syslog collector—or directly 
 
 | Flag | Default | Description |
 |---|---|---|
-| `--syslog-address <addr>` | *(disabled)* | Socket or network endpoint (`unixgram:///dev/log`, `unix:///dev/log`, `udp://host:514`, `tcp://host:601`, or `/path/to/socket`) |
+| `--syslog-address <addr>` | *(disabled)* | Socket or network endpoint (`unixgram:///dev/log`, `unix:///dev/log`, `udp://host:514`, `tcp://host:601`, `tcp+tls://host:6514`, or `/path/to/socket`) |
 | `--syslog-format <fmt>` | `rfc5424` | Framing format: `rfc5424` or `journald` |
 | `--syslog-facility <fac>` | `local0` | POSIX facility name (`local0`..`local7`, `user`, `daemon`, `auth`, `authpriv`, `cron`, etc.) or numeric `0`..`23` |
 | `--syslog-app <name>` | `prism` | RFC 5424 `APP-NAME` / `SYSLOG_IDENTIFIER` (printable ASCII, no spaces, max 48 chars) |
@@ -103,6 +103,43 @@ Records are encoded with `sink.MarshalRecord` (the same JSON object as `--json`,
 - **Warning (`4`)**: Failed transactions and failed WASM deployments
 - **Debug (`7`)**: Diagnostic contract events (`type == "diagnostic"`)
 - **Info (`6`)**: All other stream records
+
+### Reconnects, timeouts and TLS
+
+The CLI connects through `sink.DialSyslogWriter`
+([`pkg/sink/syslog_conn.go`](../../pkg/sink/syslog_conn.go)), so a collector
+restart does not break the sink until `prism` restarts (#540):
+
+- **Dial timeout:** each connection attempt, TLS handshake included, gives up
+  after 5 seconds. TCP connections use 30-second keepalives.
+- **Write deadline:** every message is written under a 5-second deadline, so a
+  collector that stops reading cannot block the stream indefinitely.
+- **Reconnect:** when a write fails (a reset, a rotated unix socket, a missed
+  deadline), the connection is closed and redialled at once and the message is
+  retried on the new connection. If the redial fails, records fail fast with a
+  `next reconnect in …` error until the next attempt, which backs off from
+  100 ms to 30 s.
+- **Delivery:** at most once per connection. A message the kernel accepted
+  just before a TCP reset can still be lost, as with any plain TCP syslog
+  transport; use `udp://` or `unixgram://` only where loss is acceptable, and
+  a file or durable sink where it is not.
+
+**TLS.** `tcp+tls://host:port` speaks syslog over TLS (RFC 5425, usually
+port 6514). The server certificate is verified against the system roots with
+the host as the server name, TLS 1.2 or later. Messages are framed by octet
+counting (`MSG-LEN SP MSG`, RFC 6587 §3.4.1), as RFC 5425 requires; plain
+`tcp://` keeps newline framing. For example, with rsyslog's `imtcp` and
+`StreamDriver.Name="gtls"`:
+
+```bash
+prism events --network testnet \
+  --syslog-address tcp+tls://logs.example.com:6514 \
+  --syslog-format rfc5424
+```
+
+Go callers can choose framing, timeouts, backoff and a custom `*tls.Config`
+(for example a private CA) through `sink.SyslogDialOptions`. `sink.DialSyslog`
+still returns a plain connection that is never redialled.
 
 ### Forwarding to `rsyslog` / POSIX Syslog (`rfc5424`)
 

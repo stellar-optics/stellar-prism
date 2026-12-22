@@ -487,7 +487,7 @@ prism aggregate [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -786,7 +786,7 @@ prism benchmark [flags]
 | `--source` | string | `synthetic` | load source: "synthetic" or "replay:DIR" to replay captured fixture records |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -1081,7 +1081,7 @@ prism contracts [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -1341,7 +1341,7 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -1516,7 +1516,7 @@ prism dlq replay <file|dir> [flags]
 | `--sse` | string | — | alias for --serve-sse |
 | `--stage` | string | — | only entries with this stage ("validation", "delivery", "flush") |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -1851,7 +1851,7 @@ prism events [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -2123,7 +2123,7 @@ prism fee-stats [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -2544,7 +2544,7 @@ prism ledgers [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -2783,7 +2783,7 @@ prism operations [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -2936,7 +2936,7 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--sse` | string | — | alias for --serve-sse |
 | `--start-ledger` | uint32 | — | start ledger sequence (inclusive) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -3231,7 +3231,7 @@ prism serve [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -3470,7 +3470,7 @@ prism simulate [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -3722,7 +3722,7 @@ prism storage [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -3967,7 +3967,7 @@ prism trades [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -4225,7 +4225,7 @@ prism transactions [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -4580,7 +4580,7 @@ prism wasm [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
