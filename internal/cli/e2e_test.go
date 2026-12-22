@@ -127,8 +127,8 @@ const (
 	defaultE2EFriendbotURL = "http://127.0.0.1:8000/friendbot"
 	// defaultE2ENetwork is the network Quickstart runs in standalone mode;
 	// the mock server advertises testnet.
-	defaultE2ENetworkLive       = "standalone"
-	defaultE2ENetworkMock       = "testnet"
+	defaultE2ENetworkLive = "standalone"
+	defaultE2ENetworkMock = "testnet"
 
 	// e2eReadyTimeout bounds how long Quickstart may take to answer.
 	e2eReadyTimeout = 3 * time.Minute
