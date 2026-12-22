@@ -28,12 +28,19 @@ type WebhookBatchOptions struct {
 	BatchTimeout time.Duration
 	Concurrency  int
 	MaxRetries   int
-	Timeout      time.Duration
-	Client       *http.Client
-	Decode       bool
-	Now          func() time.Time
-	Sleep        func(time.Duration)
-	OnError      func(error)
+	// InitialBackoff is the wait before the first retry; it doubles for each
+	// attempt. Zero uses the default of 100ms.
+	InitialBackoff time.Duration
+	// MaxBackoff caps one retry delay. Zero uses the default of 5s.
+	MaxBackoff time.Duration
+	// Jitter randomises retry delays by this fraction (0.2 means +/-20%).
+	Jitter  float64
+	Timeout time.Duration
+	Client  *http.Client
+	Decode  bool
+	Now     func() time.Time
+	Sleep   func(time.Duration)
+	OnError func(error)
 }
 
 const (
@@ -88,8 +95,20 @@ func NewWebhookBatch(opts WebhookBatchOptions) (*WebhookBatch, error) {
 	} else if opts.MaxRetries == 0 {
 		opts.MaxRetries = defaultWebhookRetries
 	}
-	if opts.Timeout == 0 {
+	if opts.Timeout <= 0 {
 		opts.Timeout = defaultWebhookTimeout
+	}
+	if opts.InitialBackoff <= 0 {
+		opts.InitialBackoff = defaultWebhookInitial
+	}
+	if opts.MaxBackoff <= 0 {
+		opts.MaxBackoff = defaultWebhookMaxBackoff
+	}
+	if opts.MaxBackoff < opts.InitialBackoff {
+		opts.MaxBackoff = opts.InitialBackoff
+	}
+	if opts.Jitter < 0 || opts.Jitter > 1 {
+		return nil, fmt.Errorf("webhook batch: jitter must be between 0 and 1")
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
@@ -281,9 +300,9 @@ func (w *WebhookBatch) post(id string, body []byte) (err error) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", webhookUserAgent)
 	req.Header.Set("X-Prism-Batch-ID", id)
-	req.Header.Set("X-Prism-Timestamp", timestamp)
+	req.Header.Set(HeaderWebhookTimestamp, timestamp)
 	if len(w.opts.Secret) > 0 {
-		req.Header.Set("X-Prism-Signature", signWebhook(w.opts.Secret, timestamp, body))
+		req.Header.Set(HeaderWebhookSignature, SignWebhook(w.opts.Secret, timestamp, body))
 	}
 	resp, err := w.http.Do(req)
 	if err != nil {
@@ -314,10 +333,13 @@ func (w *WebhookBatch) post(id string, body []byte) (err error) {
 }
 
 func (w *WebhookBatch) retryDelay(attempt int, last error) time.Duration {
-	d := backoffDelay(defaultWebhookInitial, defaultWebhookMaxBackoff, attempt, 0)
+	d := backoffDelay(w.opts.InitialBackoff, w.opts.MaxBackoff, attempt, w.opts.Jitter)
 	var status *webhookStatusError
 	if errors.As(last, &status) && status.retryAfter > d {
-		return status.retryAfter
+		d = status.retryAfter
+		if d > w.opts.MaxBackoff {
+			d = w.opts.MaxBackoff
+		}
 	}
 	return d
 }

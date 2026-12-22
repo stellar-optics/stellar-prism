@@ -1493,6 +1493,28 @@ func runStream(
 	if err := sf.validate(cmd); err != nil {
 		return err
 	}
+	streamKey := sf.derivedKey
+	if sf.pgCursorKey != "" {
+		streamKey = sf.pgCursorKey
+	}
+	if sf.sinks.timescaleCursorKey == "" {
+		// The transactional cursor row is keyed like the other durable state
+		// so two streams sharing a database never overwrite each other.
+		sf.sinks.timescaleCursorKey = streamKey
+	}
+	if sf.sinks.timescaleTransactional && sf.resolvedHABackend() == "postgres" {
+		// Fence the commit inside the same PostgreSQL transaction when the HA
+		// lease lives in PostgreSQL. Other HA backends still get the
+		// pre-commit leadership check, but cannot share the transaction.
+		sf.sinks.timescaleLeaseTable = sf.haPGTable
+		if sf.sinks.timescaleLeaseTable == "" {
+			sf.sinks.timescaleLeaseTable = stream.DefaultPGLeaseTable
+		}
+		sf.sinks.timescaleLeaseName = sf.haLeaseName
+		if sf.sinks.timescaleLeaseName == "" {
+			sf.sinks.timescaleLeaseName = stream.DefaultPGLeaseName
+		}
+	}
 	ctx := cmd.Context()
 	if ctx == nil {
 		ctx = context.Background()
@@ -1947,10 +1969,7 @@ func runStream(
 
 	// Durable persistence is opt-in: only a DSN (flag or environment) opens
 	// anything, and without one no connection is ever attempted.
-	key := sf.derivedKey
-	if sf.pgCursorKey != "" {
-		key = sf.pgCursorKey
-	}
+	key := streamKey
 	dsn := sf.pgDSN
 	if dsn == "" {
 		dsn = sf.statePG

@@ -224,6 +224,15 @@ func configuredSinkSummary(sf *streamFlags) string {
 	if sf.sinks.pubsubTopic != "" {
 		names = append(names, "pubsub")
 	}
+	if sf.sinks.sqlitePath != "" {
+		names = append(names, "sqlite")
+	}
+	if sf.sinks.azureEventHubName != "" {
+		names = append(names, "azure event hubs")
+	}
+	if sf.sinks.azureServiceBusQueue != "" || sf.sinks.azureServiceBusTopic != "" {
+		names = append(names, "azure service bus")
+	}
 	if sf.sinks.resolvedTimescaleDSN() != "" {
 		names = append(names, "timescaledb")
 	}

@@ -265,6 +265,8 @@ var secretFlagSpecs = []secretFlagSpec{
 	{Name: "amqp-url"},
 	{Name: "clickhouse-password"},
 	{Name: "timescale-dsn"},
+	{Name: "sink-azure-connection-string", LegacyEnv: []string{azureConnStringEnvVar}},
+	{Name: "sink-azure-client-secret", LegacyEnv: []string{azureClientSecretEnvVar}},
 	{Name: "alert-telegram-token"},
 	{Name: "alert-pagerduty-routing-key"},
 }
@@ -671,6 +673,8 @@ func (s *streamFlags) secretValues() []string {
 	add(s.sinks.natsURL)
 	add(s.sinks.clickhousePassword)
 	add(s.sinks.resolvedTimescaleDSN())
+	add(s.sinks.resolvedAzureConnectionString())
+	add(s.sinks.resolvedAzureClientSecret())
 	add(s.sinks.resolvedTelegramToken())
 	add(s.sinks.resolvedPagerDutyKey())
 	add(s.pgDSN)

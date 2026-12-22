@@ -1,6 +1,7 @@
 package sink
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -81,6 +82,132 @@ func (m *MultiSink) Emit(r stream.Record) error {
 	}
 	m.pending[key] = pending
 	return fmt.Errorf("multi sink: %w", err)
+}
+
+// transactionalChild returns the first child that has transactional cursor
+// support enabled, if any. MultiSink can then commit records and the cursor in
+// that child's database transaction while delivering to the other children on
+// a best-effort (at-least-once) basis.
+func (m *MultiSink) transactionalChild() (int, stream.TransactionalSink) {
+	for i, s := range m.sinks {
+		ts, ok := s.(stream.TransactionalSink)
+		if !ok {
+			continue
+		}
+		if toggle, ok := s.(stream.TransactionalCursorToggle); ok && !toggle.TransactionalCursorEnabled() {
+			continue
+		}
+		return i, ts
+	}
+	return -1, nil
+}
+
+// TransactionalCursorEnabled reports whether any child has transactional cursor
+// mode enabled.
+func (m *MultiSink) TransactionalCursorEnabled() bool {
+	_, ts := m.transactionalChild()
+	return ts != nil
+}
+
+// LoadCursor delegates to the transactional child's loader.
+func (m *MultiSink) LoadCursor(ctx context.Context, key string) (stream.CursorState, error) {
+	i, ts := m.transactionalChild()
+	if ts == nil {
+		return stream.CursorState{}, ErrTransactionalCursorDisabled
+	}
+	var loader stream.TransactionalCursorLoader
+	if l, ok := m.sinks[i].(stream.TransactionalCursorLoader); ok {
+		loader = l
+	} else if l, ok := ts.(stream.TransactionalCursorLoader); ok {
+		loader = l
+	}
+	if loader == nil {
+		return stream.CursorState{}, errors.New("multi sink: transactional child cannot load cursors")
+	}
+	return loader.LoadCursor(ctx, key)
+}
+
+// BeginBatch opens a batch on the transactional child. Other children receive
+// records through their ordinary Emit method as part of the same page emit.
+func (m *MultiSink) BeginBatch(ctx context.Context) (stream.Tx, error) {
+	return m.beginBatch(ctx, nil)
+}
+
+// BeginBatchWithFence delegates the lease fence to a transactional child that
+// supports it, and otherwise opens an ordinary batch.
+func (m *MultiSink) BeginBatchWithFence(ctx context.Context, fence stream.FenceToken) (stream.Tx, error) {
+	return m.beginBatch(ctx, &fence)
+}
+
+func (m *MultiSink) beginBatch(ctx context.Context, fence *stream.FenceToken) (stream.Tx, error) {
+	i, ts := m.transactionalChild()
+	if ts == nil {
+		return nil, ErrTransactionalCursorDisabled
+	}
+	var (
+		child stream.Tx
+		err   error
+	)
+	if fence != nil {
+		if fenced, ok := m.sinks[i].(stream.FencedTransactionalSink); ok {
+			child, err = fenced.BeginBatchWithFence(ctx, *fence)
+		} else if fenced, ok := ts.(stream.FencedTransactionalSink); ok {
+			child, err = fenced.BeginBatchWithFence(ctx, *fence)
+		} else {
+			child, err = ts.BeginBatch(ctx)
+		}
+	} else {
+		child, err = ts.BeginBatch(ctx)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &multiTx{parent: m, childIndex: i, child: child}, nil
+}
+
+type multiTx struct {
+	parent     *MultiSink
+	childIndex int
+	child      stream.Tx
+	closed     bool
+}
+
+func (t *multiTx) Emit(r stream.Record) error {
+	if t.closed {
+		return errors.New("multi sink: transaction is already finished")
+	}
+	for i, s := range t.parent.sinks {
+		if i == t.childIndex {
+			if err := t.child.Emit(r); err != nil {
+				return fmt.Errorf("transactional sink %d: %w", i, err)
+			}
+			continue
+		}
+		if err := s.Emit(r); err != nil {
+			return fmt.Errorf("sink %d: %w", i, err)
+		}
+	}
+	return nil
+}
+
+func (t *multiTx) CommitWithCursor(ctx context.Context, cursor stream.CursorState) error {
+	if t.closed {
+		return errors.New("multi sink: transaction is already finished")
+	}
+	err := t.child.CommitWithCursor(ctx, cursor)
+	t.closed = true
+	return err
+}
+
+func (t *multiTx) Rollback(ctx context.Context) error {
+	if t.closed {
+		return nil
+	}
+	t.closed = true
+	if rb, ok := t.child.(stream.RollbackTx); ok {
+		return rb.Rollback(ctx)
+	}
+	return nil
 }
 
 func (m *MultiSink) Flush() error {

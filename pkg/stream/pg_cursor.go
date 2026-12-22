@@ -39,6 +39,11 @@ var sqlIdentifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // CursorState is a persisted stream position.
 type CursorState struct {
+	// Key optionally carries the cursor row key for transactional sinks. The
+	// ordinary CursorStore methods take the key as a separate argument and
+	// ignore this field; CommitWithCursor has no key argument, so the tailer
+	// fills it with Options.StoreKey (or the source name) there.
+	Key string
 	// Cursor resumes the stream immediately after the last emitted record.
 	// Empty means the stream had not produced a cursor yet and the Source's
 	// configured start position still applies.

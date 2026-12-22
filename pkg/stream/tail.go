@@ -402,6 +402,16 @@ type Tailer struct {
 	// archiveLimitReached records that the record limit was satisfied while
 	// emitting archive records, so the run finishes after recovery.
 	archiveLimitReached bool
+
+	// txSink is the transactional sink, when the configured sink supports it
+	// and has it enabled. It is resolved once at construction so the hot emit
+	// path does not repeat interface checks.
+	txSink TransactionalSink
+	// txActive is the transaction currently open for a page, if any.
+	txActive Tx
+	// suppressPageReport delays OnPage callbacks until a transactional batch
+	// has committed, so a rolled-back page is never reported as delivered.
+	suppressPageReport bool
 }
 
 // DefaultCheckpointInterval is how often a stream flushes and checkpoints
@@ -503,6 +513,10 @@ func NewTailer(src Source, sink Sink, opts Options) (*Tailer, error) {
 	t.recovery.Archive = opts.GapArchive
 	t.recovery.EmitArchive = t.emitArchiveRecords
 	t.lastCheckpoint = opts.Clock.Now()
+	t.txSink = transactionalSink(sink)
+	if t.txSink != nil && opts.WAL != nil {
+		return nil, fmt.Errorf("invalid stream options: transactional cursor cannot be combined with a write-ahead log")
+	}
 	if ic, ok := sink.(ImmediateCheckpointer); ok && ic.ImmediateCheckpoint() {
 		t.immediateCheckpoint = true
 	}
@@ -1254,10 +1268,35 @@ func (t *Tailer) checkRewindGap(b Batch) *GapError {
 
 // restore loads a persisted position, if any, before the first fetch.
 //
-// A missing row is a first run and leaves the configured start position
-// alone. Any other failure is fatal: carrying on would mean claiming
-// durability the operator asked for and silently not having it.
+// A transactional sink that stores the cursor alongside its records is
+// consulted first, so a restart resumes from the cursor committed in the same
+// transaction as the last records. A missing row is a first run and leaves the
+// configured start position alone. Any other failure is fatal: carrying on
+// would mean claiming durability the operator asked for and silently not
+// having it.
 func (t *Tailer) restore(ctx context.Context) error {
+	if t.txSink != nil {
+		if loader := transactionalLoader(t.sink, t.txSink); loader != nil {
+			state, err := loader.LoadCursor(ctx, t.storeKey())
+			switch {
+			case errors.Is(err, ErrNoCursor):
+				// Fall through to Options.Store only when a separate cursor
+				// store was also configured, preserving compatibility with
+				// deployments migrating to a transactional backend.
+				if t.opts.Store == nil {
+					return nil
+				}
+			case err != nil:
+				return fmt.Errorf("restoring transactional cursor: %w", err)
+			default:
+				t.cursor = state.Cursor
+				t.lastID = state.LastID
+				t.deliveredCursor = state.Cursor
+				t.persisted, t.persistedOK = state, true
+				return nil
+			}
+		}
+	}
 	if t.opts.Store == nil {
 		return nil
 	}
@@ -1302,10 +1341,10 @@ func (t *Tailer) persist(ctx context.Context) error {
 		return nil
 	}
 
-	// When the sink is a TransactionalSink, the cursor is already committed
-	// atomically with the record emit via CommitWithCursor, so there is nothing
+	// When a transactional sink is active, the cursor is already committed
+	// atomically with the records via CommitWithCursor, so there is nothing
 	// additional to do here.
-	if _, ok := t.sink.(TransactionalSink); ok {
+	if t.txSink != nil {
 		return nil
 	}
 
@@ -1391,6 +1430,9 @@ func (t *Tailer) queuePage(b Batch) {
 }
 
 func (t *Tailer) reportReadyPages() {
+	if t.suppressPageReport {
+		return
+	}
 	for len(t.pages) > 0 && t.pages[0].lastID <= t.lastID {
 		p := t.pages[0].page
 		t.pages[0] = pendingPage{}
@@ -1447,6 +1489,9 @@ func (t *Tailer) emitArchiveRecords(records []Record) error {
 // emit writes a batch's records, suppressing any the server replayed, and
 // reports whether the configured limit has been reached and records written.
 func (t *Tailer) emit(ctx context.Context, b Batch) (done bool, emitted int, err error) {
+	if t.txSink != nil {
+		return t.emitTransactional(ctx, b)
+	}
 	if t.reseq != nil {
 		ready, err := t.reseq.Push(b.Records)
 		if err != nil {
@@ -1458,6 +1503,138 @@ func (t *Tailer) emit(ctx context.Context, b Batch) (done bool, emitted int, err
 		return t.emitReady(ctx, b.Records)
 	}
 	return t.emitReady(ctx, t.reorder.Add(b.Records))
+}
+
+// emitTransactional delivers one page in a single sink transaction and commits
+// the records and page cursor atomically. A failure rolls back the transaction
+// and leaves the tailer's cursor untouched, so a restart fetches the same page
+// again with neither duplicates nor gaps.
+func (t *Tailer) emitTransactional(ctx context.Context, b Batch) (done bool, emitted int, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if len(b.Records) == 0 && b.NextCursor == "" {
+		return false, 0, nil
+	}
+	if t.opts.Leader != nil && !t.stillLeader() {
+		return false, 0, ErrLeaseLost
+	}
+
+	var tx Tx
+	if t.opts.Leader != nil {
+		if fenced, ok := t.txSink.(FencedTransactionalSink); ok {
+			tx, err = fenced.BeginBatchWithFence(ctx, FenceToken{Holder: t.opts.Leader.Holder(), Epoch: t.leaderEpoch})
+		} else {
+			tx, err = t.txSink.BeginBatch(ctx)
+		}
+	} else {
+		tx, err = t.txSink.BeginBatch(ctx)
+	}
+	if err != nil {
+		return false, 0, fmt.Errorf("beginning transactional batch: %w", err)
+	}
+	t.txActive = tx
+	fail := func(cause error) (bool, int, error) {
+		rbErr := rollbackTx(tx, ctx)
+		t.txActive = nil
+		if rbErr != nil {
+			return false, emitted, errors.Join(cause, fmt.Errorf("rolling back transactional batch: %w", rbErr))
+		}
+		return false, emitted, cause
+	}
+
+	t.suppressPageReport = true
+	defer func() { t.suppressPageReport = false }()
+
+	for _, r := range b.Records {
+		if t.opts.UntilLedger > 0 && r.Sequence > t.opts.UntilLedger {
+			done = true
+			break
+		}
+		if !t.opts.UntilTime.IsZero() && !r.Time.IsZero() && r.Time.After(t.opts.UntilTime) {
+			done = true
+			break
+		}
+		if t.lastID != "" && r.ID <= t.lastID {
+			t.stats.Duplicates++
+			continue
+		}
+		matched, filterErr := t.matchFilter(ctx, r)
+		if filterErr != nil {
+			return fail(filterErr)
+		}
+		if !matched {
+			continue
+		}
+		if emitErr := tx.Emit(r); emitErr != nil {
+			return fail(fmt.Errorf("writing record %s: %w", r.ID, emitErr))
+		}
+		emitted++
+		t.lastID = r.ID
+		t.lastLedger = r.Sequence
+		if r.Sequence > t.lastEmittedLedger {
+			t.lastEmittedLedger = r.Sequence
+		}
+		t.pendingToken = r.ID
+		t.pendingLedger = r.Sequence
+		t.stats.Emitted++
+		if t.opts.Limit > 0 && t.stats.Emitted >= t.opts.Limit {
+			done = true
+			break
+		}
+	}
+	if !done {
+		if t.opts.UntilLedger > 0 && t.lastLedger >= t.opts.UntilLedger {
+			done = true
+		}
+		if !t.opts.UntilTime.IsZero() && !t.lastTime.IsZero() && !t.lastTime.Before(t.opts.UntilTime) {
+			done = true
+		}
+	}
+
+	// A stale leader must never advance the cursor. This check runs after
+	// all records were written and immediately before commit; a sink that
+	// shares its database with the lease also verifies the fence inside its
+	// commit transaction.
+	if t.opts.Leader != nil && !t.stillLeader() {
+		return fail(ErrLeaseLost)
+	}
+
+	state := CursorState{
+		Key:    t.storeKey(),
+		Cursor: b.NextCursor,
+		LastID: t.lastID,
+	}
+	if done || state.Cursor == "" {
+		// Stopping mid-page or without a source cursor must not advance the
+		// resume position past the last record actually persisted.
+		if t.lastID != "" {
+			state.Cursor = t.lastID
+		} else {
+			state.Cursor = t.cursor
+		}
+	}
+	if commitErr := tx.CommitWithCursor(ctx, state); commitErr != nil {
+		return fail(fmt.Errorf("committing transactional batch: %w", commitErr))
+	}
+	t.txActive = nil
+	t.cursor = state.Cursor
+	t.deliveredCursor = state.Cursor
+	t.persisted, t.persistedOK = state, true
+	t.checkpointDirty = true
+	t.lastCheckpoint = t.opts.Clock.Now()
+	t.suppressPageReport = false
+	t.reportReadyPages()
+	return done, emitted, nil
+}
+
+// stillLeader reports whether this instance still owns the lease term it
+// started the current page under.
+func (t *Tailer) stillLeader() bool {
+	if t.opts.Leader == nil {
+		return true
+	}
+	return t.opts.Leader.IsLeader() && t.opts.Leader.Epoch() == t.leaderEpoch
 }
 
 func (t *Tailer) emitReady(ctx context.Context, records []Record) (done bool, emitted int, err error) {

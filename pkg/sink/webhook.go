@@ -19,6 +19,23 @@ import (
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
 )
 
+// Webhook signing headers and canonical signing format.
+//
+// When a secret is configured every request carries X-Prism-Timestamp (Unix
+// seconds) and X-Prism-Signature: sha256=<hex>, where the hexadecimal digest is
+// HMAC-SHA256(secret, "<timestamp>.<raw request body>"). The signature covers
+// the exact bytes sent, including the JSON envelope and whitespace, and the
+// secret itself is never sent in the body or in any header. Receivers should
+// verify the signature before trusting the payload and reject timestamps
+// outside a small replay window (for example five minutes) while keeping a
+// short cache of seen signatures if replay is a concern.
+const (
+	HeaderWebhookSignature = "X-Prism-Signature"
+	HeaderWebhookTimestamp = "X-Prism-Timestamp"
+	HeaderWebhookDelivery  = "X-Prism-Delivery"
+	webhookSignaturePrefix = "sha256="
+)
+
 // Defaults for a Webhook. They are conservative: a delivery that is slightly
 // late is preferable to one that floods a struggling endpoint.
 const (
@@ -393,10 +410,10 @@ func (w *Webhook) post(deliveryID string, body []byte) error {
 	timestamp := strconv.FormatInt(w.now().UTC().Unix(), 10)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", webhookUserAgent)
-	req.Header.Set("X-Prism-Delivery", deliveryID)
-	req.Header.Set("X-Prism-Timestamp", timestamp)
+	req.Header.Set(HeaderWebhookDelivery, deliveryID)
+	req.Header.Set(HeaderWebhookTimestamp, timestamp)
 	if len(w.opts.Secret) > 0 {
-		req.Header.Set("X-Prism-Signature", signWebhook(w.opts.Secret, timestamp, body))
+		req.Header.Set(HeaderWebhookSignature, SignWebhook(w.opts.Secret, timestamp, body))
 	}
 
 	resp, err := w.http.Do(req)
@@ -419,13 +436,49 @@ func (w *Webhook) post(deliveryID string, body []byte) error {
 	}
 }
 
-// signWebhook returns the X-Prism-Signature value for a timestamp and body.
-func signWebhook(secret []byte, timestamp string, body []byte) string {
+// SignWebhook returns the X-Prism-Signature value for a timestamp and body.
+//
+// The canonical string is "<timestamp>.<raw body>", where timestamp is the
+// decimal Unix-second value sent in X-Prism-Timestamp. The result has the form
+// "sha256=<hex>".
+func SignWebhook(secret []byte, timestamp string, body []byte) string {
 	mac := hmac.New(sha256.New, secret)
 	mac.Write([]byte(timestamp))
 	mac.Write([]byte("."))
 	mac.Write(body)
-	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	return webhookSignaturePrefix + hex.EncodeToString(mac.Sum(nil))
+}
+
+// VerifyWebhookSignature checks a received signature against the secret,
+// timestamp and exact request body. The comparison is constant-time. It
+// returns false for an empty secret, missing timestamp or signature, a value
+// without the sha256= prefix, or a malformed hexadecimal digest.
+func VerifyWebhookSignature(secret []byte, timestamp string, body []byte, signature string) bool {
+	if len(secret) == 0 || timestamp == "" || signature == "" {
+		return false
+	}
+	if !strings.HasPrefix(signature, webhookSignaturePrefix) {
+		return false
+	}
+	provided, err := hex.DecodeString(strings.TrimPrefix(signature, webhookSignaturePrefix))
+	if err != nil || len(provided) != sha256.Size {
+		return false
+	}
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte(timestamp))
+	mac.Write([]byte("."))
+	mac.Write(body)
+	return hmac.Equal(provided, mac.Sum(nil))
+}
+
+// VerifyWebhookRequest verifies the X-Prism-Timestamp and X-Prism-Signature
+// headers of r against body. The caller passes the exact body bytes it read;
+// the helper does not read or consume r.Body.
+func VerifyWebhookRequest(r *http.Request, secret []byte, body []byte) bool {
+	if r == nil {
+		return false
+	}
+	return VerifyWebhookSignature(secret, r.Header.Get(HeaderWebhookTimestamp), body, r.Header.Get(HeaderWebhookSignature))
 }
 
 func (w *Webhook) retryDelay(attempt int, lastErr error) time.Duration {

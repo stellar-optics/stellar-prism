@@ -75,6 +75,24 @@ type TimescaleConfig struct {
 	// caller may not create the extension, so this only matters when the
 	// fallback should be chosen without probing.
 	NoHypertable bool
+	// TransactionalCursor opts in to committing each page's rows and the
+	// stream cursor in one database transaction. It requires a database that
+	// implements TimescaleTxDatabase and TimescaleCursorLoader (the pgx
+	// adapter does). It is off by default.
+	TransactionalCursor bool
+	// CursorTable holds transactional cursor rows. Defaults to prism_cursors.
+	CursorTable string
+	// CursorKey is used when the cursor state does not carry its own key.
+	// Defaults to DefaultTimescaleCursorKey.
+	CursorKey string
+	// LeaseTable enables an in-transaction HA lease fence when set. The lease
+	// row identified by LeaseName must still be held by the committing
+	// instance at its epoch and be unexpired, or the transaction rolls back.
+	LeaseTable string
+	// LeaseName is the lease row name for LeaseTable. Defaults to prism-leader.
+	LeaseName string
+	// Now is injectable for deterministic lease-fence tests. Nil means time.Now.
+	Now func() time.Time
 }
 
 func (c TimescaleConfig) withDefaults() TimescaleConfig {
@@ -90,6 +108,12 @@ func (c TimescaleConfig) withDefaults() TimescaleConfig {
 	if c.FlushTimeout <= 0 {
 		c.FlushTimeout = DefaultTimescaleFlushTimeout
 	}
+	if c.CursorTable == "" {
+		c.CursorTable = stream.DefaultPGCursorTable
+	}
+	if c.LeaseName == "" {
+		c.LeaseName = stream.DefaultPGLeaseName
+	}
 	return c
 }
 
@@ -99,6 +123,17 @@ func (c TimescaleConfig) validate() error {
 	}
 	if _, err := parseTableName(c.Table); err != nil {
 		return err
+	}
+	if len(c.CursorTable) > maxSQLIdentifierLen || !validIdentifier(c.CursorTable) {
+		return fmt.Errorf("timescale: cursor table %q is not a valid identifier", c.CursorTable)
+	}
+	if c.LeaseTable != "" {
+		if len(c.LeaseTable) > maxSQLIdentifierLen || !validIdentifier(c.LeaseTable) {
+			return fmt.Errorf("timescale: lease table %q is not a valid identifier", c.LeaseTable)
+		}
+		if strings.TrimSpace(c.LeaseName) == "" {
+			return fmt.Errorf("timescale: lease name is required when lease table is set")
+		}
 	}
 	return nil
 }
@@ -120,6 +155,7 @@ type Timescale struct {
 	rows       [][]any
 	pendingErr error
 	closed     bool
+	txOpen     bool
 	written    int64
 	flushes    int
 
@@ -191,6 +227,17 @@ func newTimescale(ctx context.Context, db TimescaleDatabase, pool *pgxpool.Pool,
 	hypertable, err := ensureTimescaleSchema(ctx, db, cfg)
 	if err != nil {
 		return nil, err
+	}
+	if cfg.TransactionalCursor {
+		if _, ok := db.(TimescaleTxDatabase); !ok {
+			return nil, fmt.Errorf("timescale: transactional cursor requires a database with transaction support")
+		}
+		if _, ok := db.(TimescaleCursorLoader); !ok {
+			return nil, fmt.Errorf("timescale: transactional cursor requires a database that can load cursors")
+		}
+		if err := db.Exec(ctx, createCursorTableSQL(cfg.CursorTable)); err != nil {
+			return nil, fmt.Errorf("timescale: creating cursor table %s: %w", cfg.CursorTable, err)
+		}
 	}
 
 	t := &Timescale{
@@ -546,6 +593,9 @@ func escapeLiteral(s string) string {
 	return strings.ReplaceAll(s, "'", "''")
 }
 
+// maxSQLIdentifierLen matches PostgreSQL's 63-byte identifier limit.
+const maxSQLIdentifierLen = 63
+
 // pgxDatabase adapts a pgx pool to TimescaleDatabase.
 type pgxDatabase struct {
 	pool *pgxpool.Pool
@@ -569,23 +619,9 @@ const timescaleStageTable = "prism_copy_stage"
 // are merged with ON CONFLICT DO NOTHING. That is what makes a replayed record
 // after a restart a no-op instead of a fatal duplicate-key error.
 func (d pgxDatabase) CopyRows(ctx context.Context, table string, columns []string, rows [][]any) (n int64, err error) {
-	ident, err := parseTableName(table)
-	if err != nil {
-		return 0, err
-	}
 	if len(rows) == 0 {
 		return 0, nil
 	}
-
-	quotedCols := make([]string, len(columns))
-	for i, c := range columns {
-		if !validIdentifier(c) {
-			return 0, fmt.Errorf("timescale: invalid column name %q", c)
-		}
-		quotedCols[i] = pgx.Identifier{c}.Sanitize()
-	}
-	colList := strings.Join(quotedCols, ", ")
-
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("timescale: begin: %w", err)
@@ -598,7 +634,36 @@ func (d pgxDatabase) CopyRows(ctx context.Context, table string, columns []strin
 			err = fmt.Errorf("timescale: rollback: %w", rbErr)
 		}
 	}()
+	n, err = copyRowsPG(ctx, tx, table, columns, rows)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("timescale: commit: %w", err)
+	}
+	return n, nil
+}
 
+// copyRowsPG copies rows into a temporary staging table and merges them with
+// ON CONFLICT DO NOTHING inside the caller's transaction. That makes replayed
+// records idempotent while allowing the caller to commit the rows together
+// with cursor state.
+func copyRowsPG(ctx context.Context, tx pgx.Tx, table string, columns []string, rows [][]any) (int64, error) {
+	ident, err := parseTableName(table)
+	if err != nil {
+		return 0, err
+	}
+	if len(rows) == 0 {
+		return 0, nil
+	}
+	quotedCols := make([]string, len(columns))
+	for i, c := range columns {
+		if !validIdentifier(c) {
+			return 0, fmt.Errorf("timescale: invalid column name %q", c)
+		}
+		quotedCols[i] = pgx.Identifier{c}.Sanitize()
+	}
+	colList := strings.Join(quotedCols, ", ")
 	stage := pgx.Identifier{timescaleStageTable}.Sanitize()
 	dest := ident.Sanitize()
 	if _, err := tx.Exec(ctx, fmt.Sprintf(
@@ -613,11 +678,5 @@ func (d pgxDatabase) CopyRows(ctx context.Context, table string, columns []strin
 		dest, colList, colList, stage)); err != nil {
 		return 0, fmt.Errorf("timescale: merge: %w", err)
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return 0, fmt.Errorf("timescale: commit: %w", err)
-	}
-
-	// Rows already present are counted as processed, not as an error: the
-	// sink's contract is at-least-once delivery.
 	return int64(len(rows)), nil
 }
