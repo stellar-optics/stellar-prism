@@ -437,6 +437,8 @@ prism aggregate [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -446,6 +448,8 @@ prism aggregate [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -747,6 +751,8 @@ prism benchmark [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -756,6 +762,8 @@ prism benchmark [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -1022,6 +1030,8 @@ prism contracts [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -1031,6 +1041,8 @@ prism contracts [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -1277,6 +1289,8 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -1286,6 +1300,8 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -1463,6 +1479,8 @@ prism dlq replay <file|dir> [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -1472,6 +1490,8 @@ prism dlq replay <file|dir> [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -1777,6 +1797,8 @@ prism events [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -1786,6 +1808,8 @@ prism events [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -2045,6 +2069,8 @@ prism fee-stats [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -2054,6 +2080,8 @@ prism fee-stats [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -2461,6 +2489,8 @@ prism ledgers [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -2470,6 +2500,8 @@ prism ledgers [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -2693,6 +2725,8 @@ prism operations [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -2702,6 +2736,8 @@ prism operations [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -2859,6 +2895,8 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -2868,6 +2906,8 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -3133,6 +3173,8 @@ prism serve [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -3142,6 +3184,8 @@ prism serve [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -3368,6 +3412,8 @@ prism simulate [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -3377,6 +3423,8 @@ prism simulate [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -3614,6 +3662,8 @@ prism storage [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -3623,6 +3673,8 @@ prism storage [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -3855,6 +3907,8 @@ prism trades [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -3864,6 +3918,8 @@ prism trades [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -4107,6 +4163,8 @@ prism transactions [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -4116,6 +4174,8 @@ prism transactions [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -4458,6 +4518,8 @@ prism wasm [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -4467,6 +4529,8 @@ prism wasm [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
