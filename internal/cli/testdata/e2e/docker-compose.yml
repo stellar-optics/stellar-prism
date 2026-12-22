@@ -16,7 +16,7 @@
 
 services:
   quickstart:
-    image: ${PRISM_E2E_IMAGE:-stellar/quickstart:v23.0.0}
+    image: ${PRISM_E2E_IMAGE:-stellar/quickstart:testing}
     container_name: prism-e2e-quickstart
     # Standalone ("local") network with the Soroban RPC endpoint enabled.
     command: ["--local", "--enable-soroban-rpc"]

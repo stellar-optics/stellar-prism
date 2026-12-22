@@ -125,6 +125,10 @@ const (
 	defaultE2ERPCURL = "http://127.0.0.1:8000/soroban/rpc"
 	// defaultE2EFriendbotURL is Quickstart's friendbot on the same port.
 	defaultE2EFriendbotURL = "http://127.0.0.1:8000/friendbot"
+	// defaultE2ENetwork is the network Quickstart runs in standalone mode;
+	// the mock server advertises testnet.
+	defaultE2ENetworkLive       = "standalone"
+	defaultE2ENetworkMock       = "testnet"
 
 	// e2eReadyTimeout bounds how long Quickstart may take to answer.
 	e2eReadyTimeout = 3 * time.Minute
@@ -224,6 +228,13 @@ func requireNetwork(t *testing.T) string {
 		return srv.URL
 	}
 	return e2eRPCURL()
+}
+
+func e2eNetwork() string {
+	if os.Getenv(e2eEnableEnv) == "" {
+		return defaultE2ENetworkMock
+	}
+	return defaultE2ENetworkLive
 }
 
 // composeCommand prefers the Compose v2 plugin and falls back to the standalone
@@ -424,6 +435,7 @@ func TestE2EStreamsTransactionsFromLocalNetwork(t *testing.T) {
 	stdout, stderr := runPrism(t,
 		"transactions",
 		"--rpc-url", rpcURL,
+		"--network", e2eNetwork(),
 		"--from", strconv.FormatUint(uint64(ledger), 10),
 		"--json",
 		"--poll", "1s",
@@ -466,7 +478,7 @@ func TestE2EExplainsSubmittedTransaction(t *testing.T) {
 	hash, _ := fundAccount(t, rpcURL)
 	waitForTransaction(t, rpcURL, hash)
 
-	stdout, _ := runPrism(t, "tx", hash, "--rpc-url", rpcURL, "--color", "never")
+	stdout, _ := runPrism(t, "tx", hash, "--rpc-url", rpcURL, "--network", e2eNetwork(), "--color", "never")
 	for _, want := range []string{"Source", "Operations", "Outcome"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("explain output does not contain %q\n%s", want, stdout)
@@ -483,6 +495,7 @@ func TestE2EStreamsLedgers(t *testing.T) {
 	stdout, _ := runPrism(t,
 		"ledgers",
 		"--rpc-url", rpcURL,
+		"--network", e2eNetwork(),
 		"--from", strconv.FormatUint(uint64(ledger), 10),
 		"--json",
 		"--limit", "1",
@@ -514,6 +527,7 @@ func TestE2EBackfillWorkersDrainRealRange(t *testing.T) {
 	stdout, _ := runPrism(t,
 		"transactions",
 		"--rpc-url", rpcURL,
+		"--network", e2eNetwork(),
 		"--from", strconv.FormatUint(uint64(from), 10),
 		"--json",
 		"--page-size", "2",
@@ -563,6 +577,7 @@ func TestE2EFollowStopsCleanlyOnCancel(t *testing.T) {
 	root.SetArgs([]string{
 		"transactions",
 		"--rpc-url", rpcURL,
+		"--network", e2eNetwork(),
 		"--from", strconv.FormatUint(uint64(ledger), 10),
 		"--follow",
 		"--json",

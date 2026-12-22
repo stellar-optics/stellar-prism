@@ -5,7 +5,7 @@ test:
 
 # Quickstart image the end-to-end suite runs against by default. CI overrides
 # it to test the pin and, in a separate job, the latest upstream image.
-PRISM_E2E_IMAGE ?= stellar/quickstart:v23.0.0
+PRISM_E2E_IMAGE ?= stellar/quickstart:testing
 
 # End-to-end suite against a real network. Starts a local Stellar Quickstart
 # container, streams from it, and removes it again. Opt-in because it needs
