@@ -47,6 +47,7 @@ type sinkFlags struct {
 	cloudBucket              string
 	cloudPrefix              string
 	cloudRegion              string
+	cloudPathStyle           bool
 	cloudRecords             int
 	cloudBytes               int
 	cloudTimeout             time.Duration
@@ -175,7 +176,9 @@ func (s *sinkFlags) register(cmd *cobra.Command) {
 	flags.StringVar(&s.cloudPrefix, "cloud-prefix", "prism",
 		"key prefix for archived objects")
 	flags.StringVar(&s.cloudRegion, "cloud-region", "",
-		"S3 signing region (default us-east-1)")
+		"S3 signing region (default from AWS SDK config or us-east-1)")
+	flags.BoolVar(&s.cloudPathStyle, "cloud-path-style", true,
+		"use path-style S3 addressing instead of virtual-hosted style")
 	flags.IntVar(&s.cloudRecords, "cloud-batch-records", 1000,
 		"archive a chunk after this many records")
 	flags.IntVar(&s.cloudBytes, "cloud-batch-bytes", 8<<20,
@@ -1070,19 +1073,18 @@ func (s *sinkFlags) objectStore() (sink.ObjectStore, error) {
 			AccessToken: token,
 		})
 	case "s3":
-		accessKey := os.Getenv(awsAccessKeyEnvVar)
-		secretKey := os.Getenv(awsSecretKeyEnvVar)
-		if accessKey == "" || secretKey == "" {
-			return nil, fmt.Errorf("--cloud-provider s3 needs %s and %s",
-				awsAccessKeyEnvVar, awsSecretKeyEnvVar)
+		region := s.cloudRegion
+		if region == "" {
+			region = s.awsRegion
 		}
 		return sink.NewS3Store(sink.S3Options{
-			Endpoint:     s.cloudURL,
-			Bucket:       s.cloudBucket,
-			Region:       s.cloudRegion,
-			AccessKey:    accessKey,
-			SecretKey:    secretKey,
-			SessionToken: os.Getenv(awsSessionEnvVar),
+			Endpoint:      s.cloudURL,
+			Bucket:        s.cloudBucket,
+			Region:        region,
+			AccessKey:     os.Getenv(awsAccessKeyEnvVar),
+			SecretKey:     os.Getenv(awsSecretKeyEnvVar),
+			SessionToken:  os.Getenv(awsSessionEnvVar),
+			VirtualHosted: !s.cloudPathStyle,
 		})
 	default:
 		return nil, fmt.Errorf(`invalid --cloud-provider %q: want "s3" or "gcs"`, s.cloudProvider)

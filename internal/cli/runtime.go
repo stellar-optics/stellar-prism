@@ -272,21 +272,12 @@ func stateKeySource(sf *streamFlags) (stream.KeySource, error) {
 func kmsKeySource(sf *streamFlags) (stream.KeySource, error) {
 	switch strings.ToLower(sf.stateKMSProvider) {
 	case "aws":
-		accessKey := os.Getenv(awsAccessKeyEnvVar)
-		secretKey := os.Getenv(awsSecretKeyEnvVar)
-		if accessKey == "" || secretKey == "" {
-			return nil, fmt.Errorf("--state-kms-provider aws needs %s and %s",
-				awsAccessKeyEnvVar, awsSecretKeyEnvVar)
-		}
-		region := sf.stateKMSRegion
-		if region == "" {
-			region = os.Getenv("AWS_REGION")
-		}
 		client, err := stream.NewAWSKMSClient(stream.AWSKMSOptions{
 			KeyID:        sf.stateKMSKeyID,
-			Region:       region,
-			AccessKey:    accessKey,
-			SecretKey:    secretKey,
+			Region:       sf.stateKMSRegion,
+			Endpoint:     sf.stateKMSEndpoint,
+			AccessKey:    os.Getenv(awsAccessKeyEnvVar),
+			SecretKey:    os.Getenv(awsSecretKeyEnvVar),
 			SessionToken: os.Getenv(awsSessionEnvVar),
 		})
 		if err != nil {
@@ -306,6 +297,7 @@ func kmsKeySource(sf *streamFlags) (stream.KeySource, error) {
 		client, err := stream.NewGCPKMSClient(stream.GCPKMSOptions{
 			KeyName:     sf.stateKMSKeyID,
 			AccessToken: token,
+			Endpoint:    sf.stateKMSEndpoint,
 		})
 		if err != nil {
 			return nil, err

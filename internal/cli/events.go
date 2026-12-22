@@ -130,6 +130,8 @@ type streamFlags struct {
 	kmsKeyID      string
 	// stateKMSRegion is the region of the AWS key.
 	stateKMSRegion string
+	// stateKMSEndpoint overrides the KMS service URL.
+	stateKMSEndpoint string
 
 	// stateRedisURL is the Redis instance backing cursor metadata.
 	stateRedisURL string
@@ -343,7 +345,9 @@ func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
 	cmd.Flags().StringVar(&s.kmsKeyID, "kms-key-id", "",
 		"alias for --state-kms-key-id: the key to use in the key management service")
 	cmd.Flags().StringVar(&s.stateKMSRegion, "state-kms-region", "",
-		"region of the AWS key (default us-east-1, else $AWS_REGION)")
+		"region of the AWS key (default from AWS SDK config or us-east-1)")
+	cmd.Flags().StringVar(&s.stateKMSEndpoint, "state-kms-endpoint", "",
+		"override the KMS endpoint URL")
 	cmd.Flags().StringVar(&s.stateKMSTokenEnv, "state-kms-token-env", gcsTokenEnvVar,
 		"environment variable holding the OAuth token used to reach the GCP key service")
 	cmd.Flags().StringVar(&s.stateRedisURL, "state-redis-url", "",
@@ -724,6 +728,9 @@ func (s *streamFlags) validateStateEncryption(cmd *cobra.Command) error {
 	if s.stateKMSRegion != "" && s.stateKMSProvider == "" {
 		return fmt.Errorf("--state-kms-region requires --state-kms-provider")
 	}
+	if s.stateKMSEndpoint != "" && s.stateKMSProvider == "" {
+		return fmt.Errorf("--state-kms-endpoint requires --state-kms-provider")
+	}
 	if s.stateKMSTokenEnv != "" && cmd.Flags().Changed("state-kms-token-env") && s.stateKMSProvider == "" {
 		return fmt.Errorf("--state-kms-token-env requires --state-kms-provider")
 	}
@@ -737,6 +744,7 @@ func (s *streamFlags) validateStateEncryption(cmd *cobra.Command) error {
 		"state-kms-provider",
 		"state-kms-key-id",
 		"state-kms-region",
+		"state-kms-endpoint",
 		"state-kms-token-env",
 	} {
 		if cmd.Flags().Changed(name) {

@@ -546,8 +546,8 @@ func TestSinkFlagValidation(t *testing.T) {
 	}
 }
 
-func TestCloudS3NeedsCredentials(t *testing.T) {
-	t.Setenv(awsAccessKeyEnvVar, "")
+func TestCloudS3RejectsPartialStaticCredentials(t *testing.T) {
+	t.Setenv(awsAccessKeyEnvVar, "ONLY_ACCESS_KEY")
 	t.Setenv(awsSecretKeyEnvVar, "")
 
 	srv := fakerpc.NewServer(fakerpc.MakeEvents(16000, 1), fakerpc.WithPageLimit(10))
@@ -558,10 +558,10 @@ func TestCloudS3NeedsCredentials(t *testing.T) {
 		"--cloud-url", "https://s3.example.com",
 		"--cloud-bucket", "bucket")
 	if err == nil {
-		t.Fatal("Execute() error = nil, want a missing-credentials failure")
+		t.Fatal("Execute() error = nil, want a partial-credentials failure")
 	}
-	if !strings.Contains(err.Error(), awsAccessKeyEnvVar) {
-		t.Errorf("error = %q, want it to name %s", err, awsAccessKeyEnvVar)
+	if !strings.Contains(err.Error(), "AccessKey") {
+		t.Errorf("error = %q, want it to mention AccessKey", err)
 	}
 }
 
