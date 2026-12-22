@@ -236,22 +236,35 @@ func isTerminalWriter(w io.Writer) bool {
 
 // globalFlags holds options shared by every subcommand.
 type globalFlags struct {
-	dryRun           bool
-	serveSSE          string
-	serveWS           string
-		serveGRPC          string
-	serveReflection    string
-	grpcSlowClient     string
-	grpcQueueSize      int
-	tlsCert          string
-	tlsKey           string
-	tlsAutoReload    bool
-	tlsClientCA      string
-	serveAuthToken   string
-	onAuthReject     func()
-	network          string
-	skipNetworkCheck bool
-	strictProtocol   bool
+	dryRun                bool
+	serveSSE              string
+	serveWS               string
+	serveGRPC             string
+	serveReflection       string
+	grpcSlowClient        string
+	grpcQueueSize         int
+	tlsCert               string
+	tlsKey                string
+	tlsAutoReload         bool
+	tlsClientCA           string
+	serveAuthToken        string
+	serveTokenFile        string
+	serveJWKSURL          string
+	serveJWTIssuer        string
+	serveJWTAudience      string
+	serveGRPCMaxRecvBytes int
+	serveGRPCMaxSendBytes int
+	serveGRPCMaxStreams   uint32
+	serveGRPCMaxConnIdle  time.Duration
+	serveGRPCMaxConnAge   time.Duration
+	serveGRPCKeepalive    time.Duration
+	serveGRPCKeepaliveTO  time.Duration
+	serveGRPCReflection   bool
+	onAuthReject          func()
+	onAuthClient          func(clientID, transport, outcome string)
+	network               string
+	skipNetworkCheck      bool
+	strictProtocol        bool
 	// color is one of "auto", "always" or "never", matching lens.
 	color string
 	// rpcURLs overrides the endpoints; empty falls back to the environment.
@@ -478,6 +491,18 @@ redacted before anything is written.`,
 	root.PersistentFlags().BoolVar(&g.tlsAutoReload, "tls-auto-reload", false, "dynamically reload TLS certificate on file change")
 	root.PersistentFlags().StringVar(&g.tlsClientCA, "tls-client-ca", "", "require and verify client certificates signed by this CA (PEM); enables mTLS")
 	root.PersistentFlags().StringVar(&g.serveAuthToken, "serve-auth-token", "", "require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN)")
+	root.PersistentFlags().StringVar(&g.serveTokenFile, "serve-token-file", "", "path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE)")
+	root.PersistentFlags().StringVar(&g.serveJWKSURL, "serve-jwks-url", "", "JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL)")
+	root.PersistentFlags().StringVar(&g.serveJWTIssuer, "serve-jwt-issuer", "", "expected JWT issuer (iss) claim")
+	root.PersistentFlags().StringVar(&g.serveJWTAudience, "serve-jwt-audience", "", "expected JWT audience (aud) claim")
+	root.PersistentFlags().IntVar(&g.serveGRPCMaxRecvBytes, "serve-grpc-max-recv-bytes", 4<<20, "maximum gRPC receive message size in bytes")
+	root.PersistentFlags().IntVar(&g.serveGRPCMaxSendBytes, "serve-grpc-max-send-bytes", 16<<20, "maximum gRPC send message size in bytes")
+	root.PersistentFlags().Uint32Var(&g.serveGRPCMaxStreams, "serve-grpc-max-streams", 128, "maximum concurrent gRPC streams per connection")
+	root.PersistentFlags().DurationVar(&g.serveGRPCMaxConnIdle, "serve-grpc-max-conn-idle", 5*time.Minute, "maximum idle time before closing a gRPC connection")
+	root.PersistentFlags().DurationVar(&g.serveGRPCMaxConnAge, "serve-grpc-max-conn-age", 30*time.Minute, "maximum age of a gRPC connection before graceful close")
+	root.PersistentFlags().DurationVar(&g.serveGRPCKeepalive, "serve-grpc-keepalive-time", 2*time.Minute, "gRPC server keepalive ping interval")
+	root.PersistentFlags().DurationVar(&g.serveGRPCKeepaliveTO, "serve-grpc-keepalive-timeout", 20*time.Second, "gRPC server keepalive ping acknowledgement timeout")
+	root.PersistentFlags().BoolVar(&g.serveGRPCReflection, "serve-grpc-reflection", false, "enable gRPC server reflection (for grpcurl/debugging)")
 
 	abiCmd := newABICmd(g, stdout, stderr)
 	abiCmd.AddCommand(newABIInspectCmd(g, stdout, stderr))

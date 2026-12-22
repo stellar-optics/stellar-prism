@@ -18,8 +18,6 @@ import (
 
 	"github.com/stellar-optics/stellar-prism/pkg/sink"
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
-	prismpb "github.com/stellar-optics/stellar-prism/proto"
-	"google.golang.org/grpc/reflection"
 )
 
 // serve reuses the event command's RPC filters and cursor lifecycle.
@@ -38,6 +36,10 @@ func newServeCmd(g *globalFlags, stdout, stderr io.Writer) *cobra.Command {
 	cmd.Flags().BoolVar(&g.tlsAutoReload, "tls-auto-reload", false, "dynamically reload TLS certificate on file change")
 	cmd.Flags().StringVar(&g.tlsClientCA, "tls-client-ca", "", "require and verify client certificates signed by this CA (PEM); enables mTLS")
 	cmd.Flags().StringVar(&g.serveAuthToken, "serve-auth-token", "", "require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN)")
+	cmd.Flags().StringVar(&g.serveTokenFile, "serve-token-file", "", "path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE)")
+	cmd.Flags().StringVar(&g.serveJWKSURL, "serve-jwks-url", "", "JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL)")
+	cmd.Flags().StringVar(&g.serveJWTIssuer, "serve-jwt-issuer", "", "expected JWT issuer (iss) claim")
+	cmd.Flags().StringVar(&g.serveJWTAudience, "serve-jwt-audience", "", "expected JWT audience (aud) claim")
 	flag := cmd.Flags().Lookup("follow")
 	flag.DefValue = "true"
 	if err := flag.Value.Set("true"); err != nil {
@@ -164,15 +166,58 @@ func startBroadcasts(ctx context.Context, g *globalFlags, out stream.Sink, stder
 	if authToken == "" {
 		authToken = os.Getenv("PRISM_SERVE_AUTH_TOKEN")
 	}
+	tokenFile := g.serveTokenFile
+	if tokenFile == "" {
+		tokenFile = os.Getenv("PRISM_SERVE_TOKEN_FILE")
+	}
+	jwksURL := g.serveJWKSURL
+	if jwksURL == "" {
+		jwksURL = os.Getenv("PRISM_SERVE_JWKS_URL")
+	}
+	var authenticator *sink.Authenticator
+	if authToken != "" || tokenFile != "" || jwksURL != "" {
+		var authErr error
+		authenticator, authErr = sink.NewAuthenticator(sink.AuthenticatorConfig{
+			SharedToken: authToken,
+			TokenFile:   tokenFile,
+			JWKS: sink.JWKSConfig{
+				JWKSURL:  jwksURL,
+				Issuer:   g.serveJWTIssuer,
+				Audience: g.serveJWTAudience,
+			},
+			OnReject: g.onAuthReject,
+			OnAuth: func(clientID, transport string, outcome sink.AuthOutcome) {
+				if g.onAuthClient != nil {
+					g.onAuthClient(clientID, transport, string(outcome))
+				}
+			},
+			OnClientLog: func(clientID, transport, remoteAddr string) {
+				fmt.Fprintf(stderr, "prism: auth client=%s transport=%s remote=%s\n", clientID, transport, remoteAddr)
+			},
+			OnReloadErr: func(err error) {
+				fmt.Fprintf(stderr, "prism: token file reload error: %v\n", err)
+			},
+		})
+		if authErr != nil {
+			return nil, nil, fmt.Errorf("serve auth setup: %w", authErr)
+		}
+	}
+	authEnabled := authenticator != nil && authenticator.Enabled()
+	watchCtx, cancelWatch := context.WithCancel(ctx)
+	if authenticator != nil && tokenFile != "" {
+		go authenticator.Watch(watchCtx)
+	}
 	var endpoints []endpoint
 	if g.serveSSE != "" {
 		s := sink.NewSseServerSink()
 		s.SetAuth(authToken, g.onAuthReject)
+		s.SetAuthenticator(authenticator)
 		endpoints = append(endpoints, endpoint{g.serveSSE, s, s, s.Close})
 	}
 	if g.serveWS != "" {
 		s := sink.NewWebSocketServerSink()
 		s.SetAuth(authToken, g.onAuthReject)
+		s.SetAuthenticator(authenticator)
 		endpoints = append(endpoints, endpoint{g.serveWS, s, s, s.Close})
 	}
 	var servers []*http.Server
@@ -180,6 +225,7 @@ func startBroadcasts(ctx context.Context, g *globalFlags, out stream.Sink, stder
 	var grpcServers []*grpc.Server
 	var grpcSinks []*sink.GRPCSink
 	cleanup := func() {
+		cancelWatch()
 		for _, e := range endpoints {
 			if err := e.close(); err != nil {
 				fmt.Fprintf(stderr, "prism: closing broadcast: %v\n", err)
@@ -238,7 +284,7 @@ func startBroadcasts(ctx context.Context, g *globalFlags, out stream.Sink, stder
 
 	combined := &broadcastOutput{next: out}
 	for _, e := range endpoints {
-		warnInsecureBind(stderr, e.address, tlsCfg != nil, authToken != "")
+		warnInsecureBind(stderr, e.address, tlsCfg != nil, authEnabled)
 		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", e.address)
 		if err != nil {
 			cleanup()
@@ -269,7 +315,7 @@ func startBroadcasts(ctx context.Context, g *globalFlags, out stream.Sink, stder
 		}()
 	}
 	if g.serveGRPC != "" {
-		warnInsecureBind(stderr, g.serveGRPC, tlsCfg != nil, authToken != "")
+		warnInsecureBind(stderr, g.serveGRPC, tlsCfg != nil, authEnabled)
 		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", g.serveGRPC)
 		if err != nil {
 			cleanup()
@@ -279,21 +325,41 @@ func startBroadcasts(ctx context.Context, g *globalFlags, out stream.Sink, stder
 			QueueSize:        g.grpcQueueSize,
 			SlowClientPolicy: g.grpcSlowClient,
 		})
+		grpcSink.SetAuthenticator(authenticator)
 		var grpcOpts []grpc.ServerOption
 		if tlsCfg != nil {
 			grpcOpts = append(grpcOpts, grpc.Creds(credentials.NewTLS(tlsCfg)))
 		}
-		if authToken != "" {
+		if authEnabled {
 			grpcOpts = append(grpcOpts,
-				grpc.ChainUnaryInterceptor(sink.BearerAuthUnaryInterceptor(authToken, g.onAuthReject)),
-				grpc.ChainStreamInterceptor(sink.BearerAuthStreamInterceptor(authToken, g.onAuthReject)),
+				grpc.ChainUnaryInterceptor(sink.MultiAuthUnaryInterceptor(authenticator)),
+				grpc.ChainStreamInterceptor(sink.MultiAuthStreamInterceptor(authenticator)),
 			)
 		}
-		server := grpc.NewServer(grpcOpts...)
-		prismpb.RegisterPrismStreamServer(server, grpcSink)
-		if g.serveReflection != "" {
-			reflection.Register(server)
+		grpcCfg := sink.DefaultGRPCServerConfig()
+		if g.serveGRPCMaxRecvBytes > 0 {
+			grpcCfg.MaxRecvMsgSize = g.serveGRPCMaxRecvBytes
 		}
+		if g.serveGRPCMaxSendBytes > 0 {
+			grpcCfg.MaxSendMsgSize = g.serveGRPCMaxSendBytes
+		}
+		if g.serveGRPCMaxStreams > 0 {
+			grpcCfg.MaxConcurrentStreams = g.serveGRPCMaxStreams
+		}
+		if g.serveGRPCMaxConnIdle > 0 {
+			grpcCfg.MaxConnectionIdle = g.serveGRPCMaxConnIdle
+		}
+		if g.serveGRPCMaxConnAge > 0 {
+			grpcCfg.MaxConnectionAge = g.serveGRPCMaxConnAge
+		}
+		if g.serveGRPCKeepalive > 0 {
+			grpcCfg.KeepaliveTime = g.serveGRPCKeepalive
+		}
+		if g.serveGRPCKeepaliveTO > 0 {
+			grpcCfg.KeepaliveTimeout = g.serveGRPCKeepaliveTO
+		}
+		grpcCfg.EnableReflection = g.serveGRPCReflection || g.serveReflection != ""
+		server, _ := sink.NewGRPCServer(grpcCfg, grpcSink, grpcOpts...)
 		listeners = append(listeners, listener)
 		grpcServers = append(grpcServers, server)
 		grpcSinks = append(grpcSinks, grpcSink)
