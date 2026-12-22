@@ -134,7 +134,13 @@ type streamFlags struct {
 	// stateRedisURL is the Redis instance backing cursor metadata.
 	stateRedisURL string
 	// stateRedisKey is the Redis key holding cursor metadata.
-	stateRedisKey string
+	stateRedisKey            string
+	stateRedisCA             string
+	stateRedisCert           string
+	stateRedisKeyFile        string
+	stateRedisSentinels      []string
+	stateRedisSentinelMaster string
+	stateRedisCluster        bool
 	// stateKMSTokenEnv names the environment variable holding the token
 	// used to reach the GCP key service.
 	stateKMSTokenEnv string
@@ -350,6 +356,20 @@ func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
 		"Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file)")
 	cmd.Flags().StringVar(&s.stateRedisKey, "state-redis-key", "",
 		"Redis key for durable cursor metadata (default prism:cursor:<stream_name>)")
+	cmd.Flags().StringVar(&s.stateRedisCA, "state-redis-ca", "",
+		"path to PEM CA bundle for verifying Redis TLS certificates")
+	cmd.Flags().StringVar(&s.stateRedisCert, "state-redis-cert", "",
+		"path to PEM client certificate for Redis mTLS")
+	cmd.Flags().StringVar(&s.stateRedisKeyFile, "state-redis-key-file", "",
+		"path to PEM client private key for Redis mTLS (also --state-redis-cert-key)")
+	cmd.Flags().StringVar(&s.stateRedisKeyFile, "state-redis-cert-key", "",
+		"alias for --state-redis-key-file")
+	cmd.Flags().StringSliceVar(&s.stateRedisSentinels, "state-redis-sentinel", nil,
+		"Redis Sentinel address(es) (host:port) for master discovery")
+	cmd.Flags().StringVar(&s.stateRedisSentinelMaster, "state-redis-sentinel-master", "",
+		"Redis Sentinel master name")
+	cmd.Flags().BoolVar(&s.stateRedisCluster, "state-redis-cluster", false,
+		"enable Redis Cluster MOVED/ASK redirect handling")
 	cmd.Flags().StringVar(&s.haBackend, "ha-backend", "",
 		`leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set)`)
 	cmd.Flags().StringVar(&s.haLeaseFile, "ha-lease-file", "",
@@ -597,8 +617,8 @@ func (s *streamFlags) validateRuntime() error {
 			return fmt.Errorf("--ha-backend postgres requires --ha-pg-dsn, --pg-dsn, or $%s", envPGDSN)
 		}
 	case "redis":
-		if s.haRedisURL == "" && s.stateRedisURL == "" && os.Getenv("PRISM_STATE_REDIS_URL") == "" {
-			return fmt.Errorf("--ha-backend redis requires --ha-redis-url, --state-redis-url, or $PRISM_STATE_REDIS_URL")
+		if s.haRedisURL == "" && s.stateRedisURL == "" && os.Getenv("PRISM_STATE_REDIS_URL") == "" && len(s.stateRedisSentinels) == 0 {
+			return fmt.Errorf("--ha-backend redis requires --ha-redis-url, --state-redis-url, --state-redis-sentinel, or $PRISM_STATE_REDIS_URL")
 		}
 	case "kubernetes":
 	default:
@@ -1739,6 +1759,11 @@ func runStream(
 	g.onAuthReject = func() {
 		if sf.sinks.metrics != nil {
 			sf.sinks.metrics.RecordAuthRejection()
+		}
+	}
+	g.onAuthClient = func(clientID, transport, outcome string) {
+		if sf.sinks.metrics != nil {
+			sf.sinks.metrics.RecordAuthClient(clientID, transport, outcome)
 		}
 	}
 	// The output is closed exactly once, whether the run ends normally, is

@@ -78,10 +78,24 @@ func isJournalState(sf *streamFlags) bool {
 		strings.HasSuffix(sf.stateFile, ".jsonl")
 }
 
+func redisClientOptions(sf *streamFlags) redisstate.RedisOptions {
+	if sf == nil {
+		return redisstate.RedisOptions{}
+	}
+	return redisstate.RedisOptions{
+		CAFile:             sf.stateRedisCA,
+		CertFile:           sf.stateRedisCert,
+		KeyFile:            sf.stateRedisKeyFile,
+		SentinelAddrs:      sf.stateRedisSentinels,
+		SentinelMasterName: sf.stateRedisSentinelMaster,
+		Cluster:            sf.stateRedisCluster,
+	}
+}
+
 // openRedisState connects to Redis and returns a metadata store backed by
 // it, along with a function that closes the connection.
-var openRedisState = func(ctx context.Context, redisURL, key string, stderr io.Writer) (stream.MetadataStore, func() error, error) {
-	client, err := redisstate.NewRedisClient(redisURL)
+var openRedisState = func(ctx context.Context, sf *streamFlags, redisURL, key string, stderr io.Writer) (stream.MetadataStore, func() error, error) {
+	client, err := redisstate.NewRedisClientWithOptions(redisURL, redisClientOptions(sf))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -102,7 +116,7 @@ var openRedisState = func(ctx context.Context, redisURL, key string, stderr io.W
 // management service decides how the checkpoints are sealed, and the key
 // itself never reaches the disk.
 func openCursorState(ctx context.Context, sf *streamFlags, key string, stderr io.Writer) (*cursorState, error) {
-	if sf.stateRedisURL == "" && (sf.stateFile == "" || !isJournalState(sf)) {
+	if sf.stateRedisURL == "" && len(sf.stateRedisSentinels) == 0 && (sf.stateFile == "" || !isJournalState(sf)) {
 		return nil, nil
 	}
 
@@ -114,12 +128,12 @@ func openCursorState(ctx context.Context, sf *streamFlags, key string, stderr io
 
 	var store stream.MetadataStore
 	var closeStore func() error
-	if sf.stateRedisURL != "" {
+	if sf.stateRedisURL != "" || len(sf.stateRedisSentinels) > 0 {
 		redisKey := sf.stateRedisKey
 		if redisKey == "" {
 			redisKey = "prism:cursor:" + key
 		}
-		st, closer, err := openRedisState(ctx, sf.stateRedisURL, redisKey, stderr)
+		st, closer, err := openRedisState(ctx, sf, sf.stateRedisURL, redisKey, stderr)
 		if err != nil {
 			return nil, err
 		}

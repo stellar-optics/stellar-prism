@@ -10,11 +10,13 @@ package state
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"reflect"
 	"strconv"
 	"strings"
@@ -948,13 +950,31 @@ func (b *RedisLeaseBackend) Read(ctx context.Context) (stream.LeaseRecord, bool,
 // Minimal TCP Redis client (RESP)
 // ---------------------------------------------------------------------------
 
+// RedisOptions configures TLS (custom CA and mTLS client certificates),
+// Sentinel master discovery, and Cluster redirect handling for [NewRedisClientWithOptions].
+type RedisOptions struct {
+	CAFile             string
+	CertFile           string
+	KeyFile            string
+	SentinelAddrs      []string
+	SentinelMasterName string
+	SentinelPassword   string
+	Cluster            bool
+}
+
 type redisTCPClient struct {
-	address  string
-	password string
-	username string
-	db       int
-	tls      bool
-	timeout  time.Duration
+	mu                 sync.RWMutex
+	address            string
+	password           string
+	username           string
+	db                 int
+	tls                bool
+	tlsBase            *tls.Config
+	sentinelAddrs      []string
+	sentinelMasterName string
+	sentinelPassword   string
+	cluster            bool
+	timeout            time.Duration
 }
 
 // NewRedisClient parses rawURL (redis:// or rediss://) and returns a minimal
@@ -966,12 +986,41 @@ type redisTCPClient struct {
 // integer, so operators are informed of typos like --redis-url "/l" which would
 // otherwise silently write cursors to DB 0.
 func NewRedisClient(rawURL string) (RedisClient, error) {
+	return NewRedisClientWithOptions(rawURL, RedisOptions{})
+}
+
+// NewRedisClientWithOptions constructs a Redis client with custom TLS,
+// Sentinel master discovery, and Cluster MOVED/ASK redirect handling.
+func NewRedisClientWithOptions(rawURL string, opts RedisOptions) (RedisClient, error) {
+	if (opts.CertFile != "") != (opts.KeyFile != "") {
+		return nil, errors.New("both redis cert and key files must be provided for mTLS")
+	}
+	if len(opts.SentinelAddrs) > 0 && strings.TrimSpace(opts.SentinelMasterName) == "" {
+		return nil, errors.New("redis sentinel master name is required when sentinel addresses are configured")
+	}
+	if strings.TrimSpace(opts.SentinelMasterName) != "" && len(opts.SentinelAddrs) == 0 {
+		return nil, errors.New("at least one redis sentinel address is required when sentinel master name is configured")
+	}
+
+	var tlsBase *tls.Config
+	useTLS := opts.CAFile != "" || opts.CertFile != ""
+	if rawURL == "" && len(opts.SentinelAddrs) > 0 {
+		if useTLS {
+			rawURL = "rediss://localhost:6379/0"
+		} else {
+			rawURL = "redis://localhost:6379/0"
+		}
+	}
+
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, fmt.Errorf("parsing redis url: %w", err)
 	}
 	if u.Scheme != "redis" && u.Scheme != "rediss" {
 		return nil, fmt.Errorf("redis url must use redis:// or rediss://")
+	}
+	if u.Scheme == "rediss" {
+		useTLS = true
 	}
 	host := u.Host
 	if host == "" {
@@ -996,49 +1045,93 @@ func NewRedisClient(rawURL string) (RedisClient, error) {
 		password, _ = u.User.Password()
 		username = u.User.Username()
 	}
-	return &redisTCPClient{
-		address:  host,
-		password: password,
-		username: username,
-		db:       db,
-		tls:      u.Scheme == "rediss",
-		timeout:  5 * time.Second,
-	}, nil
+
+	if useTLS {
+		tlsBase = &tls.Config{
+			MinVersion: tls.VersionTLS12,
+		}
+		if opts.CAFile != "" {
+			pemBytes, err := os.ReadFile(opts.CAFile)
+			if err != nil {
+				return nil, fmt.Errorf("read redis CA file %s: %w", opts.CAFile, err)
+			}
+			pool := x509.NewCertPool()
+			if !pool.AppendCertsFromPEM(pemBytes) {
+				return nil, fmt.Errorf("redis CA file %s contains no valid certificates", opts.CAFile)
+			}
+			tlsBase.RootCAs = pool
+		}
+		if opts.CertFile != "" && opts.KeyFile != "" {
+			cert, err := tls.LoadX509KeyPair(opts.CertFile, opts.KeyFile)
+			if err != nil {
+				return nil, fmt.Errorf("load redis client cert/key: %w", err)
+			}
+			tlsBase.Certificates = []tls.Certificate{cert}
+		}
+	}
+
+	c := &redisTCPClient{
+		address:            host,
+		password:           password,
+		username:           username,
+		db:                 db,
+		tls:                useTLS,
+		tlsBase:            tlsBase,
+		sentinelAddrs:      append([]string(nil), opts.SentinelAddrs...),
+		sentinelMasterName: strings.TrimSpace(opts.SentinelMasterName),
+		sentinelPassword:   opts.SentinelPassword,
+		cluster:            opts.Cluster,
+		timeout:            5 * time.Second,
+	}
+	if c.sentinelMasterName != "" {
+		if _, err := c.resolveSentinelMaster(context.Background()); err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
 }
 
-func (c *redisTCPClient) dial() (net.Conn, error) {
-	var conn net.Conn
-	var err error
+func (c *redisTCPClient) tlsConfigFor(addr string) *tls.Config {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	var cfg *tls.Config
+	if c.tlsBase != nil {
+		cfg = c.tlsBase.Clone()
+	} else {
+		cfg = &tls.Config{MinVersion: tls.VersionTLS12}
+	}
+	cfg.ServerName = host
+	return cfg
+}
 
+func (c *redisTCPClient) dialRaw(addr string) (net.Conn, error) {
 	if c.tls {
-		// For rediss://, establish a TLS connection with SNI.
-		rawConn, err := net.DialTimeout("tcp", c.address, c.timeout)
+		rawConn, err := net.DialTimeout("tcp", addr, c.timeout)
 		if err != nil {
 			return nil, err
 		}
 		if err := rawConn.SetDeadline(time.Now().Add(c.timeout)); err != nil {
 			return nil, errors.Join(err, rawConn.Close())
 		}
-		// Configure TLS with SNI set to the host and minimum TLS version 1.2.
-		tlsConfig := &tls.Config{
-			ServerName: c.address, // hostname for SNI
-			MinVersion: tls.VersionTLS12,
-		}
-		conn = tls.Client(rawConn, tlsConfig)
-	} else {
-		conn, err = net.DialTimeout("tcp", c.address, c.timeout)
-		if err != nil {
-			return nil, err
-		}
-		if err := conn.SetDeadline(time.Now().Add(c.timeout)); err != nil {
-			return nil, errors.Join(err, conn.Close())
-		}
+		return tls.Client(rawConn, c.tlsConfigFor(addr)), nil
 	}
+	conn, err := net.DialTimeout("tcp", addr, c.timeout)
+	if err != nil {
+		return nil, err
+	}
+	if err := conn.SetDeadline(time.Now().Add(c.timeout)); err != nil {
+		return nil, errors.Join(err, conn.Close())
+	}
+	return conn, nil
+}
 
-	// AUTH: send AUTH <username> <password> when a username is present,
-	// otherwise just AUTH <password>. Redis 6+ ACL usernames require the
-	// two-argument form; without a username Redis authenticates as default
-	// and fails with WRONGPASS.
+func (c *redisTCPClient) dialAddr(addr string) (net.Conn, error) {
+	conn, err := c.dialRaw(addr)
+	if err != nil {
+		return nil, err
+	}
 	if c.password != "" {
 		if c.username != "" {
 			if _, err := c.doConn(conn, "AUTH", c.username, c.password); err != nil {
@@ -1058,24 +1151,135 @@ func (c *redisTCPClient) dial() (net.Conn, error) {
 	return conn, nil
 }
 
-func (c *redisTCPClient) do(ctx context.Context, args ...string) (res any, err error) {
-	conn, err := c.dial()
-	if err != nil {
-		return nil, err
+func (c *redisTCPClient) resolveSentinelMaster(ctx context.Context) (string, error) {
+	var errs []error
+	for _, saddr := range c.sentinelAddrs {
+		conn, err := c.dialRaw(saddr)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("sentinel %s: %w", saddr, err))
+			continue
+		}
+		if ctx != nil {
+			if d, ok := ctx.Deadline(); ok {
+				_ = conn.SetDeadline(d)
+			}
+		}
+		if c.sentinelPassword != "" {
+			if _, err := c.doConn(conn, "AUTH", c.sentinelPassword); err != nil {
+				_ = conn.Close()
+				errs = append(errs, fmt.Errorf("sentinel %s auth: %w", saddr, err))
+				continue
+			}
+		}
+		res, err := c.doConn(conn, "SENTINEL", "get-master-addr-by-name", c.sentinelMasterName)
+		_ = conn.Close()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("sentinel %s query: %w", saddr, err))
+			continue
+		}
+		arr, ok := res.([]any)
+		if !ok || len(arr) != 2 {
+			errs = append(errs, fmt.Errorf("sentinel %s returned unexpected master reply %T", saddr, res))
+			continue
+		}
+		host, _ := arr[0].(string)
+		port, _ := arr[1].(string)
+		if host == "" || port == "" {
+			errs = append(errs, fmt.Errorf("sentinel %s returned empty master address", saddr))
+			continue
+		}
+		master := net.JoinHostPort(host, port)
+		c.mu.Lock()
+		c.address = master
+		c.mu.Unlock()
+		return master, nil
 	}
-	defer func() {
+	return "", fmt.Errorf("redis sentinel discovery failed for %q: %w", c.sentinelMasterName, errors.Join(errs...))
+}
+
+func (c *redisTCPClient) currentAddress() string {
+	c.mu.RLock()
+	addr := c.address
+	c.mu.RUnlock()
+	return addr
+}
+
+func (c *redisTCPClient) do(ctx context.Context, args ...string) (res any, err error) {
+	const maxHops = 5
+	addr := c.currentAddress()
+	asking := false
+	sentinelRefreshed := false
+
+	for hop := 0; hop <= maxHops; hop++ {
+		conn, derr := c.dialAddr(addr)
+		if derr != nil {
+			if c.sentinelMasterName != "" && !sentinelRefreshed {
+				sentinelRefreshed = true
+				if newMaster, rerr := c.resolveSentinelMaster(ctx); rerr == nil {
+					addr = newMaster
+					continue
+				}
+			}
+			return nil, derr
+		}
+		if ctx != nil {
+			if d, ok := ctx.Deadline(); ok {
+				if serr := conn.SetDeadline(d); serr != nil {
+					_ = conn.Close()
+					return nil, serr
+				}
+			}
+		}
+		if asking {
+			if _, aerr := c.doConn(conn, "ASKING"); aerr != nil {
+				_ = conn.Close()
+				return nil, aerr
+			}
+			asking = false
+		}
+		res, err = c.doConn(conn, args...)
 		if cerr := conn.Close(); cerr != nil && err == nil {
 			err = cerr
 		}
-	}()
-	if ctx != nil {
-		if d, ok := ctx.Deadline(); ok {
-			if err := conn.SetDeadline(d); err != nil {
-				return nil, err
+		if err == nil {
+			return res, nil
+		}
+		msg := err.Error()
+		if c.sentinelMasterName != "" && !sentinelRefreshed && strings.HasPrefix(msg, "READONLY") {
+			sentinelRefreshed = true
+			if newMaster, rerr := c.resolveSentinelMaster(ctx); rerr == nil {
+				addr = newMaster
+				continue
 			}
 		}
+		if target, isAsk, ok := parseClusterRedirect(msg); ok {
+			addr = target
+			asking = isAsk
+			if !isAsk && c.cluster {
+				c.mu.Lock()
+				c.address = target
+				c.mu.Unlock()
+			}
+			continue
+		}
+		return nil, err
 	}
-	return c.doConn(conn, args...)
+	return nil, err
+}
+
+func parseClusterRedirect(errMsg string) (addr string, asking bool, ok bool) {
+	fields := strings.Fields(errMsg)
+	if len(fields) != 3 {
+		return "", false, false
+	}
+	switch fields[0] {
+	case "MOVED":
+		return fields[2], false, true
+	case "ASK":
+		return fields[2], true, true
+	default:
+		return "", false, false
+	}
 }
 
 func (c *redisTCPClient) doConn(conn net.Conn, args ...string) (any, error) {
