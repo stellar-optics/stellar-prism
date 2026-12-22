@@ -24,6 +24,7 @@ import (
 	"github.com/stellar/go-stellar-sdk/xdr"
 
 	"github.com/stellar-optics/stellar-prism/internal/fakerpc"
+	"github.com/stellar-optics/stellar-prism/pkg/sink"
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
 )
 
@@ -446,5 +447,23 @@ func TestTransactionMemoCombinesWithStatusAndCursorState(t *testing.T) {
 	}
 	if entries := stateEntries(t, path, "transactions"); len(entries) == 0 {
 		t.Fatal("default cursor key changed")
+	}
+}
+
+func TestServeTokenCommand(t *testing.T) {
+	stdout, _, err := run(t, "serve", "token",
+		"--serve-auth-token", "mint-secret",
+		"--serve-token-ttl", "10m",
+		"--serve-token-scope", "sse",
+	)
+	if err != nil {
+		t.Fatalf("Execute(serve token) error = %v", err)
+	}
+	tok := strings.TrimSpace(stdout)
+	if !sink.VerifyServeToken("mint-secret", tok, "sse", time.Now()) {
+		t.Errorf("VerifyServeToken(sse) = false for minted token %q", tok)
+	}
+	if sink.VerifyServeToken("mint-secret", tok, "ws", time.Now()) {
+		t.Errorf("VerifyServeToken(ws) = true for sse-scoped token %q", tok)
 	}
 }

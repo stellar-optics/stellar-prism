@@ -236,22 +236,25 @@ func isTerminalWriter(w io.Writer) bool {
 
 // globalFlags holds options shared by every subcommand.
 type globalFlags struct {
-	dryRun           bool
-	serveSSE          string
-	serveWS           string
-		serveGRPC          string
-	serveReflection    string
-	grpcSlowClient     string
-	grpcQueueSize      int
-	tlsCert          string
-	tlsKey           string
-	tlsAutoReload    bool
-	tlsClientCA      string
-	serveAuthToken   string
-	onAuthReject     func()
-	network          string
-	skipNetworkCheck bool
-	strictProtocol   bool
+	dryRun              bool
+	serveSSE            string
+	serveWS             string
+	serveGRPC           string
+	serveReflection     string
+	grpcSlowClient      string
+	grpcQueueSize       int
+	tlsCert             string
+	tlsKey              string
+	tlsAutoReload       bool
+	tlsClientCA         string
+	serveAuthToken      string
+	serveAllowedOrigins []string
+	serveTokenTTL       time.Duration
+	serveTokenScope     string
+	onAuthReject        func()
+	network             string
+	skipNetworkCheck    bool
+	strictProtocol      bool
 	// color is one of "auto", "always" or "never", matching lens.
 	color string
 	// rpcURLs overrides the endpoints; empty falls back to the environment.
@@ -478,6 +481,9 @@ redacted before anything is written.`,
 	root.PersistentFlags().BoolVar(&g.tlsAutoReload, "tls-auto-reload", false, "dynamically reload TLS certificate on file change")
 	root.PersistentFlags().StringVar(&g.tlsClientCA, "tls-client-ca", "", "require and verify client certificates signed by this CA (PEM); enables mTLS")
 	root.PersistentFlags().StringVar(&g.serveAuthToken, "serve-auth-token", "", "require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN)")
+	root.PersistentFlags().StringSliceVar(&g.serveAllowedOrigins, "serve-allowed-origins", nil, "allowed Origin headers for served SSE and WebSocket endpoints")
+	root.PersistentFlags().DurationVar(&g.serveTokenTTL, "serve-token-ttl", 15*time.Minute, "lifetime for minted browser URL tokens")
+	root.PersistentFlags().StringVar(&g.serveTokenScope, "serve-token-scope", "*", "scope for minted browser URL tokens (sse, ws, or *)")
 
 	abiCmd := newABICmd(g, stdout, stderr)
 	abiCmd.AddCommand(newABIInspectCmd(g, stdout, stderr))

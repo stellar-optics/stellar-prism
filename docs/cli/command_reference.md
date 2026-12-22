@@ -10,6 +10,8 @@ Accepted by every command.
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -21,12 +23,18 @@ Accepted by every command.
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -68,6 +76,8 @@ prism abi <contract-id> [flags]
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--function` | string | — | show only this function and decode any --arg values against it |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -79,12 +89,18 @@ prism abi <contract-id> [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--spec` | string | — | read the contract spec from a local .wasm or .json file instead of RPC |
 | `--spec-cache-dir` | string | `~/.cache/prism/specs` | directory to cache parsed contract specs on disk (empty disables disk cache) |
@@ -134,6 +150,8 @@ prism abi diff <old> <new> [flags]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -146,12 +164,18 @@ prism abi diff <old> <new> [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -186,6 +210,8 @@ prism abi encode <contract-id> <function> [flags]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -197,12 +223,18 @@ prism abi encode <contract-id> <function> [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--spec` | string | — | read the contract spec from a local .wasm or .json file instead of RPC |
 | `--spec-cache-dir` | string | `~/.cache/prism/specs` | directory to cache parsed contract specs on disk (empty disables disk cache) |
@@ -242,6 +274,8 @@ prism abi inspect <contract-id> [flags]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -254,12 +288,18 @@ prism abi inspect <contract-id> [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -353,6 +393,8 @@ prism aggregate [flags]
 | `--from` | uint32 | — | start from this ledger and continue forward (default: the latest ledger) |
 | `--gap-archive-url` | string | — | alias for --archive-url |
 | `--gap-strategy` | string | `fail` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--ha-backend` | string | — | leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set) |
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-holder` | string | — | holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid) |
@@ -420,13 +462,19 @@ prism aggregate [flags]
 | `--rotate-keep` | int | — | keep at most this many rotated files (0 keeps all) |
 | `--rotate-size` | int64 | — | rotate the output file before a write would exceed this many bytes (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | duration | — | start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -574,6 +622,8 @@ prism audit [file|--] [flags]
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--file` | string | — | path to NDJSON file to audit (defaults to stdin) |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -585,12 +635,18 @@ prism audit [file|--] [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -641,6 +697,8 @@ prism audit-verify [file|--] [flags]
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--file` | string | — | path to the audit trail to verify (defaults to stdin) |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -654,12 +712,18 @@ prism audit-verify [file|--] [flags]
 | `--print-public-key` | bool | — | print the PEM public key the trail is signed with |
 | `--public-key` | string | — | path to a PEM public key the trail must be signed with |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -725,6 +789,8 @@ prism benchmark [flags]
 | `--cpu-profile` | string | — | write a pprof CPU profile covering the measured run to this file |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--duration` | duration | `30s` | run the benchmark for this long |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -748,12 +814,18 @@ prism benchmark [flags]
 | `--pubsub-ordering` | string | `contract` | Pub/Sub message ordering key mode: contract or none |
 | `--rate` | int | — | records per second to generate (0 runs at maximum speed) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
 | `--sink-amqp-queue` | string | `stellar.events` | durable AMQP queue to declare and bind to the exchange |
@@ -868,6 +940,8 @@ prism completion [bash|zsh|fish|powershell]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -879,12 +953,18 @@ prism completion [bash|zsh|fish|powershell]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -923,6 +1003,8 @@ prism config [flags]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -934,12 +1016,18 @@ prism config [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -972,6 +1060,8 @@ prism config show [command] [-- <flags>] [flags]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -983,12 +1073,18 @@ prism config show [command] [-- <flags>] [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -1019,6 +1115,8 @@ prism config validate [file] [flags]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -1030,12 +1128,18 @@ prism config validate [file] [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -1108,6 +1212,8 @@ prism contracts [flags]
 | `--from` | uint32 | — | start from this ledger and continue forward (default: the latest ledger) |
 | `--gap-archive-url` | string | — | alias for --archive-url |
 | `--gap-strategy` | string | `fail` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--ha-backend` | string | — | leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set) |
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-holder` | string | — | holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid) |
@@ -1175,13 +1281,19 @@ prism contracts [flags]
 | `--rotate-keep` | int | — | keep at most this many rotated files (0 keeps all) |
 | `--rotate-size` | int64 | — | rotate the output file before a write would exceed this many bytes (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | duration | — | start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -1380,6 +1492,8 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--from` | uint32 | — | start from this ledger and continue forward (default: the latest ledger) |
 | `--gap-archive-url` | string | — | alias for --archive-url |
 | `--gap-strategy` | string | `fail` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--ha-backend` | string | — | leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set) |
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-holder` | string | — | holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid) |
@@ -1447,13 +1561,19 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--rotate-keep` | int | — | keep at most this many rotated files (0 keeps all) |
 | `--rotate-size` | int64 | — | rotate the output file before a write would exceed this many bytes (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | duration | — | start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -1626,6 +1746,8 @@ prism dlq replay <file|dir> [flags]
 | `--dlq-dir` | string | — | path to the DLQ directory (one file per record) |
 | `--dlq-file` | string | — | path to the DLQ NDJSON file |
 | `--dry-run` | bool | — | print what would be sent without emitting |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -1650,12 +1772,18 @@ prism dlq replay <file|dir> [flags]
 | `--raw` | bool | — | leave XDR base64-encoded instead of decoding it |
 | `--record-id` | string | — | only entries with this record ID |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | string | — | only entries from this ledger sequence onwards |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -1757,6 +1885,8 @@ prism doctor [flags]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -1772,12 +1902,18 @@ prism doctor [flags]
 | `--pg-dsn-file` | string | — | read the value of --pg-dsn from this file (keeps the secret off the command line) |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint to test connectivity |
 | `--sse` | string | — | alias for --serve-sse |
@@ -1912,6 +2048,8 @@ prism events [flags]
 | `--from` | uint32 | — | start from this ledger and continue forward (default: the latest ledger) |
 | `--gap-archive-url` | string | — | alias for --archive-url |
 | `--gap-strategy` | string | `fail` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--ha-backend` | string | — | leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set) |
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-holder` | string | — | holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid) |
@@ -1980,14 +2118,20 @@ prism events [flags]
 | `--rotate-keep` | int | — | keep at most this many rotated files (0 keeps all) |
 | `--rotate-size` | int64 | — | rotate the output file before a write would exceed this many bytes (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--sample-rate` | float64 | — | fraction of matching events to emit deterministically (0.0 to 1.0; 0 disables) |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | duration | — | start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -2200,6 +2344,8 @@ prism fee-stats [flags]
 | `--from` | uint32 | — | start from this ledger and continue forward (default: the latest ledger) |
 | `--gap-archive-url` | string | — | alias for --archive-url |
 | `--gap-strategy` | string | `fail` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--ha-backend` | string | — | leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set) |
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-holder` | string | — | holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid) |
@@ -2266,13 +2412,19 @@ prism fee-stats [flags]
 | `--rotate-keep` | int | — | keep at most this many rotated files (0 keeps all) |
 | `--rotate-size` | int64 | — | rotate the output file before a write would exceed this many bytes (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | duration | — | start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -2400,6 +2552,8 @@ prism gendocs [man|markdown]
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dir` | string | `docs` | directory to write generated documentation into |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -2411,12 +2565,18 @@ prism gendocs [man|markdown]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -2461,6 +2621,8 @@ prism generate-types --contract CDLZF... --out ./events_gen.go [flags]
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--contract` | string | — | contract ID to generate types for (required) |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -2473,12 +2635,18 @@ prism generate-types --contract CDLZF... --out ./events_gen.go [flags]
 | `--out` | string | — | output file path (required) |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -2516,6 +2684,8 @@ prism health [flags]
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--fail-after` | int | — | with --follow, exit after this many consecutive unhealthy checks (0 keeps watching) |
 | `--follow` | bool | — | keep checking on an interval instead of exiting after one probe |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--health-timeout` | duration | `5s` | timeout for a single getHealth request |
 | `--highlight` | string | — | alias for --highlight-regex |
@@ -2531,12 +2701,18 @@ prism health [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -2633,6 +2809,8 @@ prism ledgers [flags]
 | `--from` | uint32 | — | start from this ledger and continue forward (default: the latest ledger) |
 | `--gap-archive-url` | string | — | alias for --archive-url |
 | `--gap-strategy` | string | `fail` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--ha-backend` | string | — | leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set) |
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-holder` | string | — | holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid) |
@@ -2699,13 +2877,19 @@ prism ledgers [flags]
 | `--rotate-keep` | int | — | keep at most this many rotated files (0 keeps all) |
 | `--rotate-size` | int64 | — | rotate the output file before a write would exceed this many bytes (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | duration | — | start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -2881,6 +3065,8 @@ prism operations [flags]
 | `--from` | uint32 | — | start from this ledger and continue forward (default: the latest ledger) |
 | `--gap-archive-url` | string | — | alias for --archive-url |
 | `--gap-strategy` | string | `fail` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--ha-backend` | string | — | leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set) |
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-holder` | string | — | holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid) |
@@ -2948,13 +3134,19 @@ prism operations [flags]
 | `--rotate-keep` | int | — | keep at most this many rotated files (0 keeps all) |
 | `--rotate-size` | int64 | — | rotate the output file before a write would exceed this many bytes (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | duration | — | start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -3109,6 +3301,8 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--end-ledger` | uint32 | — | end ledger sequence (inclusive) |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -3132,12 +3326,18 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--pubsub-ordering` | string | `contract` | Pub/Sub message ordering key mode: contract or none |
 | `--raw` | bool | — | leave XDR base64-encoded instead of decoding it |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
 | `--sink-amqp-queue` | string | `stellar.events` | durable AMQP queue to declare and bind to the exchange |
@@ -3248,6 +3448,8 @@ prism rewind [flags]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -3259,12 +3461,18 @@ prism rewind [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | state file to rewind |
@@ -3352,6 +3560,8 @@ prism serve [flags]
 | `--from` | uint32 | — | start from this ledger and continue forward (default: the latest ledger) |
 | `--gap-archive-url` | string | — | alias for --archive-url |
 | `--gap-strategy` | string | `fail` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--ha-backend` | string | — | leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set) |
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-holder` | string | — | holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid) |
@@ -3421,14 +3631,20 @@ prism serve [flags]
 | `--rotate-keep` | int | — | keep at most this many rotated files (0 keeps all) |
 | `--rotate-size` | int64 | — | rotate the output file before a write would exceed this many bytes (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--sample-rate` | float64 | — | fraction of matching events to emit deterministically (0.0 to 1.0; 0 disables) |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | duration | — | start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -3544,6 +3760,55 @@ prism serve --ws 127.0.0.1:8081
   prism serve --sse 127.0.0.1:8443 --tls-cert /path/to/cert.pem --tls-key /path/to/key.pem --tls-auto-reload
 ```
 
+#### prism serve token
+
+Mint a short-lived scoped URL token for browser SSE/WebSocket clients
+
+```text
+prism serve token [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+
 ### prism simulate
 
 Simulate a base64 TransactionEnvelope at each newly observed ledger
@@ -3608,6 +3873,8 @@ prism simulate [flags]
 | `--from` | uint32 | — | start from this ledger and continue forward (default: the latest ledger) |
 | `--gap-archive-url` | string | — | alias for --archive-url |
 | `--gap-strategy` | string | `fail` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--ha-backend` | string | — | leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set) |
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-holder` | string | — | holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid) |
@@ -3674,13 +3941,19 @@ prism simulate [flags]
 | `--rotate-keep` | int | — | keep at most this many rotated files (0 keeps all) |
 | `--rotate-size` | int64 | — | rotate the output file before a write would exceed this many bytes (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | duration | — | start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -3818,6 +4091,8 @@ prism state [flags]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -3829,12 +4104,18 @@ prism state [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -3864,6 +4145,8 @@ prism state export [flags]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -3881,12 +4164,18 @@ prism state export [flags]
 | `--output` | string | — | write the export to this file (mode 0600) instead of stdout |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | file backend: a state file, cursor journal or encrypted cursor journal |
@@ -3933,6 +4222,8 @@ prism state import FILE [flags]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -3950,12 +4241,18 @@ prism state import FILE [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | file backend: a state file, cursor journal or encrypted cursor journal |
@@ -3996,6 +4293,8 @@ prism state inspect [flags]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -4013,12 +4312,18 @@ prism state inspect [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | file backend: a state file, cursor journal or encrypted cursor journal |
@@ -4063,6 +4368,8 @@ prism state rekey [flags]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -4086,12 +4393,18 @@ prism state rekey [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | file backend: a state file, cursor journal or encrypted cursor journal |
@@ -4141,6 +4454,8 @@ prism state reset [flags]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -4159,12 +4474,18 @@ prism state reset [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | file backend: a state file, cursor journal or encrypted cursor journal |
@@ -4210,6 +4531,8 @@ prism state verify [flags]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -4227,12 +4550,18 @@ prism state verify [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | file backend: a state file, cursor journal or encrypted cursor journal |
@@ -4340,6 +4669,8 @@ prism storage [flags]
 | `--from` | uint32 | — | start from this ledger and continue forward (default: the latest ledger) |
 | `--gap-archive-url` | string | — | alias for --archive-url |
 | `--gap-strategy` | string | `fail` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--ha-backend` | string | — | leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set) |
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-holder` | string | — | holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid) |
@@ -4407,13 +4738,19 @@ prism storage [flags]
 | `--rotate-keep` | int | — | keep at most this many rotated files (0 keeps all) |
 | `--rotate-size` | int64 | — | rotate the output file before a write would exceed this many bytes (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | duration | — | start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -4598,6 +4935,8 @@ prism trades [flags]
 | `--from` | uint32 | — | start from this ledger and continue forward (default: the latest ledger) |
 | `--gap-archive-url` | string | — | alias for --archive-url |
 | `--gap-strategy` | string | `fail` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--ha-backend` | string | — | leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set) |
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-holder` | string | — | holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid) |
@@ -4665,13 +5004,19 @@ prism trades [flags]
 | `--rotate-keep` | int | — | keep at most this many rotated files (0 keeps all) |
 | `--rotate-size` | int64 | — | rotate the output file before a write would exceed this many bytes (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | duration | — | start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -4867,6 +5212,8 @@ prism transactions [flags]
 | `--from` | uint32 | — | start from this ledger and continue forward (default: the latest ledger) |
 | `--gap-archive-url` | string | — | alias for --archive-url |
 | `--gap-strategy` | string | `fail` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--ha-backend` | string | — | leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set) |
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-holder` | string | — | holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid) |
@@ -4934,13 +5281,19 @@ prism transactions [flags]
 | `--rotate-keep` | int | — | keep at most this many rotated files (0 keeps all) |
 | `--rotate-size` | int64 | — | rotate the output file before a write would exceed this many bytes (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | duration | — | start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -5080,6 +5433,8 @@ prism tx <hash> [flags]
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--fail-on-error` | bool | — | exit with a non-zero status when the transaction failed |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -5092,12 +5447,18 @@ prism tx <hash> [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -5129,6 +5490,8 @@ prism version [flags]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -5141,12 +5504,18 @@ prism version [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -5234,6 +5603,8 @@ prism wasm [flags]
 | `--from` | uint32 | — | start from this ledger and continue forward (default: the latest ledger) |
 | `--gap-archive-url` | string | — | alias for --archive-url |
 | `--gap-strategy` | string | `fail` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--ha-backend` | string | — | leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set) |
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-holder` | string | — | holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid) |
@@ -5302,13 +5673,19 @@ prism wasm [flags]
 | `--rotate-keep` | int | — | keep at most this many rotated files (0 keeps all) |
 | `--rotate-size` | int64 | — | rotate the output file before a write would exceed this many bytes (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | duration | — | start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -5447,6 +5824,8 @@ prism wasm disasm <contract-id> [flags]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -5458,12 +5837,18 @@ prism wasm disasm <contract-id> [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -5497,6 +5882,8 @@ prism wasm dump <contract-id> [flags]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -5509,12 +5896,18 @@ prism wasm dump <contract-id> [flags]
 | `--output` | string | — | file to write the verified bytecode to (required) |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-scope` | string | `*` | scope for minted browser URL tokens (sse, ws, or *) |
+| `--serve-token-ttl` | duration | `15m0s` | lifetime for minted browser URL tokens |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |

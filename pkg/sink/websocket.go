@@ -34,12 +34,13 @@ import (
 // See docs/tutorials/web_streaming_sse_websocket.md for the subscription
 // protocol and browser examples.
 type WebSocketServerSink struct {
-	hub          *broadcastHub
-	mu           sync.Mutex
-	connections  map[*websocket.Conn]struct{}
-	closed       bool
-	authToken    string
-	onAuthReject func()
+	hub            *broadcastHub
+	mu             sync.Mutex
+	connections    map[*websocket.Conn]struct{}
+	closed         bool
+	authToken      string
+	onAuthReject   func()
+	allowedOrigins []string
 }
 
 // WebSocket is kept as an alias for the original exported name.
@@ -69,6 +70,12 @@ func (s *WebSocketServerSink) SubscriberCount() int { return s.hub.clientCount()
 func (s *WebSocketServerSink) SetAuth(token string, onReject func()) {
 	s.authToken = token
 	s.onAuthReject = onReject
+}
+
+// SetAllowedOrigins configures the Origin allowlist for WebSocket upgrades.
+// When empty, gorilla/websocket's default same-origin check is enforced.
+func (s *WebSocketServerSink) SetAllowedOrigins(origins []string) {
+	s.allowedOrigins = append([]string(nil), origins...)
 }
 
 // Emit implements stream.Sink.
@@ -361,12 +368,29 @@ func (s *WebSocketServerSink) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		http.NotFound(w, r)
 		return
 	}
-	if !authorizedHTTP(r, s.authToken) {
+	if len(s.allowedOrigins) > 0 {
+		if origin := r.Header.Get("Origin"); origin != "" && !OriginAllowed(origin, s.allowedOrigins) {
+			rejectForbidden(w, s.onAuthReject)
+			return
+		}
+	}
+	ok, subprotocol := authorizedWS(r, s.authToken, time.Now())
+	if !ok {
 		rejectHTTP(w, s.onAuthReject)
 		return
 	}
 	u := websocket.Upgrader{HandshakeTimeout: 5 * time.Second}
-	conn, err := u.Upgrade(w, r, nil)
+	if len(s.allowedOrigins) > 0 {
+		allowed := s.allowedOrigins
+		u.CheckOrigin = func(r *http.Request) bool {
+			return OriginAllowed(r.Header.Get("Origin"), allowed)
+		}
+	}
+	var respHeader http.Header
+	if subprotocol != "" {
+		respHeader = http.Header{"Sec-WebSocket-Protocol": []string{subprotocol}}
+	}
+	conn, err := u.Upgrade(w, r, respHeader)
 	if err != nil {
 		return
 	}

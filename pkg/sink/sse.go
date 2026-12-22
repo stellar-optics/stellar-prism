@@ -128,10 +128,11 @@ func topicSegmentMatches(segment, topic string) bool {
 // See docs/tutorials/web_streaming_sse_websocket.md for browser examples and
 // the supported filtering and resume behavior.
 type SseServerSink struct {
-	hub          *broadcastHub
-	pingInterval time.Duration
-	authToken    string
-	onAuthReject func()
+	hub            *broadcastHub
+	pingInterval   time.Duration
+	authToken      string
+	onAuthReject   func()
+	allowedOrigins []string
 }
 
 // SSE is kept as an alias for the original exported name.
@@ -163,6 +164,11 @@ func (s *SseServerSink) SetAuth(token string, onReject func()) {
 	s.onAuthReject = onReject
 }
 
+// SetAllowedOrigins configures the CORS Origin allowlist for browser clients.
+func (s *SseServerSink) SetAllowedOrigins(origins []string) {
+	s.allowedOrigins = append([]string(nil), origins...)
+}
+
 // Emit implements stream.Sink.
 func (s *SseServerSink) Emit(r stream.Record) error {
 	if strings.ContainsAny(r.ID, "\r\n\x00") || r.ID == "" {
@@ -191,12 +197,33 @@ func (s *SseServerSink) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if origin := r.Header.Get("Origin"); origin != "" && len(s.allowedOrigins) > 0 {
+		if !OriginAllowed(origin, s.allowedOrigins) {
+			rejectForbidden(w, s.onAuthReject)
+			return
+		}
+		allowOrigin := origin
+		for _, a := range s.allowedOrigins {
+			if strings.TrimSpace(a) == "*" {
+				allowOrigin = "*"
+				break
+			}
+		}
+		w.Header().Set("Access-Control-Allow-Origin", allowOrigin)
+		w.Header().Set("Vary", "Origin")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Last-Event-ID")
+	}
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", "GET")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !authorizedHTTP(r, s.authToken) {
+	if !authorizedSSE(r, s.authToken, time.Now()) {
 		rejectHTTP(w, s.onAuthReject)
 		return
 	}

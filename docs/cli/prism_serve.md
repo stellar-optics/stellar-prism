@@ -142,7 +142,10 @@ prism serve [flags]
       --rotate-size int                           rotate the output file before a write would exceed this many bytes (0 disables)
       --sample float                              fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables)
       --sample-rate float                         fraction of matching events to emit deterministically (0.0 to 1.0; 0 disables)
+      --serve-allowed-origins strings             allowed Origin headers for served SSE and WebSocket endpoints
       --serve-auth-token string                   require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN)
+      --serve-token-scope string                  scope for minted browser URL tokens (sse, ws, or *) (default "*")
+      --serve-token-ttl duration                  lifetime for minted browser URL tokens (default 15m0s)
       --since duration                            start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from)
       --sink-amqp-exchange string                 topic exchange to declare; routing keys are contract.<contract_id>.<event_type> (default "stellar.events")
       --sink-amqp-queue string                    durable AMQP queue to declare and bind to the exchange (default "stellar.events")
@@ -252,6 +255,8 @@ prism serve [flags]
       --color string                  when to colourise output: "auto", "always" or "never" (default "auto")
       --config string                 explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md
       --dry-run                       validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming
+      --grpc-queue-size int           per-subscriber buffer size (0 uses default)
+      --grpc-slow-client string       policy for slow gRPC client: drop or disconnect (default "disconnect")
   -H, --header stringArray            custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS)
       --highlight string              alias for --highlight-regex
       --highlight-regex string        highlight terminal text matching this regular expression
@@ -263,10 +268,13 @@ prism serve [flags]
       --otel-sample-rate float        fraction of traces to sample, between 0 and 1 (default 1)
       --pprof-port int                serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables)
       --rpc-max-lag uint32            maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing (default 10)
+      --rpc-srv string                DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool)
+      --rpc-srv-refresh duration      interval for re-resolving --rpc-srv DNS SRV records (default 5m) (default 5m0s)
       --rpc-timeout duration          timeout for a single RPC call (default 30s)
       --rpc-url stringArray           Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org)
       --rules string                  load dynamic event alert rules from a YAML file
       --serve-grpc string             serve gRPC PrismStream at this listen address
+      --serve-reflection string       enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable)
       --serve-sse string              broadcast SSE at this listen address (/events); retains 1024 records for replay
       --serve-ws string               broadcast WebSocket events at this listen address (/events or /ws)
       --sse string                    alias for --serve-sse
@@ -279,4 +287,5 @@ prism serve [flags]
 ### SEE ALSO
 
 * [prism](prism.md)	 - Tail, filter and decode live Stellar and Soroban data
+* [prism serve token](prism_serve_token.md)	 - Mint a short-lived scoped URL token for browser SSE/WebSocket clients
 
