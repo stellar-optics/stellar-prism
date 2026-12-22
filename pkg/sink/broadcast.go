@@ -73,10 +73,18 @@ func (h *broadcastHub) emit(r stream.Record) error {
 	return nil
 }
 func (h *broadcastHub) subscribe(last string, match func(stream.Record) bool) (*broadcastClient, error) {
+	c, _, err := h.resubscribe(nil, last, match)
+	return c, err
+}
+
+// resubscribe atomically replaces old (if non-nil) with a new client positioned
+// immediately after last in the replay history. If last is not found in history,
+// old is left active and errReplayExpired is returned.
+func (h *broadcastHub) resubscribe(old *broadcastClient, last string, match func(stream.Record) bool) (*broadcastClient, int, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
-		return nil, errBroadcastClosed
+		return nil, 0, errBroadcastClosed
 	}
 	start := len(h.history)
 	if last != "" {
@@ -89,18 +97,23 @@ func (h *broadcastHub) subscribe(last string, match func(stream.Record) bool) (*
 			}
 		}
 		if !found {
-			return nil, errReplayExpired
+			return nil, 0, errReplayExpired
 		}
 	}
+	if old != nil {
+		delete(h.clients, old)
+	}
 	c := &broadcastClient{queue: make(chan broadcastMessage, len(h.history)-start+64), match: match}
+	replayed := 0
 	for _, m := range h.history[start:] {
 		if match != nil && !match(m.record) {
 			continue
 		}
 		c.queue <- m
+		replayed++
 	}
 	h.clients[c] = struct{}{}
-	return c, nil
+	return c, replayed, nil
 }
 func (h *broadcastHub) clientCount() int {
 	h.mu.Lock()
