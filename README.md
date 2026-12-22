@@ -181,6 +181,7 @@ See [docs/roadmap.md](docs/roadmap.md) for the project-wide roadmap.
 - [Fee Stats Streaming Guide](docs/guides/fee_stats_streaming.md)
 - [RPC Pooling and Failover Guide](docs/guides/rpc_pooling_and_failover.md)
 - [Real-time Web Streaming (SSE and WebSocket)](docs/tutorials/web_streaming_sse_websocket.md)
+- [API Descriptions (AsyncAPI for SSE/WebSocket, OpenAPI for HTTP)](docs/api/README.md)
 - [Parquet and Cloud Object Storage Sinks](docs/sinks/parquet_and_cloud_storage.md)
 - [Dead Letter Queue Operations](docs/operations/dead_letter_queue.md)
 - [Kubernetes Deployment and High-Availability Leader Election](docs/operations/kubernetes_and_ha.md)

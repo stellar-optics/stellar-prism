@@ -91,6 +91,13 @@ jobs:
           git diff --exit-code -- docs/cli \
             || { echo "::error::docs/cli is not up to date; run 'make docs'"; exit 1; }
 
+      - name: Validate the API specs (OpenAPI, AsyncAPI) against the schemas and the served routes
+        run: |
+          go test -count=1 \
+            -run '^(TestSpecs|TestOpenAPI|TestAsyncAPI)' \
+            ./internal/apispec/ ./pkg/sink/ \
+            || { echo "::error::docs/api/openapi.yaml or docs/api/asyncapi.yaml is invalid or out of step with the served routes"; exit 1; }
+
   lint:
     name: Lint
     runs-on: ubuntu-latest
