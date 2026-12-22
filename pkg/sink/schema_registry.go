@@ -327,9 +327,9 @@ func buildRecordEnvelope(r stream.Record, decode bool) (PrismRecordEnvelope, err
 	env := PrismRecordEnvelope{
 		Kind:       string(r.Kind),
 		ID:         r.ID,
-		Ledger:     uint64(r.Ledger),
+		Ledger:     uint64(r.Sequence),
 		Time:       r.Time.UTC().Format(time.RFC3339Nano),
-		Schema:     fmt.Sprintf("prism.record/v%d", RecordSchemaVersion),
+		Schema:     "prism.record/v" + RecordSchemaVersion,
 		RecordJSON: string(rawJSON),
 	}
 	if r.Event != nil && r.Event.ContractID != "" {

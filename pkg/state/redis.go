@@ -38,6 +38,13 @@ type RedisClient interface {
 	Close() error
 }
 
+// RedisPipelineClient executes multiple RESP commands in a single pipelined
+// round trip. The bundled RESP client implements this interface.
+type RedisPipelineClient interface {
+	Pipeline(ctx context.Context, cmds [][]string) ([]any, error)
+	Close() error
+}
+
 // ErrRedisNil reports that a key does not exist in Redis.
 var ErrRedisNil = errors.New("redis: nil")
 
@@ -949,12 +956,13 @@ func (b *RedisLeaseBackend) Read(ctx context.Context) (stream.LeaseRecord, bool,
 // ---------------------------------------------------------------------------
 
 type redisTCPClient struct {
-	address  string
-	password string
-	username string
-	db       int
-	tls      bool
-	timeout  time.Duration
+	address   string
+	password  string
+	username  string
+	db        int
+	tls       bool
+	tlsConfig *tls.Config
+	timeout   time.Duration
 }
 
 // NewRedisClient parses rawURL (redis:// or rediss://) and returns a minimal
@@ -965,7 +973,14 @@ type redisTCPClient struct {
 // Returns an error if the database path (after / in the URL) is not a valid
 // integer, so operators are informed of typos like --redis-url "/l" which would
 // otherwise silently write cursors to DB 0.
+// NewRedisClient parses rawURL and returns a RESP client.
 func NewRedisClient(rawURL string) (RedisClient, error) {
+	return NewRedisClientWithTLS(rawURL, nil)
+}
+
+// NewRedisClientWithTLS parses rawURL and returns a RESP client using tlsCfg
+// when the URL scheme is rediss:// (or when tlsCfg is non-nil).
+func NewRedisClientWithTLS(rawURL string, tlsCfg *tls.Config) (RedisClient, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, fmt.Errorf("parsing redis url: %w", err)
@@ -997,12 +1012,13 @@ func NewRedisClient(rawURL string) (RedisClient, error) {
 		username = u.User.Username()
 	}
 	return &redisTCPClient{
-		address:  host,
-		password: password,
-		username: username,
-		db:       db,
-		tls:      u.Scheme == "rediss",
-		timeout:  5 * time.Second,
+		address:   host,
+		password:  password,
+		username:  username,
+		db:        db,
+		tls:       u.Scheme == "rediss" || tlsCfg != nil,
+		tlsConfig: tlsCfg,
+		timeout:   5 * time.Second,
 	}, nil
 }
 
@@ -1020,9 +1036,22 @@ func (c *redisTCPClient) dial() (net.Conn, error) {
 			return nil, errors.Join(err, rawConn.Close())
 		}
 		// Configure TLS with SNI set to the host and minimum TLS version 1.2.
-		tlsConfig := &tls.Config{
-			ServerName: c.address, // hostname for SNI
-			MinVersion: tls.VersionTLS12,
+		var tlsConfig *tls.Config
+		if c.tlsConfig != nil {
+			tlsConfig = c.tlsConfig.Clone()
+		} else {
+			tlsConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+		}
+		if tlsConfig.ServerName == "" {
+			host, _, splitErr := net.SplitHostPort(c.address)
+			if splitErr == nil && host != "" {
+				tlsConfig.ServerName = host
+			} else {
+				tlsConfig.ServerName = c.address
+			}
+		}
+		if tlsConfig.MinVersion == 0 {
+			tlsConfig.MinVersion = tls.VersionTLS12
 		}
 		conn = tls.Client(rawConn, tlsConfig)
 	} else {
@@ -1079,16 +1108,60 @@ func (c *redisTCPClient) do(ctx context.Context, args ...string) (res any, err e
 }
 
 func (c *redisTCPClient) doConn(conn net.Conn, args ...string) (any, error) {
-	// write RESP
+	if _, err := conn.Write(encodeRESPCommand(args...)); err != nil {
+		return nil, err
+	}
+	return readRESP(conn)
+}
+
+func encodeRESPCommand(args ...string) []byte {
 	var b strings.Builder
 	fmt.Fprintf(&b, "*%d\r\n", len(args))
 	for _, a := range args {
 		fmt.Fprintf(&b, "$%d\r\n%s\r\n", len(a), a)
 	}
-	if _, err := conn.Write([]byte(b.String())); err != nil {
+	return []byte(b.String())
+}
+
+// Pipeline executes cmds in a single TCP/TLS round trip and returns one result
+// per command (or an error per command if a command returned a RESP error).
+func (c *redisTCPClient) Pipeline(ctx context.Context, cmds [][]string) ([]any, error) {
+	if len(cmds) == 0 {
+		return nil, nil
+	}
+	conn, err := c.dial()
+	if err != nil {
 		return nil, err
 	}
-	return readRESP(conn)
+	defer func() {
+		if cerr := conn.Close(); cerr != nil && err == nil {
+			err = cerr
+		}
+	}()
+	if ctx != nil {
+		if d, ok := ctx.Deadline(); ok {
+			if err := conn.SetDeadline(d); err != nil {
+				return nil, err
+			}
+		}
+	}
+	var buf strings.Builder
+	for _, cmd := range cmds {
+		buf.Write(encodeRESPCommand(cmd...))
+	}
+	if _, err := conn.Write([]byte(buf.String())); err != nil {
+		return nil, err
+	}
+	results := make([]any, len(cmds))
+	for i := range cmds {
+		res, rerr := readRESP(conn)
+		if rerr != nil {
+			results[i] = rerr
+		} else {
+			results[i] = res
+		}
+	}
+	return results, nil
 }
 
 func readRESP(conn net.Conn) (any, error) {

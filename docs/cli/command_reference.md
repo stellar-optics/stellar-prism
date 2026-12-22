@@ -334,9 +334,10 @@ prism aggregate [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--compact` | bool | — | print only the header line for each record, omitting decoded payloads |
@@ -375,6 +376,14 @@ prism aggregate [flags]
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
+| `--kafka-schema-registry-ca` | string | — | CA certificate PEM file for Schema Registry TLS |
+| `--kafka-schema-registry-cert` | string | — | client certificate PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-insecure` | bool | — | skip TLS certificate verification for Schema Registry |
+| `--kafka-schema-registry-key` | string | — | client private key PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-password` | string | — | Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD) |
+| `--kafka-schema-registry-token` | string | — | Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN) |
+| `--kafka-schema-registry-url` | string | — | Confluent-compatible Schema Registry URL (required for avro and protobuf) |
+| `--kafka-schema-registry-user` | string | — | Schema Registry HTTP Basic auth username |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
 | `--limit` | int | — | stop after this many records (0 means unlimited) |
@@ -469,12 +478,25 @@ prism aggregate [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kafka-format` | string | `json` | Kafka message value encoding: "json", "avro", or "protobuf" |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
@@ -483,9 +505,10 @@ prism aggregate [flags]
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
+| `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-provider` | string | — | encrypt the state file with a key management service: "aws" or "gcp" |
-| `--state-kms-region` | string | — | region of the AWS key (default us-east-1, else $AWS_REGION) |
+| `--state-kms-region` | string | — | region of the AWS key (default from AWS SDK config or us-east-1) |
 | `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token used to reach the GCP key service |
 | `--state-passphrase-env` | string | — | encrypt the state file with a passphrase read from this environment variable |
 | `--state-passphrase-file` | string | — | encrypt the state file with a passphrase read from this file |
@@ -716,9 +739,10 @@ prism benchmark [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
@@ -795,12 +819,24 @@ prism benchmark [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
@@ -953,9 +989,10 @@ prism contracts [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--compact` | bool | — | print only the header line for each record, omitting decoded payloads |
@@ -993,6 +1030,14 @@ prism contracts [flags]
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
+| `--kafka-schema-registry-ca` | string | — | CA certificate PEM file for Schema Registry TLS |
+| `--kafka-schema-registry-cert` | string | — | client certificate PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-insecure` | bool | — | skip TLS certificate verification for Schema Registry |
+| `--kafka-schema-registry-key` | string | — | client private key PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-password` | string | — | Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD) |
+| `--kafka-schema-registry-token` | string | — | Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN) |
+| `--kafka-schema-registry-url` | string | — | Confluent-compatible Schema Registry URL (required for avro and protobuf) |
+| `--kafka-schema-registry-user` | string | — | Schema Registry HTTP Basic auth username |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
 | `--limit` | int | — | stop after this many records (0 means unlimited) |
@@ -1087,12 +1132,25 @@ prism contracts [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kafka-format` | string | `json` | Kafka message value encoding: "json", "avro", or "protobuf" |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
@@ -1101,9 +1159,10 @@ prism contracts [flags]
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
+| `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-provider` | string | — | encrypt the state file with a key management service: "aws" or "gcp" |
-| `--state-kms-region` | string | — | region of the AWS key (default us-east-1, else $AWS_REGION) |
+| `--state-kms-region` | string | — | region of the AWS key (default from AWS SDK config or us-east-1) |
 | `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token used to reach the GCP key service |
 | `--state-passphrase-env` | string | — | encrypt the state file with a passphrase read from this environment variable |
 | `--state-passphrase-file` | string | — | encrypt the state file with a passphrase read from this file |
@@ -1223,9 +1282,10 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--compact` | bool | — | print only the header line for each record, omitting decoded payloads |
@@ -1265,6 +1325,14 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
+| `--kafka-schema-registry-ca` | string | — | CA certificate PEM file for Schema Registry TLS |
+| `--kafka-schema-registry-cert` | string | — | client certificate PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-insecure` | bool | — | skip TLS certificate verification for Schema Registry |
+| `--kafka-schema-registry-key` | string | — | client private key PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-password` | string | — | Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD) |
+| `--kafka-schema-registry-token` | string | — | Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN) |
+| `--kafka-schema-registry-url` | string | — | Confluent-compatible Schema Registry URL (required for avro and protobuf) |
+| `--kafka-schema-registry-user` | string | — | Schema Registry HTTP Basic auth username |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
 | `--limit` | int | — | stop after this many records (0 means unlimited) |
@@ -1359,12 +1427,25 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kafka-format` | string | `json` | Kafka message value encoding: "json", "avro", or "protobuf" |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
@@ -1373,9 +1454,10 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
+| `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-provider` | string | — | encrypt the state file with a key management service: "aws" or "gcp" |
-| `--state-kms-region` | string | — | region of the AWS key (default us-east-1, else $AWS_REGION) |
+| `--state-kms-region` | string | — | region of the AWS key (default from AWS SDK config or us-east-1) |
 | `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token used to reach the GCP key service |
 | `--state-passphrase-env` | string | — | encrypt the state file with a passphrase read from this environment variable |
 | `--state-passphrase-file` | string | — | encrypt the state file with a passphrase read from this file |
@@ -1479,9 +1561,10 @@ prism dlq replay <file|dir> [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
@@ -1561,12 +1644,24 @@ prism dlq replay <file|dir> [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
@@ -1748,9 +1843,10 @@ prism events [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--compact` | bool | — | print only the header line for each record, omitting decoded payloads |
@@ -1798,6 +1894,14 @@ prism events [flags]
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
+| `--kafka-schema-registry-ca` | string | — | CA certificate PEM file for Schema Registry TLS |
+| `--kafka-schema-registry-cert` | string | — | client certificate PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-insecure` | bool | — | skip TLS certificate verification for Schema Registry |
+| `--kafka-schema-registry-key` | string | — | client private key PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-password` | string | — | Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD) |
+| `--kafka-schema-registry-token` | string | — | Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN) |
+| `--kafka-schema-registry-url` | string | — | Confluent-compatible Schema Registry URL (required for avro and protobuf) |
+| `--kafka-schema-registry-user` | string | — | Schema Registry HTTP Basic auth username |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
 | `--limit` | int | — | stop after this many records (0 means unlimited) |
@@ -1893,12 +1997,25 @@ prism events [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kafka-format` | string | `json` | Kafka message value encoding: "json", "avro", or "protobuf" |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
@@ -1908,9 +2025,10 @@ prism events [flags]
 | `--spec` | string | — | decode matching events with a local contract spec (.wasm or .json) instead of an RPC lookup |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
+| `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-provider` | string | — | encrypt the state file with a key management service: "aws" or "gcp" |
-| `--state-kms-region` | string | — | region of the AWS key (default us-east-1, else $AWS_REGION) |
+| `--state-kms-region` | string | — | region of the AWS key (default from AWS SDK config or us-east-1) |
 | `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token used to reach the GCP key service |
 | `--state-passphrase-env` | string | — | encrypt the state file with a passphrase read from this environment variable |
 | `--state-passphrase-file` | string | — | encrypt the state file with a passphrase read from this file |
@@ -2045,9 +2163,10 @@ prism fee-stats [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--compact` | bool | — | print only the header line for each record, omitting decoded payloads |
@@ -2085,6 +2204,14 @@ prism fee-stats [flags]
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
+| `--kafka-schema-registry-ca` | string | — | CA certificate PEM file for Schema Registry TLS |
+| `--kafka-schema-registry-cert` | string | — | client certificate PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-insecure` | bool | — | skip TLS certificate verification for Schema Registry |
+| `--kafka-schema-registry-key` | string | — | client private key PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-password` | string | — | Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD) |
+| `--kafka-schema-registry-token` | string | — | Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN) |
+| `--kafka-schema-registry-url` | string | — | Confluent-compatible Schema Registry URL (required for avro and protobuf) |
+| `--kafka-schema-registry-user` | string | — | Schema Registry HTTP Basic auth username |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
 | `--limit` | int | — | stop after this many records (0 means unlimited) |
@@ -2178,12 +2305,25 @@ prism fee-stats [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kafka-format` | string | `json` | Kafka message value encoding: "json", "avro", or "protobuf" |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
@@ -2192,9 +2332,10 @@ prism fee-stats [flags]
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
+| `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-provider` | string | — | encrypt the state file with a key management service: "aws" or "gcp" |
-| `--state-kms-region` | string | — | region of the AWS key (default us-east-1, else $AWS_REGION) |
+| `--state-kms-region` | string | — | region of the AWS key (default from AWS SDK config or us-east-1) |
 | `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token used to reach the GCP key service |
 | `--state-passphrase-env` | string | — | encrypt the state file with a passphrase read from this environment variable |
 | `--state-passphrase-file` | string | — | encrypt the state file with a passphrase read from this file |
@@ -2476,9 +2617,10 @@ prism ledgers [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--compact` | bool | — | print only the header line for each record, omitting decoded payloads |
@@ -2518,6 +2660,14 @@ prism ledgers [flags]
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
+| `--kafka-schema-registry-ca` | string | — | CA certificate PEM file for Schema Registry TLS |
+| `--kafka-schema-registry-cert` | string | — | client certificate PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-insecure` | bool | — | skip TLS certificate verification for Schema Registry |
+| `--kafka-schema-registry-key` | string | — | client private key PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-password` | string | — | Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD) |
+| `--kafka-schema-registry-token` | string | — | Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN) |
+| `--kafka-schema-registry-url` | string | — | Confluent-compatible Schema Registry URL (required for avro and protobuf) |
+| `--kafka-schema-registry-user` | string | — | Schema Registry HTTP Basic auth username |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
 | `--limit` | int | — | stop after this many records (0 means unlimited) |
@@ -2611,12 +2761,25 @@ prism ledgers [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kafka-format` | string | `json` | Kafka message value encoding: "json", "avro", or "protobuf" |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
@@ -2625,9 +2788,10 @@ prism ledgers [flags]
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
+| `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-provider` | string | — | encrypt the state file with a key management service: "aws" or "gcp" |
-| `--state-kms-region` | string | — | region of the AWS key (default us-east-1, else $AWS_REGION) |
+| `--state-kms-region` | string | — | region of the AWS key (default from AWS SDK config or us-east-1) |
 | `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token used to reach the GCP key service |
 | `--state-passphrase-env` | string | — | encrypt the state file with a passphrase read from this environment variable |
 | `--state-passphrase-file` | string | — | encrypt the state file with a passphrase read from this file |
@@ -2726,9 +2890,10 @@ prism operations [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--compact` | bool | — | print only the header line for each record, omitting decoded payloads |
@@ -2767,6 +2932,14 @@ prism operations [flags]
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
+| `--kafka-schema-registry-ca` | string | — | CA certificate PEM file for Schema Registry TLS |
+| `--kafka-schema-registry-cert` | string | — | client certificate PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-insecure` | bool | — | skip TLS certificate verification for Schema Registry |
+| `--kafka-schema-registry-key` | string | — | client private key PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-password` | string | — | Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD) |
+| `--kafka-schema-registry-token` | string | — | Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN) |
+| `--kafka-schema-registry-url` | string | — | Confluent-compatible Schema Registry URL (required for avro and protobuf) |
+| `--kafka-schema-registry-user` | string | — | Schema Registry HTTP Basic auth username |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
 | `--limit` | int | — | stop after this many records (0 means unlimited) |
@@ -2860,12 +3033,25 @@ prism operations [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kafka-format` | string | `json` | Kafka message value encoding: "json", "avro", or "protobuf" |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
@@ -2876,9 +3062,10 @@ prism operations [flags]
 | `--source-account` | stringSlice | — | operation source account to include; repeatable |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
+| `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-provider` | string | — | encrypt the state file with a key management service: "aws" or "gcp" |
-| `--state-kms-region` | string | — | region of the AWS key (default us-east-1, else $AWS_REGION) |
+| `--state-kms-region` | string | — | region of the AWS key (default from AWS SDK config or us-east-1) |
 | `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token used to reach the GCP key service |
 | `--state-passphrase-env` | string | — | encrypt the state file with a passphrase read from this environment variable |
 | `--state-passphrase-file` | string | — | encrypt the state file with a passphrase read from this file |
@@ -2963,9 +3150,10 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--concurrency` | int | `4` | concurrent download workers |
@@ -3042,12 +3230,24 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
@@ -3188,9 +3388,10 @@ prism serve [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--compact` | bool | — | print only the header line for each record, omitting decoded payloads |
@@ -3238,6 +3439,14 @@ prism serve [flags]
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
+| `--kafka-schema-registry-ca` | string | — | CA certificate PEM file for Schema Registry TLS |
+| `--kafka-schema-registry-cert` | string | — | client certificate PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-insecure` | bool | — | skip TLS certificate verification for Schema Registry |
+| `--kafka-schema-registry-key` | string | — | client private key PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-password` | string | — | Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD) |
+| `--kafka-schema-registry-token` | string | — | Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN) |
+| `--kafka-schema-registry-url` | string | — | Confluent-compatible Schema Registry URL (required for avro and protobuf) |
+| `--kafka-schema-registry-user` | string | — | Schema Registry HTTP Basic auth username |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
 | `--limit` | int | — | stop after this many records (0 means unlimited) |
@@ -3334,12 +3543,25 @@ prism serve [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kafka-format` | string | `json` | Kafka message value encoding: "json", "avro", or "protobuf" |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
@@ -3349,9 +3571,10 @@ prism serve [flags]
 | `--spec` | string | — | decode matching events with a local contract spec (.wasm or .json) instead of an RPC lookup |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
+| `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-provider` | string | — | encrypt the state file with a key management service: "aws" or "gcp" |
-| `--state-kms-region` | string | — | region of the AWS key (default us-east-1, else $AWS_REGION) |
+| `--state-kms-region` | string | — | region of the AWS key (default from AWS SDK config or us-east-1) |
 | `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token used to reach the GCP key service |
 | `--state-passphrase-env` | string | — | encrypt the state file with a passphrase read from this environment variable |
 | `--state-passphrase-file` | string | — | encrypt the state file with a passphrase read from this file |
@@ -3452,9 +3675,10 @@ prism simulate [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--compact` | bool | — | print only the header line for each record, omitting decoded payloads |
@@ -3493,6 +3717,14 @@ prism simulate [flags]
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
+| `--kafka-schema-registry-ca` | string | — | CA certificate PEM file for Schema Registry TLS |
+| `--kafka-schema-registry-cert` | string | — | client certificate PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-insecure` | bool | — | skip TLS certificate verification for Schema Registry |
+| `--kafka-schema-registry-key` | string | — | client private key PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-password` | string | — | Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD) |
+| `--kafka-schema-registry-token` | string | — | Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN) |
+| `--kafka-schema-registry-url` | string | — | Confluent-compatible Schema Registry URL (required for avro and protobuf) |
+| `--kafka-schema-registry-user` | string | — | Schema Registry HTTP Basic auth username |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
 | `--limit` | int | — | stop after this many records (0 means unlimited) |
@@ -3586,12 +3818,25 @@ prism simulate [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kafka-format` | string | `json` | Kafka message value encoding: "json", "avro", or "protobuf" |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
@@ -3600,9 +3845,10 @@ prism simulate [flags]
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
+| `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-provider` | string | — | encrypt the state file with a key management service: "aws" or "gcp" |
-| `--state-kms-region` | string | — | region of the AWS key (default us-east-1, else $AWS_REGION) |
+| `--state-kms-region` | string | — | region of the AWS key (default from AWS SDK config or us-east-1) |
 | `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token used to reach the GCP key service |
 | `--state-passphrase-env` | string | — | encrypt the state file with a passphrase read from this environment variable |
 | `--state-passphrase-file` | string | — | encrypt the state file with a passphrase read from this file |
@@ -4183,9 +4429,10 @@ prism storage [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--compact` | bool | — | print only the header line for each record, omitting decoded payloads |
@@ -4225,6 +4472,14 @@ prism storage [flags]
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
+| `--kafka-schema-registry-ca` | string | — | CA certificate PEM file for Schema Registry TLS |
+| `--kafka-schema-registry-cert` | string | — | client certificate PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-insecure` | bool | — | skip TLS certificate verification for Schema Registry |
+| `--kafka-schema-registry-key` | string | — | client private key PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-password` | string | — | Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD) |
+| `--kafka-schema-registry-token` | string | — | Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN) |
+| `--kafka-schema-registry-url` | string | — | Confluent-compatible Schema Registry URL (required for avro and protobuf) |
+| `--kafka-schema-registry-user` | string | — | Schema Registry HTTP Basic auth username |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--key` | stringSlice | — | contract data storage key to include, as a base64 XDR ScVal; repeatable (AAAAFA== is the instance key) |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
@@ -4319,12 +4574,25 @@ prism storage [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kafka-format` | string | `json` | Kafka message value encoding: "json", "avro", or "protobuf" |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
@@ -4334,9 +4602,10 @@ prism storage [flags]
 | `--skip-unknown-meta` | bool | — | skip transactions whose result meta uses an unknown future TransactionMeta version instead of failing |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
+| `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-provider` | string | — | encrypt the state file with a key management service: "aws" or "gcp" |
-| `--state-kms-region` | string | — | region of the AWS key (default us-east-1, else $AWS_REGION) |
+| `--state-kms-region` | string | — | region of the AWS key (default from AWS SDK config or us-east-1) |
 | `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token used to reach the GCP key service |
 | `--state-passphrase-env` | string | — | encrypt the state file with a passphrase read from this environment variable |
 | `--state-passphrase-file` | string | — | encrypt the state file with a passphrase read from this file |
@@ -4443,9 +4712,10 @@ prism trades [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--compact` | bool | — | print only the header line for each record, omitting decoded payloads |
@@ -4483,6 +4753,14 @@ prism trades [flags]
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
+| `--kafka-schema-registry-ca` | string | — | CA certificate PEM file for Schema Registry TLS |
+| `--kafka-schema-registry-cert` | string | — | client certificate PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-insecure` | bool | — | skip TLS certificate verification for Schema Registry |
+| `--kafka-schema-registry-key` | string | — | client private key PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-password` | string | — | Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD) |
+| `--kafka-schema-registry-token` | string | — | Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN) |
+| `--kafka-schema-registry-url` | string | — | Confluent-compatible Schema Registry URL (required for avro and protobuf) |
+| `--kafka-schema-registry-user` | string | — | Schema Registry HTTP Basic auth username |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
 | `--limit` | int | — | stop after this many records (0 means unlimited) |
@@ -4577,12 +4855,25 @@ prism trades [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kafka-format` | string | `json` | Kafka message value encoding: "json", "avro", or "protobuf" |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
@@ -4591,9 +4882,10 @@ prism trades [flags]
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
+| `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-provider` | string | — | encrypt the state file with a key management service: "aws" or "gcp" |
-| `--state-kms-region` | string | — | region of the AWS key (default us-east-1, else $AWS_REGION) |
+| `--state-kms-region` | string | — | region of the AWS key (default from AWS SDK config or us-east-1) |
 | `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token used to reach the GCP key service |
 | `--state-passphrase-env` | string | — | encrypt the state file with a passphrase read from this environment variable |
 | `--state-passphrase-file` | string | — | encrypt the state file with a passphrase read from this file |
@@ -4709,9 +5001,10 @@ prism transactions [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--compact` | bool | — | print only the header line for each record, omitting decoded payloads |
@@ -4752,6 +5045,14 @@ prism transactions [flags]
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
+| `--kafka-schema-registry-ca` | string | — | CA certificate PEM file for Schema Registry TLS |
+| `--kafka-schema-registry-cert` | string | — | client certificate PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-insecure` | bool | — | skip TLS certificate verification for Schema Registry |
+| `--kafka-schema-registry-key` | string | — | client private key PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-password` | string | — | Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD) |
+| `--kafka-schema-registry-token` | string | — | Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN) |
+| `--kafka-schema-registry-url` | string | — | Confluent-compatible Schema Registry URL (required for avro and protobuf) |
+| `--kafka-schema-registry-user` | string | — | Schema Registry HTTP Basic auth username |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
 | `--limit` | int | — | stop after this many records (0 means unlimited) |
@@ -4846,12 +5147,25 @@ prism transactions [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kafka-format` | string | `json` | Kafka message value encoding: "json", "avro", or "protobuf" |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
@@ -4860,9 +5174,10 @@ prism transactions [flags]
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
+| `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-provider` | string | — | encrypt the state file with a key management service: "aws" or "gcp" |
-| `--state-kms-region` | string | — | region of the AWS key (default us-east-1, else $AWS_REGION) |
+| `--state-kms-region` | string | — | region of the AWS key (default from AWS SDK config or us-east-1) |
 | `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token used to reach the GCP key service |
 | `--state-passphrase-env` | string | — | encrypt the state file with a passphrase read from this environment variable |
 | `--state-passphrase-file` | string | — | encrypt the state file with a passphrase read from this file |
@@ -5079,9 +5394,10 @@ prism wasm [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--compact` | bool | — | print only the header line for each record, omitting decoded payloads |
@@ -5120,6 +5436,14 @@ prism wasm [flags]
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
+| `--kafka-schema-registry-ca` | string | — | CA certificate PEM file for Schema Registry TLS |
+| `--kafka-schema-registry-cert` | string | — | client certificate PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-insecure` | bool | — | skip TLS certificate verification for Schema Registry |
+| `--kafka-schema-registry-key` | string | — | client private key PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-password` | string | — | Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD) |
+| `--kafka-schema-registry-token` | string | — | Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN) |
+| `--kafka-schema-registry-url` | string | — | Confluent-compatible Schema Registry URL (required for avro and protobuf) |
+| `--kafka-schema-registry-user` | string | — | Schema Registry HTTP Basic auth username |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
 | `--limit` | int | — | stop after this many records (0 means unlimited) |
@@ -5214,12 +5538,25 @@ prism wasm [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kafka-format` | string | `json` | Kafka message value encoding: "json", "avro", or "protobuf" |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
@@ -5228,9 +5565,10 @@ prism wasm [flags]
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
+| `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-provider` | string | — | encrypt the state file with a key management service: "aws" or "gcp" |
-| `--state-kms-region` | string | — | region of the AWS key (default us-east-1, else $AWS_REGION) |
+| `--state-kms-region` | string | — | region of the AWS key (default from AWS SDK config or us-east-1) |
 | `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token used to reach the GCP key service |
 | `--state-passphrase-env` | string | — | encrypt the state file with a passphrase read from this environment variable |
 | `--state-passphrase-file` | string | — | encrypt the state file with a passphrase read from this file |

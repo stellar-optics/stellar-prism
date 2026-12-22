@@ -72,13 +72,11 @@ func TestKafkaAvroAndProtobufRoundTripWithMockRegistry(t *testing.T) {
 	}
 
 	rec := stream.Record{
-		Kind:   stream.KindEvent,
-		ID:     "0000000100-0000000001-0000000000",
-		Ledger: 100,
-		Time:   time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC),
+		Kind:     stream.KindEvent,
+		ID:       "0000000100-0000000001-0000000000",
+		Sequence: 100,
+		Time:     time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC),
 		Event: &stream.Event{
-			ID:         "0000000100-0000000001-0000000000",
-			Ledger:     100,
 			ContractID: "CDLZF123",
 			TxHash:     "txhash-abc",
 		},

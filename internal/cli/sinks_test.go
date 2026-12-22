@@ -547,6 +547,18 @@ func TestSinkFlagValidation(t *testing.T) {
 			name: "kinesis invalid partition strategy",
 			args: []string{"events", "--from", "15000", "--sink-kinesis-stream", "s", "--sink-kinesis-partition-by", "ledger"},
 		},
+		{
+			name: "redis stream without url",
+			args: []string{"events", "--from", "15000", "--sink-redis-stream", "prism:events"},
+		},
+		{
+			name: "redis url without stream",
+			args: []string{"events", "--from", "15000", "--sink-redis-url", "redis://localhost:6379/0"},
+		},
+		{
+			name: "redis negative maxlen",
+			args: []string{"events", "--from", "15000", "--sink-redis-url", "redis://localhost:6379/0", "--sink-redis-stream", "s", "--sink-redis-maxlen", "-1"},
+		},
 	}
 
 	for _, tc := range tests {
@@ -588,6 +600,7 @@ func TestStreamingHelpAdvertisesSinkFlags(t *testing.T) {
 		"--sink-es-url", "--sink-es-index", "--sink-nats", "--nats-subject", "--sink-zmq", "--sink-zmq-pub", "--zmq-topic",
 		"--sink-sqs-queue", "--sink-sns-topic", "--sink-region", "--sink-aws-batch-size", "--sink-aws-flush-interval",
 		"--sink-kinesis-stream", "--sink-kinesis-partition-by", "--sink-kinesis-endpoint", "--sink-kinesis-batch-size",
+		"--sink-redis-url", "--sink-redis-stream", "--sink-redis-maxlen", "--sink-redis-auto-id",
 		"--sink-audit", "--sink-audit-key", "--sink-audit-checkpoint",
 	} {
 		if !strings.Contains(stdout, flag) {

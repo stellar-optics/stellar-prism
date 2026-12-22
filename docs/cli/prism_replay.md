@@ -53,9 +53,10 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
       --cloud-batch-timeout duration              archive a partial chunk after this long (0 disables the timer) (default 30s)
       --cloud-bucket string                       object store bucket for archival uploads
       --cloud-compress                            gzip archived chunks and name them .ndjson.gz (default true)
+      --cloud-path-style                          use path-style S3 addressing instead of virtual-hosted style (default true)
       --cloud-prefix string                       key prefix for archived objects (default "prism")
       --cloud-provider string                     object store provider: "s3" or "gcs" (default "s3")
-      --cloud-region string                       S3 signing region (default us-east-1)
+      --cloud-region string                       S3 signing region (default from AWS SDK config or us-east-1)
       --cloud-url string                          object store endpoint for archival uploads (default GCS: https://storage.googleapis.com)
       --concurrency int                           concurrent download workers (default 4)
       --end-ledger uint32                         end ledger sequence (inclusive)
@@ -112,12 +113,24 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
       --sink-fanout-overflow string               what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" (default "block")
       --sink-file-rotate string                   also write records to this file, rotating on size or date boundaries
       --sink-file-rotate-compress                 gzip rotated --sink-file-rotate archives in the background (default true)
+      --sink-kinesis-batch-size int               records per Kinesis PutRecords API call (1-500) (default 500)
+      --sink-kinesis-endpoint string              override Amazon Kinesis endpoint URL
+      --sink-kinesis-flush-interval duration      flush a partial Kinesis batch after this interval (0 disables the timer) (default 250ms)
+      --sink-kinesis-max-retries int              max retries for per-record Kinesis PutRecords partial failures (default 3)
+      --sink-kinesis-partition-by string          Kinesis PartitionKey strategy: "contract", "tx", or "record" (default "contract")
+      --sink-kinesis-stream string                Amazon Kinesis Data Stream name or ARN
       --sink-nats string                          NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file)
       --sink-nats-file string                     read the value of --sink-nats from this file (keeps the secret off the command line)
       --sink-nats-url string                      alias for --sink-nats
       --sink-nats-url-file string                 read the value of --sink-nats-url from this file (keeps the secret off the command line)
       --sink-parquet-dir string                   write partitioned Parquet files under this directory
       --sink-pubsub-topic string                  Google Pub/Sub topic as projects/PROJECT/topics/TOPIC
+      --sink-redis-auto-id                        let Redis assign * stream IDs instead of idempotent IDs derived from record ID
+      --sink-redis-batch-size int                 records per pipelined Redis XADD batch (default 100)
+      --sink-redis-flush-interval duration        flush a partial Redis Streams batch after this interval (0 disables the timer) (default 250ms)
+      --sink-redis-maxlen int                     approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming)
+      --sink-redis-stream string                  Redis Stream key for XADD output (requires --sink-redis-url)
+      --sink-redis-url string                     Redis URL for Redis Streams output (redis:// or rediss://)
       --sink-region string                        AWS region (uses SDK defaults when empty)
       --sink-sns-topic string                     AWS SNS topic ARN
       --sink-sqs-queue string                     AWS SQS queue URL

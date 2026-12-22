@@ -355,7 +355,7 @@ func (s *KinesisSink) putRecords(ctx context.Context, entries []kinesisPutRecord
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, defaultKMSResponseBytes))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, defaultWebhookResponseBytes))
 	if err != nil {
 		return nil, fmt.Errorf("kinesis: reading PutRecords response: %w", err)
 	}

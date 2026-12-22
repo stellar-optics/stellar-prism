@@ -108,6 +108,12 @@ type sinkFlags struct {
 	kinesisBatchSize         int
 	kinesisFlushInterval     time.Duration
 	kinesisMaxRetries        int
+	redisURL                 string
+	redisStream              string
+	redisMaxLen              int64
+	redisAutoID              bool
+	redisBatchSize           int
+	redisFlushInterval       time.Duration
 	pubsubTopic              string
 	pubsubOrdering           string
 	timescaleDSN             string
@@ -280,6 +286,12 @@ func (s *sinkFlags) register(cmd *cobra.Command) {
 	flags.IntVar(&s.kinesisBatchSize, "sink-kinesis-batch-size", sink.KinesisBatchLimit, "records per Kinesis PutRecords API call (1-500)")
 	flags.DurationVar(&s.kinesisFlushInterval, "sink-kinesis-flush-interval", 250*time.Millisecond, "flush a partial Kinesis batch after this interval (0 disables the timer)")
 	flags.IntVar(&s.kinesisMaxRetries, "sink-kinesis-max-retries", 3, "max retries for per-record Kinesis PutRecords partial failures")
+	flags.StringVar(&s.redisURL, "sink-redis-url", "", "Redis URL for Redis Streams output (redis:// or rediss://)")
+	flags.StringVar(&s.redisStream, "sink-redis-stream", "", "Redis Stream key for XADD output (requires --sink-redis-url)")
+	flags.Int64Var(&s.redisMaxLen, "sink-redis-maxlen", 0, "approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming)")
+	flags.BoolVar(&s.redisAutoID, "sink-redis-auto-id", false, "let Redis assign * stream IDs instead of idempotent IDs derived from record ID")
+	flags.IntVar(&s.redisBatchSize, "sink-redis-batch-size", 100, "records per pipelined Redis XADD batch")
+	flags.DurationVar(&s.redisFlushInterval, "sink-redis-flush-interval", 250*time.Millisecond, "flush a partial Redis Streams batch after this interval (0 disables the timer)")
 	flags.StringVar(&s.pubsubTopic, "sink-pubsub-topic", "", "Google Pub/Sub topic as projects/PROJECT/topics/TOPIC")
 	flags.StringVar(&s.pubsubOrdering, "pubsub-ordering", string(sink.PubSubOrderingContract), "Pub/Sub message ordering key mode: contract or none")
 	flags.StringVar(&s.timescaleDSN, "timescale-dsn", "",
@@ -438,6 +450,23 @@ func (s *sinkFlags) validate(cmd *cobra.Command) error {
 	}
 	if s.kinesisMaxRetries < 0 {
 		return fmt.Errorf("--sink-kinesis-max-retries must not be negative")
+	}
+	if s.redisURL != "" || s.redisStream != "" {
+		if strings.TrimSpace(s.redisURL) == "" {
+			return fmt.Errorf("--sink-redis-stream requires --sink-redis-url")
+		}
+		if strings.TrimSpace(s.redisStream) == "" {
+			return fmt.Errorf("--sink-redis-url requires --sink-redis-stream")
+		}
+	}
+	if s.redisMaxLen < 0 {
+		return fmt.Errorf("--sink-redis-maxlen must not be negative")
+	}
+	if s.redisBatchSize < 1 && (s.redisURL != "" || (cmd != nil && cmd.Flags().Changed("sink-redis-batch-size"))) {
+		return fmt.Errorf("--sink-redis-batch-size must be greater than zero")
+	}
+	if s.redisFlushInterval < 0 {
+		return fmt.Errorf("--sink-redis-flush-interval must not be negative")
 	}
 	if s.parquetDir != "" && strings.TrimSpace(s.parquetDir) == "" {
 		return fmt.Errorf("--sink-parquet-dir must not be blank")
@@ -934,6 +963,28 @@ func (s *sinkFlags) addTo(base stream.Sink, decode bool, onAsyncError func(error
 		sinks = append(sinks, stream.NewBatcher(ks, stream.BatcherOptions{
 			MaxRecords: batchSize,
 			MaxDelay:   s.kinesisFlushInterval,
+			OnError:    observeError,
+		}))
+	}
+	if s.redisStream != "" {
+		rs, rsErr := sink.NewRedisStreamSink(sink.RedisStreamOptions{
+			URL:    s.redisURL,
+			Stream: s.redisStream,
+			MaxLen: s.redisMaxLen,
+			AutoID: s.redisAutoID,
+			Decode: decode,
+		})
+		if rsErr != nil {
+			return nil, rsErr
+		}
+		s.constructedSinks = append(s.constructedSinks, rs)
+		batchSize := s.redisBatchSize
+		if batchSize < 1 {
+			batchSize = 100
+		}
+		sinks = append(sinks, stream.NewBatcher(rs, stream.BatcherOptions{
+			MaxRecords: batchSize,
+			MaxDelay:   s.redisFlushInterval,
 			OnError:    observeError,
 		}))
 	}

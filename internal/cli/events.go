@@ -66,23 +66,23 @@ type streamFlags struct {
 
 	// Broker output. When configured, records are published to the broker
 	// instead of written to stdout.
-	kafkaBrokers               []string
-	kafkaTopic                 string
-	kafkaPartitionBy           string
-	kafkaHeaders               bool
-	kafkaFormat                string
-	kafkaSchemaRegistryURL     string
-	kafkaSchemaRegistryUser    string
-	kafkaSchemaRegistryPass    string
-	kafkaSchemaRegistryToken   string
-	kafkaSchemaRegistryCA      string
-	kafkaSchemaRegistryCert    string
-	kafkaSchemaRegistryKey     string
-	kafkaSchemaRegistryInsec   bool
-	amqpURL          string
-	amqpQueue        string
-	amqpExchange     string
-	amqpRoutingKey   string
+	kafkaBrokers             []string
+	kafkaTopic               string
+	kafkaPartitionBy         string
+	kafkaHeaders             bool
+	kafkaFormat              string
+	kafkaSchemaRegistryURL   string
+	kafkaSchemaRegistryUser  string
+	kafkaSchemaRegistryPass  string
+	kafkaSchemaRegistryToken string
+	kafkaSchemaRegistryCA    string
+	kafkaSchemaRegistryCert  string
+	kafkaSchemaRegistryKey   string
+	kafkaSchemaRegistryInsec bool
+	amqpURL                  string
+	amqpQueue                string
+	amqpExchange             string
+	amqpRoutingKey           string
 
 	// decodeSpec resolves each contract's ABI and renders event topics and
 	// payloads with their declared field names.

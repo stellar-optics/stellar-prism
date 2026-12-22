@@ -93,9 +93,9 @@ func TestKinesisSinkBatchingAndPartialFailureRetries(t *testing.T) {
 	}
 
 	records := []stream.Record{
-		{Kind: stream.KindEvent, ID: "0000000001-0000000001-0000000000", Ledger: 1, Event: &stream.Event{ContractID: "C-A", TxHash: "tx-1"}},
-		{Kind: stream.KindEvent, ID: "0000000001-0000000002-0000000000", Ledger: 1, Event: &stream.Event{ContractID: "C-B", TxHash: "tx-2"}},
-		{Kind: stream.KindEvent, ID: "0000000001-0000000003-0000000000", Ledger: 1, Event: &stream.Event{ContractID: "C-C", TxHash: "tx-3"}},
+		{Kind: stream.KindEvent, ID: "0000000001-0000000001-0000000000", Sequence: 1, Event: &stream.Event{ContractID: "C-A", TxHash: "tx-1"}},
+		{Kind: stream.KindEvent, ID: "0000000001-0000000002-0000000000", Sequence: 1, Event: &stream.Event{ContractID: "C-B", TxHash: "tx-2"}},
+		{Kind: stream.KindEvent, ID: "0000000001-0000000003-0000000000", Sequence: 1, Event: &stream.Event{ContractID: "C-C", TxHash: "tx-3"}},
 	}
 	if err := ks.EmitBatch(records); err != nil {
 		t.Fatalf("EmitBatch() error = %v", err)
@@ -138,7 +138,7 @@ func TestKinesisSinkExhaustsRetriesOnPersistentPartialFailure(t *testing.T) {
 		t.Fatalf("NewKinesisSink() error = %v", err)
 	}
 
-	err = ks.Emit(stream.Record{Kind: stream.KindLedger, ID: "0000000001", Ledger: 1})
+	err = ks.Emit(stream.Record{Kind: stream.KindLedger, ID: "0000000001", Sequence: 1})
 	if err == nil || !strings.Contains(err.Error(), "ProvisionedThroughputExceededException") {
 		t.Fatalf("Emit() error = %v, want ProvisionedThroughputExceededException", err)
 	}
