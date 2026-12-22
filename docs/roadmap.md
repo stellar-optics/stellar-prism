@@ -96,9 +96,10 @@ in one place.
   cursor store is still missing, so a crash between the two can replay one
   record.
   Tracking: [open exactly-once issues](https://github.com/stellar-optics/stellar-prism/issues?q=is%3Aissue+is%3Aopen+exactly-once).
-- **Durable cursor granularity.** The journal records position per page, not
-  per ledger, and the state file partitions streams by key rather than
-  deduplicating identical filter sets.
+- **Shared state files deduplicate by key, not by filter.** Positions can be
+  committed per ledger (`--checkpoint ledger`), and several processes can
+  share one locked state file, but the file partitions streams by stream ID
+  rather than recognising two IDs with identical filter sets as one stream.
   Tracking: [open cursor issues](https://github.com/stellar-optics/stellar-prism/issues?q=is%3Aissue+is%3Aopen+cursor+state-file).
 
 ## Near term

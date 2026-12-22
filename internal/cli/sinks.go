@@ -87,6 +87,10 @@ type sinkFlags struct {
 	fanoutBuffer             int
 	fanoutOverflow           string
 	fanoutDLQPath            string
+	failurePolicy            string
+	failureDLQPath           string
+	breakerThreshold         int
+	breakerCooldown          time.Duration
 	clickhouseAddr           string
 	clickhouseDB             string
 	clickhouseUser           string
@@ -222,6 +226,14 @@ func (s *sinkFlags) register(cmd *cobra.Command) {
 		`what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq"`)
 	flags.StringVar(&s.fanoutDLQPath, "sink-fanout-dlq", "",
 		"NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq")
+	flags.StringVar(&s.failurePolicy, "sink-failure-policy", string(sink.MultiSinkFailFast),
+		`what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq`)
+	flags.StringVar(&s.failureDLQPath, "sink-failure-dlq", "",
+		"file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay")
+	flags.IntVar(&s.breakerThreshold, "sink-breaker-threshold", sink.DefaultBreakerThreshold,
+		"consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker")
+	flags.DurationVar(&s.breakerCooldown, "sink-breaker-cooldown", sink.DefaultBreakerCooldown,
+		"how long an open circuit breaker rejects deliveries before it lets one probe through")
 	flags.StringVar(&s.clickhouseAddr, "clickhouse-addr", "", "ClickHouse native TCP endpoint (host:port, default port 9000)")
 	flags.StringVar(&s.clickhouseDB, "clickhouse-db", "default", "ClickHouse database name")
 	flags.StringVar(&s.clickhouseUser, "clickhouse-user", "default", "ClickHouse user")
@@ -387,6 +399,24 @@ func (s *sinkFlags) validate(cmd *cobra.Command) error {
 	}
 	if overflow == sink.OverflowDLQ && s.fanoutDLQPath == "" {
 		return fmt.Errorf("--sink-fanout-overflow=dlq requires --sink-fanout-dlq")
+	}
+	switch sink.MultiSinkPolicy(s.failurePolicy) {
+	case "", sink.MultiSinkFailFast, sink.MultiSinkAbortAll, sink.MultiSinkBestEffort:
+	case sink.MultiSinkDLQ, sink.MultiSinkContinueAndDLQ:
+		if s.failureDLQPath == "" {
+			return fmt.Errorf("--sink-failure-policy=dlq requires --sink-failure-dlq")
+		}
+	default:
+		return fmt.Errorf(`invalid --sink-failure-policy %q: want "fail-fast", "best-effort" or "dlq"`, s.failurePolicy)
+	}
+	// Zero means "the default" to sink.NewMultiSink, which is what a
+	// sinkFlags built in code without these fields gets. Typed on the
+	// command line, 0 more likely means "off", so it is refused with a hint.
+	if s.breakerThreshold == 0 && flagChanged(cmd, "sink-breaker-threshold") {
+		return fmt.Errorf("--sink-breaker-threshold must not be zero; use a negative value to disable the breaker")
+	}
+	if s.breakerCooldown < 0 || (s.breakerCooldown == 0 && flagChanged(cmd, "sink-breaker-cooldown")) {
+		return fmt.Errorf("--sink-breaker-cooldown must be greater than zero")
 	}
 	if s.clickhouseAddr != "" && s.clickhouseBatchSize <= 0 {
 		return fmt.Errorf("--clickhouse-batch-size must be greater than zero")
@@ -795,7 +825,23 @@ func (s *sinkFlags) addTo(base stream.Sink, decode bool, onAsyncError func(error
 		s.constructedSinks = append(s.constructedSinks, async)
 		return async, nil
 	}
-	return sink.NewMultiSink(sinks, sink.MultiSinkOptions{Policy: sink.MultiSinkAbortAll})
+	opts := sink.MultiSinkOptions{
+		Policy:           sink.MultiSinkPolicy(s.failurePolicy),
+		OnError:          observeError,
+		BreakerThreshold: s.breakerThreshold,
+		BreakerCooldown:  s.breakerCooldown,
+	}
+	if p := sink.MultiSinkPolicy(s.failurePolicy); p == sink.MultiSinkDLQ || p == sink.MultiSinkContinueAndDLQ {
+		file, openErr := os.OpenFile(s.failureDLQPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if openErr != nil {
+			return nil, fmt.Errorf("opening the sink failure dead letter queue: %w", openErr)
+		}
+		s.constructedSinks = append(s.constructedSinks, file)
+		// Dead letter entries in the DLQ format, so `prism dlq replay` can
+		// send them again once the output is back.
+		opts.OnFailure = sink.DeadLetterTo(file, nil)
+	}
+	return sink.NewMultiSink(sinks, opts)
 }
 
 func (s *sinkFlags) resolvedTimescaleDSN() string {
@@ -914,4 +960,15 @@ func (s *sinkFlags) objectStore() (sink.ObjectStore, error) {
 	default:
 		return nil, fmt.Errorf(`invalid --cloud-provider %q: want "s3" or "gcs"`, s.cloudProvider)
 	}
+}
+
+// flagChanged reports whether the user set the named flag on cmd. It is
+// false for a nil command or a flag cmd does not define, as when a test
+// builds the flag structs directly.
+func flagChanged(cmd *cobra.Command, name string) bool {
+	if cmd == nil {
+		return false
+	}
+	f := cmd.Flags().Lookup(name)
+	return f != nil && f.Changed
 }

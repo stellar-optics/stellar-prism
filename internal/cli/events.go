@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	lensformat "github.com/stellar-optics/stellar-xdr-lens/pkg/lens/format"
 
@@ -111,6 +112,9 @@ type streamFlags struct {
 	// checkpointInterval bounds how long emitted progress waits for a
 	// flush-aligned checkpoint.
 	checkpointInterval time.Duration
+	// checkpointBatch groups ledger-boundary checkpoints in --checkpoint
+	// ledger mode.
+	checkpointBatch time.Duration
 
 	// statePassphraseEnv names the environment variable holding the
 	// passphrase that encrypts the state file.
@@ -225,9 +229,20 @@ func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
 	cmd.Flags().Uint32Var(&s.from, "from", 0,
 		"start from this ledger and continue forward (default: the latest ledger)")
 	cmd.Flags().Uint32Var(&s.untilLedger, "until-ledger", 0,
-		"stop gracefully after this ledger is processed (0 means no ledger boundary)")
+		"stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound)")
 	cmd.Flags().StringVar(&s.untilTime, "until-time", "",
-		"stop gracefully after this RFC3339 ledger close time")
+		"stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until)")
+	// --to-ledger and --until are accepted as other names for the end bound,
+	// so both spellings set the same flag and the same validation applies.
+	cmd.Flags().SetNormalizeFunc(func(_ *pflag.FlagSet, name string) pflag.NormalizedName {
+		switch name {
+		case "to-ledger":
+			return "until-ledger"
+		case "until":
+			return "until-time"
+		}
+		return pflag.NormalizedName(name)
+	})
 	cmd.Flags().DurationVar(&s.since, "since", 0,
 		"start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from)")
 	cmd.Flags().StringVar(&s.rewind, "rewind", "",
@@ -427,6 +442,11 @@ func (s *streamFlags) validate(cmd *cobra.Command) error {
 	}
 	if s.untilLedger > 0 && s.untilTime != "" {
 		return fmt.Errorf("--until-ledger and --until-time are mutually exclusive")
+	}
+	// The parallel backfill splits its range by ledger and cannot stop at a
+	// close time, so a time bound there would be silently ignored.
+	if s.untilTime != "" && s.backfillWorkers > 1 {
+		return fmt.Errorf("--until-time cannot be combined with --backfill-workers greater than 1: the parallel backfill splits work by ledger, so bound it with --until-ledger instead")
 	}
 	if s.backfillWorkers < 1 {
 		return fmt.Errorf("--backfill-workers must be at least 1")
@@ -629,6 +649,14 @@ func (s *streamFlags) validateState(cmd *cobra.Command) error {
 	}
 	if s.checkpointInterval < 0 {
 		return fmt.Errorf("--checkpoint-interval must not be negative")
+	}
+	switch s.state.checkpointMode {
+	case "", stream.CheckpointModeRecord, stream.CheckpointModePage, stream.CheckpointModeLedger:
+	default:
+		return fmt.Errorf(`--checkpoint must be "page", "ledger" or "record", not %q`, s.state.checkpointMode)
+	}
+	if s.checkpointBatch < 0 {
+		return fmt.Errorf("--checkpoint-batch must not be negative")
 	}
 	if err := s.validateStateEncryption(cmd); err != nil {
 		return err
@@ -988,6 +1016,7 @@ func (s *streamFlags) options(stderr io.Writer, quiet bool) (stream.Options, err
 		GapArchive:         archive,
 		CheckpointMode:     s.state.checkpointMode,
 		CheckpointInterval: s.checkpointInterval,
+		CheckpointBatch:    s.checkpointBatch,
 		OnRetry: func(attempt int, delay time.Duration, err error) {
 			if s.sinks.metrics != nil {
 				s.sinks.metrics.RecordError("rpc")
@@ -1082,6 +1111,14 @@ Events are retained by RPC for roughly 24 hours, so --from cannot reach
 further back than that. If the stream ever falls behind that window, prism
 reports the missed ledger range and exits 2 rather than skipping silently.
 
+Bound a run with --until-ledger (alias --to-ledger) or --until-time (alias
+--until, RFC3339). Both bounds are inclusive: events in the bound ledger, or
+in a ledger that closed exactly at the bound time, are emitted, and the first
+event past the bound ends the run. Prism exits 0 once the range is exhausted.
+Without --follow, if the network has not reached the bound yet, it prints how
+far it got and exits 2, so a script can tell a finished range from one to
+retry later; with --follow it waits for the bound instead.
+
 With --pg-dsn the position is committed to PostgreSQL after every record, so
 an interrupted run resumes where it stopped instead of starting over.
 
@@ -1096,6 +1133,9 @@ start the next run where the last one stopped.`,
 
   # NDJSON into jq
   prism events --contract CBGSB... --follow --json | jq -r '.contract'
+
+  # Backfill a closed range: ledgers 100 to 200 inclusive, then exit 0
+  prism events --contract CBGSB... --from 100 --to-ledger 200
 
   # Filter decoded payload values locally
   prism events --filter-expr 'value.amount > 1000000000 && topics[0].symbol == "transfer"'
@@ -2065,6 +2105,7 @@ func runStream(
 			Sink:             out,
 			Filter:           sf.filter,
 			From:             from,
+			Until:            sf.untilLedger,
 			Workers:          sf.backfillWorkers,
 			Limit:            sf.limit,
 			GapStrategy:      opts.GapStrategy,
@@ -2093,8 +2134,14 @@ func runStream(
 			}
 			opts.Limit = remaining
 		}
-		if !sf.follow {
+		// The drain stops at --until-ledger once the network has reached it,
+		// which exhausts the range: there is nothing left to follow.
+		if sf.untilLedger > 0 && drainer.Until() >= sf.untilLedger {
 			return nil
+		}
+		if !sf.follow {
+			stats.LastLedger = drainer.Until()
+			return unfinishedRange(sf, stats, stderr)
 		}
 		if drainer.Until() >= from {
 			if drainer.Until() == ^uint32(0) {
@@ -2192,7 +2239,49 @@ func runStream(
 		summary.addSampled(sampled)
 		summary.addRateLimited(rateLimited)
 	}
+	// A cancelled run (Ctrl-C, SIGTERM) stopped where it was asked to, so
+	// only a run that ended on its own is checked against its end bound.
+	if runErr == nil && ctx.Err() == nil {
+		if err := unfinishedRange(sf, stats, stderr); err != nil {
+			return err
+		}
+	}
 	return reportStreamError(runErr, stderr, store, key)
+}
+
+// unfinishedRange reports, as exit code 2, a bounded run that ended before
+// its end bound. Without --follow a stream stops once it has caught up with
+// the network, so an --until-ledger or --until-time the network has not
+// reached yet leaves the range unfinished. Exit 0 then means "the range is
+// exhausted" and exit 2 "it is not yet", which a script can branch on without
+// parsing output. A run with no end bound, with --follow (which waits for
+// the bound), or one that stopped at --limit is not affected.
+func unfinishedRange(sf *streamFlags, stats stream.Stats, stderr io.Writer) error {
+	if sf.follow || stats.EndReached || (sf.limit > 0 && stats.Emitted >= sf.limit) {
+		return nil
+	}
+	var bound string
+	switch {
+	case sf.untilLedger > 0:
+		bound = fmt.Sprintf("--until-ledger %d", sf.untilLedger)
+	case sf.untilTime != "":
+		bound = "--until-time " + sf.untilTime
+	default:
+		return nil
+	}
+	msg := "the range is not exhausted: caught up with the network before reaching " + bound
+	if stats.LastLedger > 0 {
+		msg = fmt.Sprintf("the range is not exhausted: caught up with the network at ledger %d, before reaching %s",
+			stats.LastLedger, bound)
+	}
+	if !sf.quiet {
+		fmt.Fprintf(stderr, "prism: %s\n", msg)
+		if stats.LastLedger > 0 && stats.LastLedger < ^uint32(0) {
+			fmt.Fprintf(stderr, "prism: rerun later with --from %d to continue, or add --follow to wait for the rest\n",
+				stats.LastLedger+1)
+		}
+	}
+	return &ExitCodeError{Code: 2, Message: msg}
 }
 
 func reportStreamError(err error, stderr io.Writer, store stream.CursorStore, key string) error {

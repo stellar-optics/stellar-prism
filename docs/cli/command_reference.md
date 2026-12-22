@@ -320,7 +320,8 @@ prism aggregate [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -437,6 +438,8 @@ prism aggregate [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -446,6 +449,8 @@ prism aggregate [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -498,8 +503,8 @@ prism aggregate [flags]
 | `--topic` | stringArray | — | topic filter as comma-separated base64 ScVals, with "*" and "**" wildcards; repeatable, up to 5 |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
 | `--type` | stringSlice | — | event type to include: contract, system or diagnostic (default: all) |
-| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
-| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
+| `--until-ledger` | uint32 | — | stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound) |
+| `--until-time` | string | — | stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until) |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -747,6 +752,8 @@ prism benchmark [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -756,6 +763,8 @@ prism benchmark [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -906,7 +915,8 @@ prism contracts [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -1022,6 +1032,8 @@ prism contracts [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -1031,6 +1043,8 @@ prism contracts [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -1086,8 +1100,8 @@ prism contracts [flags]
 | `--ttl-warning-persistent-ledgers` | string | — | remaining TTL threshold for persistent entries; overrides --ttl-warning-ledgers (0 disables) |
 | `--ttl-warning-temporary` | string | — | alias for --ttl-warning-temporary-ledgers |
 | `--ttl-warning-temporary-ledgers` | string | — | remaining TTL threshold for temporary entries; overrides --ttl-warning-ledgers (0 disables) |
-| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
-| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
+| `--until-ledger` | uint32 | — | stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound) |
+| `--until-time` | string | — | stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until) |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--watch` | stringSlice | — | contract ID to watch; repeatable |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
@@ -1159,7 +1173,8 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -1277,6 +1292,8 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -1286,6 +1303,8 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -1336,8 +1355,8 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
 | `--tls-key` | string | — | path to TLS private key file (PEM) |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
-| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
-| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
+| `--until-ledger` | uint32 | — | stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound) |
+| `--until-time` | string | — | stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until) |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -1463,6 +1482,8 @@ prism dlq replay <file|dir> [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -1472,6 +1493,8 @@ prism dlq replay <file|dir> [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -1608,6 +1631,14 @@ Events are retained by RPC for roughly 24 hours, so --from cannot reach
 further back than that. If the stream ever falls behind that window, prism
 reports the missed ledger range and exits 2 rather than skipping silently.
 
+Bound a run with --until-ledger (alias --to-ledger) or --until-time (alias
+--until, RFC3339). Both bounds are inclusive: events in the bound ledger, or
+in a ledger that closed exactly at the bound time, are emitted, and the first
+event past the bound ends the run. Prism exits 0 once the range is exhausted.
+Without --follow, if the network has not reached the bound yet, it prints how
+far it got and exits 2, so a script can tell a finished range from one to
+retry later; with --follow it waits for the bound instead.
+
 With --pg-dsn the position is committed to PostgreSQL after every record, so
 an interrupted run resumes where it stopped instead of starting over.
 
@@ -1643,7 +1674,8 @@ prism events [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -1769,6 +1801,8 @@ prism events [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -1778,6 +1812,8 @@ prism events [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -1833,8 +1869,8 @@ prism events [flags]
 | `--topic-regex` | stringArray | — | client-side topic rule as segment-index:regexp; repeatable and all rules must match |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
 | `--type` | stringSlice | — | event type to include: contract, system or diagnostic (default: all) |
-| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
-| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
+| `--until-ledger` | uint32 | — | stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound) |
+| `--until-time` | string | — | stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until) |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--watchlist` | string | — | read contract IDs from this file (one per line, # comments allowed) and hot-reload it while streaming; lifts the 5-contract limit |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
@@ -1860,6 +1896,9 @@ prism events [flags]
 
   # NDJSON into jq
   prism events --contract CBGSB... --follow --json | jq -r '.contract'
+
+  # Backfill a closed range: ledgers 100 to 200 inclusive, then exit 0
+  prism events --contract CBGSB... --from 100 --to-ledger 200
 
   # Filter decoded payload values locally
   prism events --filter-expr 'value.amount > 1000000000 && topics[0].symbol == "transfer"'
@@ -1919,7 +1958,8 @@ prism fee-stats [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -2034,6 +2074,8 @@ prism fee-stats [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -2043,6 +2085,8 @@ prism fee-stats [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -2093,8 +2137,8 @@ prism fee-stats [flags]
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
 | `--tls-key` | string | — | path to TLS private key file (PEM) |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
-| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
-| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
+| `--until-ledger` | uint32 | — | stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound) |
+| `--until-time` | string | — | stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until) |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -2333,7 +2377,8 @@ prism ledgers [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -2450,6 +2495,8 @@ prism ledgers [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -2459,6 +2506,8 @@ prism ledgers [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -2509,8 +2558,8 @@ prism ledgers [flags]
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
 | `--tls-key` | string | — | path to TLS private key file (PEM) |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
-| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
-| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
+| `--until-ledger` | uint32 | — | stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound) |
+| `--until-time` | string | — | stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until) |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -2566,7 +2615,8 @@ prism operations [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -2682,6 +2732,8 @@ prism operations [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -2691,6 +2743,8 @@ prism operations [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -2744,8 +2798,8 @@ prism operations [flags]
 | `--tls-key` | string | — | path to TLS private key file (PEM) |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
 | `--type` | stringSlice | — | operation type to include, such as payment or invoke_host_function |
-| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
-| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
+| `--until-ledger` | uint32 | — | stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound) |
+| `--until-time` | string | — | stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until) |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -2848,6 +2902,8 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -2857,6 +2913,8 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -2995,7 +3053,8 @@ prism serve [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -3122,6 +3181,8 @@ prism serve [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -3131,6 +3192,8 @@ prism serve [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -3186,8 +3249,8 @@ prism serve [flags]
 | `--topic-regex` | stringArray | — | client-side topic rule as segment-index:regexp; repeatable and all rules must match |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
 | `--type` | stringSlice | — | event type to include: contract, system or diagnostic (default: all) |
-| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
-| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
+| `--until-ledger` | uint32 | — | stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound) |
+| `--until-time` | string | — | stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until) |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--watchlist` | string | — | read contract IDs from this file (one per line, # comments allowed) and hot-reload it while streaming; lifts the 5-contract limit |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
@@ -3241,7 +3304,8 @@ prism simulate [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -3357,6 +3421,8 @@ prism simulate [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -3366,6 +3432,8 @@ prism simulate [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -3417,8 +3485,8 @@ prism simulate [flags]
 | `--tls-key` | string | — | path to TLS private key file (PEM) |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
 | `--tx-envelope` | string | — | base64 TransactionEnvelope to simulate |
-| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
-| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
+| `--until-ledger` | uint32 | — | stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound) |
+| `--until-time` | string | — | stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until) |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -3485,7 +3553,8 @@ prism storage [flags]
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
 | `--change` | stringSlice | — | change type to include: created, updated, removed or restored (default: all) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -3603,6 +3672,8 @@ prism storage [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -3612,6 +3683,8 @@ prism storage [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -3668,8 +3741,8 @@ prism storage [flags]
 | `--ttl-warning-persistent-ledgers` | string | — | remaining TTL threshold for persistent entries; overrides --ttl-warning-ledgers (0 disables) |
 | `--ttl-warning-temporary` | string | — | alias for --ttl-warning-temporary-ledgers |
 | `--ttl-warning-temporary-ledgers` | string | — | remaining TTL threshold for temporary entries; overrides --ttl-warning-ledgers (0 disables) |
-| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
-| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
+| `--until-ledger` | uint32 | — | stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound) |
+| `--until-time` | string | — | stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until) |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -3728,7 +3801,8 @@ prism trades [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -3844,6 +3918,8 @@ prism trades [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -3853,6 +3929,8 @@ prism trades [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -3903,8 +3981,8 @@ prism trades [flags]
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
 | `--tls-key` | string | — | path to TLS private key file (PEM) |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
-| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
-| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
+| `--until-ledger` | uint32 | — | stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound) |
+| `--until-time` | string | — | stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until) |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -3977,7 +4055,8 @@ prism transactions [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -4096,6 +4175,8 @@ prism transactions [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -4105,6 +4186,8 @@ prism transactions [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -4157,8 +4240,8 @@ prism transactions [flags]
 | `--tls-key` | string | — | path to TLS private key file (PEM) |
 | `--trapped` | bool | — | only emit Soroban transactions whose contract execution trapped or panicked |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
-| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
-| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
+| `--until-ledger` | uint32 | — | stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound) |
+| `--until-time` | string | — | stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until) |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -4330,7 +4413,8 @@ prism wasm [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -4447,6 +4531,8 @@ prism wasm [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -4456,6 +4542,8 @@ prism wasm [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -4506,8 +4594,8 @@ prism wasm [flags]
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
 | `--tls-key` | string | — | path to TLS private key file (PEM) |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
-| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
-| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
+| `--until-ledger` | uint32 | — | stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound) |
+| `--until-time` | string | — | stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until) |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |

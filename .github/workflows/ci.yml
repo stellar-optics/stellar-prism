@@ -91,6 +91,13 @@ jobs:
           git diff --exit-code -- docs/cli \
             || { echo "::error::docs/cli is not up to date; run 'make docs'"; exit 1; }
 
+      - name: Validate the API specs (OpenAPI, AsyncAPI) against the schemas and the served routes
+        run: |
+          go test -count=1 \
+            -run '^(TestSpecs|TestOpenAPI|TestAsyncAPI)' \
+            ./internal/apispec/ ./pkg/sink/ \
+            || { echo "::error::docs/api/openapi.yaml or docs/api/asyncapi.yaml is invalid or out of step with the served routes"; exit 1; }
+
   lint:
     name: Lint
     runs-on: ubuntu-latest
@@ -186,6 +193,33 @@ jobs:
           name: coverage
           path: coverage.out
           if-no-files-found: error
+
+  state-locking:
+    # The shared state file relies on platform file locking (flock on Linux
+    # and macOS, LockFileEx on Windows) and on each platform's
+    # replace-by-rename. The main Test job only runs on Linux, so the state
+    # file, lock and crash tests also run here on every supported OS.
+    name: State file locking (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: State file, lock and crash tests
+        shell: bash
+        run: |
+          go test -count=1 -v \
+            -run '^(TestStateFile|TestValidateStreamID|TestCheckpointModesBoundTheReplayAfterACrash)' \
+            ./pkg/stream/
 
   fuzz:
     name: Fuzz

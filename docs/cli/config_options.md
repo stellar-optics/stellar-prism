@@ -415,6 +415,8 @@ Accepted by `events`, `serve`, `transactions`, `ledgers`, `operations`,
 | `pg-dsn-file` | `PRISM_PG_DSN_FILE` | all streaming commands |
 | `poll` | `PRISM_POLL` | all streaming commands |
 | `prune-after` | `PRISM_PRUNE_AFTER` | all streaming commands |
+| `checkpoint` | `PRISM_CHECKPOINT` | all streaming commands |
+| `checkpoint-batch` | `PRISM_CHECKPOINT_BATCH` | all streaming commands |
 | `checkpoint-interval` | `PRISM_CHECKPOINT_INTERVAL` | all streaming commands |
 | `prune-interval` | `PRISM_PRUNE_INTERVAL` | all streaming commands |
 | `prune-keep` | `PRISM_PRUNE_KEEP` | all streaming commands |

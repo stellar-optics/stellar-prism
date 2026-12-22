@@ -1,0 +1,382 @@
+asyncapi: 3.0.0
+info:
+  title: prism serve streams
+  version: "1"
+  description: |
+    The live event streams of `prism serve`: Server-Sent Events with
+    `--serve-sse` (alias `--sse`) and WebSocket with `--serve-ws` (alias
+    `--ws`). Both broadcast the same records, the ones `prism events --json`
+    prints, and both can be narrowed to some contracts and topics: over SSE
+    with query parameters fixed for the connection, over WebSocket with
+    subscription messages that can change at any time.
+
+    The plain HTTP side of the SSE endpoint (status codes, headers) and the
+    health and metrics endpoints are in [openapi.yaml](openapi.yaml). The gRPC
+    stream of `--serve-grpc` is described by `proto/`.
+
+    A test (`internal/apispec`) validates this document against the official
+    AsyncAPI 3.0.0 schema and checks that its channel addresses are exactly
+    the paths the handlers serve; `pkg/sink` checks the message schemas
+    against the encoder and the subscription request type.
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+defaultContentType: application/json
+servers:
+  sse:
+    host: 127.0.0.1:8080
+    protocol: http
+    description: |
+      `prism serve --serve-sse 127.0.0.1:8080`. Uses https when `--tls-cert`
+      and `--tls-key` are set, and requires client certificates with
+      `--tls-client-ca`.
+    security:
+      - $ref: "#/components/securitySchemes/bearerAuth"
+  ws:
+    host: 127.0.0.1:8081
+    protocol: ws
+    description: |
+      `prism serve --serve-ws 127.0.0.1:8081`. Uses wss when `--tls-cert` and
+      `--tls-key` are set. The server pings every 15 seconds and drops a
+      client that has not answered (or sent anything) for 45 seconds.
+    security:
+      - $ref: "#/components/securitySchemes/bearerAuth"
+channels:
+  sseEvents:
+    address: /events
+    title: SSE event stream
+    description: |
+      `GET /events` opens a `text/event-stream`. It starts with the comment
+      `: connected` and sends `: ping` every 15 seconds. Each record is one SSE
+      event whose `id:` is the record ID and whose `data:` is the record as one
+      line of JSON.
+
+      Query parameters fix the filter for the connection: `contract` and
+      `topic` may each be repeated or comma-separated; values are ORed within
+      a parameter and ANDed across the two. A topic matches a raw base64 XDR
+      segment, the decoded symbol or string, or a topic pattern.
+
+      The last 1,024 records are kept for replay: reconnect with the
+      `Last-Event-ID` header to receive what came after that record. An ID no
+      longer retained is refused with HTTP 409.
+    servers:
+      - $ref: "#/servers/sse"
+    messages:
+      record:
+        $ref: "#/components/messages/record"
+  wsEvents:
+    address: /events
+    title: WebSocket event stream
+    description: |
+      Upgrade `GET /events` to a WebSocket. Until the client subscribes, every
+      record is sent. Each text frame from the server is either a record, an
+      acknowledgement of a subscription message, or an error; a client tells
+      them apart by the `kind`, `action` and `error` members. Client frames
+      are JSON subscription requests of at most 64 KiB.
+    servers:
+      - $ref: "#/servers/ws"
+    messages:
+      record:
+        $ref: "#/components/messages/record"
+      subscriptionRequest:
+        $ref: "#/components/messages/subscriptionRequest"
+      subscriptionReply:
+        $ref: "#/components/messages/subscriptionReply"
+      error:
+        $ref: "#/components/messages/error"
+  wsEventsAlias:
+    address: /ws
+    title: WebSocket event stream (alias)
+    description: The same stream as `/events` on the WebSocket server, for clients that expect a dedicated path.
+    servers:
+      - $ref: "#/servers/ws"
+    messages:
+      record:
+        $ref: "#/components/messages/record"
+      subscriptionRequest:
+        $ref: "#/components/messages/subscriptionRequest"
+      subscriptionReply:
+        $ref: "#/components/messages/subscriptionReply"
+      error:
+        $ref: "#/components/messages/error"
+operations:
+  receiveSseRecords:
+    action: receive
+    title: Receive records over SSE
+    channel:
+      $ref: "#/channels/sseEvents"
+    messages:
+      - $ref: "#/channels/sseEvents/messages/record"
+  sendWsSubscription:
+    action: send
+    title: Change the WebSocket subscription
+    channel:
+      $ref: "#/channels/wsEvents"
+    messages:
+      - $ref: "#/channels/wsEvents/messages/subscriptionRequest"
+  receiveWsMessages:
+    action: receive
+    title: Receive records and replies over WebSocket
+    channel:
+      $ref: "#/channels/wsEvents"
+    messages:
+      - $ref: "#/channels/wsEvents/messages/record"
+      - $ref: "#/channels/wsEvents/messages/subscriptionReply"
+      - $ref: "#/channels/wsEvents/messages/error"
+  sendWsAliasSubscription:
+    action: send
+    title: Change the WebSocket subscription (alias)
+    channel:
+      $ref: "#/channels/wsEventsAlias"
+    messages:
+      - $ref: "#/channels/wsEventsAlias/messages/subscriptionRequest"
+  receiveWsAliasMessages:
+    action: receive
+    title: Receive records and replies over WebSocket (alias)
+    channel:
+      $ref: "#/channels/wsEventsAlias"
+    messages:
+      - $ref: "#/channels/wsEventsAlias/messages/record"
+      - $ref: "#/channels/wsEventsAlias/messages/subscriptionReply"
+      - $ref: "#/channels/wsEventsAlias/messages/error"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        Required when `--serve-auth-token` (or `PRISM_SERVE_AUTH_TOKEN`) is
+        set: send `Authorization: Bearer <token>` with the request (or the
+        WebSocket upgrade). A missing or wrong token is refused with HTTP 401.
+  messages:
+    record:
+      name: EventRecord
+      title: Contract event record
+      summary: One contract event, exactly as `prism events --json` prints it.
+      contentType: application/json
+      payload:
+        $ref: "#/components/schemas/EventRecord"
+      examples:
+        - name: transfer
+          payload:
+            kind: event
+            id: "0000000438086680576-0000000000"
+            ledger: 102
+            time: "2023-11-14T22:15:02Z"
+            type: contract
+            contract: CBGSBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKKY3
+            tx: ab
+            txIndex: 1
+            opIndex: 0
+            topicsXdr: ["AAAAAwAAAAc="]
+            valueXdr: AAAAAwAAAAc=
+    subscriptionRequest:
+      name: SubscriptionRequest
+      title: Subscription request
+      summary: Add, remove, reset or list the contracts and topics this connection receives.
+      contentType: application/json
+      payload:
+        $ref: "#/components/schemas/SubscriptionRequest"
+      examples:
+        - name: subscribe
+          payload:
+            action: subscribe
+            contracts: [CBGSBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKKY3]
+            topics: [transfer]
+        - name: unsubscribeOne
+          payload:
+            unsubscribe: topic
+            id: transfer
+        - name: reset
+          payload:
+            action: reset
+    subscriptionReply:
+      name: SubscriptionReply
+      title: Subscription acknowledgement
+      summary: The action applied and the subscription now in force.
+      contentType: application/json
+      payload:
+        $ref: "#/components/schemas/SubscriptionReply"
+      examples:
+        - name: subscribed
+          payload:
+            action: subscribe
+            added: 2
+            subscribed: all
+            contract: CBGSBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKKY3
+            topic: transfer
+            activeContracts: [CBGSBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKKY3]
+            activeTopics: [transfer]
+    error:
+      name: SubscriptionError
+      title: Subscription error
+      summary: A subscription request that could not be applied; the subscription is unchanged.
+      contentType: application/json
+      payload:
+        $ref: "#/components/schemas/SubscriptionError"
+      examples:
+        - name: limit
+          payload:
+            error: subscription limit reached
+  schemas:
+    EventRecord:
+      type: object
+      description: |
+        A contract event. Records are delivered in ledger order and `id`
+        increases strictly: IDs are fixed-width and zero-padded, so they
+        compare as strings. Members not listed here may be added in later
+        versions; clients should ignore what they do not know.
+      required: [kind, id, ledger, txIndex, opIndex]
+      properties:
+        kind:
+          type: string
+          const: event
+        id:
+          type: string
+          description: The record ID, which is also the RPC paging token and the SSE event ID.
+          pattern: "^[0-9]{19}-[0-9]{10}$"
+        ledger:
+          type: integer
+          minimum: 1
+          description: The ledger sequence the event was emitted in.
+        time:
+          type: string
+          format: date-time
+          description: The ledger close time.
+        schema:
+          type: string
+        type:
+          type: string
+          enum: [contract, system, diagnostic]
+        stage:
+          type: string
+        source:
+          type: string
+        contract:
+          type: string
+          description: The emitting contract (strkey).
+        tx:
+          type: string
+          description: The transaction hash.
+        txIndex:
+          type: integer
+          minimum: 0
+        opIndex:
+          type: integer
+          minimum: 0
+        callDepth:
+          type: integer
+          minimum: 0
+        parentContract:
+          type: string
+        invocationPath:
+          type: array
+          items:
+            type: string
+        topics:
+          type: array
+          description: Decoded topics, when decoding is enabled.
+          items: {}
+        value:
+          description: The decoded value, when decoding is enabled.
+        topicsXdr:
+          type: array
+          description: The topics as base64 XDR ScVals.
+          items:
+            type: string
+        valueXdr:
+          type: string
+          description: The value as a base64 XDR ScVal.
+        specEvent:
+          type: string
+          description: The contract-spec event name, when the contract spec is known.
+        specParams:
+          type: array
+          items:
+            $ref: "#/components/schemas/SpecParam"
+    SpecParam:
+      type: object
+      required: [name, type, location]
+      properties:
+        name:
+          type: string
+        type:
+          type: string
+        location:
+          type: string
+        value: {}
+        xdr:
+          type: string
+    SubscriptionRequest:
+      type: object
+      description: |
+        Every member is optional. Without `action`, the request is a
+        subscribe when it names a contract or topic, an unsubscribe when it
+        has `unsubscribe`, and a list otherwise. A connection holds at most
+        128 contracts and topics together.
+      properties:
+        action:
+          type: string
+          enum: [subscribe, unsubscribe, reset, clear, unsubscribe_all, unsubscribe-all, list, subscriptions]
+        subscribe:
+          type: string
+          description: '"contract" or "topic": what `id` names.'
+        unsubscribe:
+          type: string
+          description: '"contract" or "topic": what `id` names; any other value is itself a contract to drop.'
+        id:
+          type: string
+          description: The contract or topic named by `subscribe` or `unsubscribe`; echoed in the reply.
+        contract:
+          type: string
+        topic:
+          type: string
+        contracts:
+          type: array
+          items:
+            type: string
+        topics:
+          type: array
+          items:
+            type: string
+        all:
+          type: boolean
+          description: With `action` unsubscribe, drop every contract and topic.
+    SubscriptionReply:
+      type: object
+      required: [action, activeContracts, activeTopics]
+      properties:
+        action:
+          type: string
+          enum: [subscribe, unsubscribe, reset, list]
+        added:
+          type: integer
+          minimum: 0
+          description: How many contracts and topics the subscribe added.
+        subscribed:
+          type: string
+          enum: [contract, topic, all]
+        unsubscribed:
+          type: string
+        id:
+          type: string
+        contract:
+          type: string
+        topic:
+          type: string
+        activeContracts:
+          type: [array, "null"]
+          description: The contracts now subscribed; null when there are none.
+          items:
+            type: string
+        activeTopics:
+          type: [array, "null"]
+          description: The topics now subscribed; null when there are none.
+          items:
+            type: string
+    SubscriptionError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string

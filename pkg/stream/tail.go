@@ -42,6 +42,15 @@ type Stats struct {
 	RateLimited int
 	// Rewinds counts how many times the stream stepped back to replay records.
 	Rewinds int
+	// EndReached reports that the run stopped because it reached its
+	// UntilLedger or UntilTime bound: the requested range was exhausted. A
+	// run that stopped for any other reason (caught up with the network
+	// without Follow, hit Limit, or was cancelled) leaves it false, so a
+	// caller can tell a finished range from one cut short.
+	EndReached bool
+	// LastLedger is the last ledger the stream processed, or zero before the
+	// first record.
+	LastLedger uint32
 }
 
 // Page describes the progress of one page that was emitted in full.
@@ -69,9 +78,14 @@ type Options struct {
 	Follow bool
 	// Limit stops the stream after this many records. Zero means unlimited.
 	Limit int
-	// UntilLedger stops after this ledger is processed. Zero disables.
+	// UntilLedger stops after this ledger is processed. The bound is
+	// inclusive: records in ledger UntilLedger are emitted, the first record
+	// past it ends the run. Zero disables. See Stats.EndReached.
 	UntilLedger uint32
-	// UntilTime stops after the close-time boundary. Zero disables.
+	// UntilTime stops after the close-time boundary. The bound is inclusive:
+	// a record whose ledger closed exactly at UntilTime is emitted, the
+	// first one that closed after it ends the run. Zero disables. See
+	// Stats.EndReached.
 	UntilTime time.Time
 	// Filter runs before the sink. Rejected records still advance the source
 	// cursor, but do not count toward Limit or Emitted.
@@ -117,13 +131,26 @@ type Options struct {
 	// Source's name; set it when one Source name covers several distinct
 	// queries, or two streams would resume from each other's position.
 	StoreKey string
-	// CheckpointMode selects how checkpoints are recorded: "record" (per record),
-	// "page" (per page, default), or "ledger" (per ledger). Affects how the
-	// tailer persists the stream position and how resume interprets the position.
+	// CheckpointMode selects when the position is committed to Store and
+	// State: CheckpointModeRecord (after every record),
+	// CheckpointModePage (after every page, the default when empty) or
+	// CheckpointModeLedger (also at every ledger boundary inside a page).
+	// See the Tailer documentation for what each mode replays after a
+	// crash.
 	CheckpointMode string
 	// CheckpointInterval bounds how long emitted progress may wait for a
 	// flush-aligned checkpoint. Zero uses DefaultCheckpointInterval.
 	CheckpointInterval time.Duration
+	// CheckpointBatch groups ledger-boundary checkpoints in
+	// CheckpointModeLedger. A ledger that completes less than
+	// CheckpointBatch after the last checkpoint is not committed on its
+	// own; the next boundary once the window has passed (or the end of the
+	// page) commits it together with the ledgers after it, with one flush
+	// and one write of the state. That bounds the fsync rate of a backfill
+	// that crosses many ledgers per second, at the price of replaying at
+	// most one window of ledgers after a crash. Zero commits every ledger
+	// boundary on its own. The other modes ignore it.
+	CheckpointBatch time.Duration
 
 	// GapStrategy selects what to do when the server has pruned records.
 	// The empty value means GapFail.
@@ -290,30 +317,38 @@ func (p Progress) Lag() uint32 {
 //   - Not exactly-once across restarts. The tailer cannot atomically emit a
 //     record and commit its cursor, so a process killed between the two will
 //     re-emit on restart. When Options.Store or Options.State is set, the
-//     window narrows to the interrupted record: the position is persisted
-//     after every emit and the restored high-water mark suppresses replays.
-//     Options.StartCursor and Options.OnPage checkpoint fully delivered
-//     pages; pages still held by the reorder buffer may be replayed. True
-//     exactly-once would need a transaction spanning the sink and the cursor
-//     store, which a CLI writing to stdout cannot have; consumers that care
-//     should still key off Record.ID.
+//     window narrows to what was delivered since the last checkpoint (see
+//     Checkpoint mode below), and the restored high-water mark suppresses
+//     replays. Options.StartCursor and Options.OnPage checkpoint fully
+//     delivered pages; pages still held by the reorder buffer may be
+//     replayed. True exactly-once would need a transaction spanning the sink
+//     and the cursor store, which a CLI writing to stdout cannot have;
+//     consumers that care should still key off Record.ID.
 //
 // # Checkpoint mode
 //
-// The tailer supports three checkpoint modes, selected with
-// --checkpoint=record|page|ledger (default "page"):
+// A checkpoint flushes the sink and then commits the position to
+// Options.Store and Options.State, so a committed position never covers a
+// record that was only buffered. Options.CheckpointMode (--checkpoint)
+// selects when checkpoints happen, and so how much a crash replays:
 //
-//   - "record": position is persisted after every successfully emitted record.
-//     The narrowest restart window, but generates the most I/O.
+//   - CheckpointModePage ("page", the default): after every fully emitted
+//     page, and at least every CheckpointInterval while a page is being
+//     emitted. A crash replays what was delivered since then, which can be
+//     most of a page.
 //
-//   - "page": position is persisted after every fully emitted page (default).
-//     A balanced choice between I/O and restart window granularity.
+//   - CheckpointModeLedger ("ledger"): as "page", and also at every ledger
+//     boundary inside a page. Records arrive in ID order, so a record from
+//     a later ledger proves that every record of the ledger before it has
+//     been delivered; the tailer checkpoints just before delivering it. A
+//     crash then replays at most the ledger in progress, plus the ledgers
+//     grouped into the current CheckpointBatch window.
 //
-//   - "ledger": position is persisted after every fully emitted ledger. The
-//     widest restart window (may re-emit a whole ledger on restart), but
-//     allows consumers to reason about "everything up to ledger N has been
-//     delivered" without partial ledgers. On resume, the stream starts from
-//     the first record after the last committed ledger.
+//   - CheckpointModeRecord ("record"): after every delivered record. The
+//     smallest replay, at the cost of a flush and a state write per record.
+//
+// A sink that implements ImmediateCheckpointer is checkpointed after every
+// record whatever the mode, because its Emit is already durable.
 type Tailer struct {
 	src  Source
 	sink Sink
@@ -382,9 +417,11 @@ type Tailer struct {
 	// twice.
 	flushGate chan struct{}
 
-	// checkpointMode is the mode in which checkpoints are recorded. One of
-	// "record", "page", or "ledger". See the type documentation for details.
+	// checkpointMode is when checkpoints are taken: one of the
+	// CheckpointMode constants, never empty. See the type documentation.
 	checkpointMode string
+	// checkpointBatch is Options.CheckpointBatch.
+	checkpointBatch time.Duration
 
 	// checkpointDirty is true when emitted progress has not been written to
 	// the durable stores since the last successful flush. pendingToken and
@@ -407,6 +444,26 @@ type Tailer struct {
 // DefaultCheckpointInterval is how often a stream flushes and checkpoints
 // emitted progress when no page boundary has been reached.
 const DefaultCheckpointInterval = 5 * time.Second
+
+// Checkpoint modes for Options.CheckpointMode.
+const (
+	// CheckpointModeRecord commits the position after every delivered
+	// record, flushing a buffered sink each time.
+	CheckpointModeRecord = "record"
+	// CheckpointModePage commits the position after every fully emitted
+	// page and at least every CheckpointInterval. It is the default.
+	CheckpointModePage = "page"
+	// CheckpointModeLedger commits the position at every ledger boundary as
+	// well, grouped by Options.CheckpointBatch.
+	CheckpointModeLedger = "ledger"
+)
+
+// DefaultCheckpointBatch is the ledger-boundary grouping window the CLI uses
+// for --checkpoint ledger. It is far below a ledger close (about five
+// seconds), so a stream following the network commits every ledger on its
+// own, while a backfill that crosses hundreds of ledgers a second commits a
+// few times a second rather than once per ledger.
+const DefaultCheckpointBatch = 250 * time.Millisecond
 
 type pendingPage struct {
 	page   Page
@@ -455,9 +512,12 @@ func (o Options) Validate() error {
 			o.AdaptiveMax, o.AdaptiveMin)
 	}
 	switch o.CheckpointMode {
-	case "", "record", "page", "ledger":
+	case "", CheckpointModeRecord, CheckpointModePage, CheckpointModeLedger:
 	default:
 		return fmt.Errorf("unknown checkpoint mode %q; expected \"record\", \"page\" or \"ledger\"", o.CheckpointMode)
+	}
+	if o.CheckpointBatch < 0 {
+		return fmt.Errorf("checkpoint batch must not be negative: %s", o.CheckpointBatch)
 	}
 	return nil
 }
@@ -507,6 +567,10 @@ func NewTailer(src Source, sink Sink, opts Options) (*Tailer, error) {
 		t.immediateCheckpoint = true
 	}
 	t.checkpointMode = opts.CheckpointMode
+	if t.checkpointMode == "" {
+		t.checkpointMode = CheckpointModePage
+	}
+	t.checkpointBatch = opts.CheckpointBatch
 	if opts.BackfillWorkers > 1 {
 		t.reseq = NewResequenceBuffer(0, opts.ResequenceWindow)
 	}
@@ -713,7 +777,12 @@ func (t *Tailer) Run(ctx context.Context) (err error) {
 			// still sitting in a buffer.
 			t.cursor = batch.NextCursor
 			cursorChanged = true
-			if ledger, ok := t.src.CursorLedger(t.cursor); ok {
+			// The fetch cursor is past every record of the page, including
+			// any the reorder buffer still holds back for the next page.
+			// Committing it then would make a restart resume beyond records
+			// that were never delivered, so the resume point stays at the
+			// last delivered record until the buffer has released them all.
+			if ledger, ok := t.src.CursorLedger(t.cursor); ok && t.pendingCount() == 0 {
 				t.pendingToken = t.cursor
 				t.pendingLedger = ledger
 			}
@@ -1275,28 +1344,20 @@ func (t *Tailer) restore(ctx context.Context) error {
 	return nil
 }
 
-// persist writes the position reached so far.
-
-// It is called after every emitted record and again when a page boundary is
-// crossed, which is what bounds a crash's replay window to one record: the
-// resume point only ever moves to a page boundary once the whole page is out,
-// and LastID suppresses the replay of what was already emitted from inside
-// the page. A position that has not moved is not written again.
+// persist writes the position reached so far to the cursor store.
+//
+// It is called by commitCheckpoint, after the sink has flushed, at the
+// points Options.CheckpointMode selects. The resume point only ever moves to
+// a page boundary once the whole page is out, and LastID suppresses the
+// replay of what was already emitted from inside the page, so a checkpoint
+// taken mid-page (at a ledger boundary, on the interval, or per record)
+// still resumes after the last flushed record. A position that has not moved
+// is not written again.
 //
 // When the sink is a TransactionalSink, persist is a no-op because the sink's
 // transaction already atomically committed the record and cursor via
 // CommitWithCursor. The tailer still calls persist for compatibility, but it
 // returns immediately.
-//
-// The checkpoint mode determines when the position is persisted:
-//
-//   - "record": persist after every emitted record (default behavior for
-//     record mode).
-//   - "page": persist after every fully emitted page (default mode).
-//   - "ledger": persist only when the stream advances to a new ledger,
-//     i.e. when the cursor's ledger changes. This means a restart may
-//     re-emit some records from the current ledger, but everything before
-//     the last committed ledger is guaranteed delivered.
 func (t *Tailer) persist(ctx context.Context) error {
 	if t.opts.Store == nil {
 		return nil
@@ -1307,26 +1368,6 @@ func (t *Tailer) persist(ctx context.Context) error {
 	// additional to do here.
 	if _, ok := t.sink.(TransactionalSink); ok {
 		return nil
-	}
-
-	// Checkpoint mode: "ledger" only persists when the stream advances to a
-	// new ledger. For "page" and "record" modes, behave as before.
-	if t.checkpointMode == "ledger" {
-		// Determine the ledger of the current cursor position.
-		if ledger, ok := t.src.CursorLedger(t.cursor); ok && t.lastLedger != ledger {
-			// We have advanced to a new ledger: persist the position.
-			state := CursorState{Cursor: t.cursor, LastID: t.lastID}
-			if !t.persistedOK || state != t.persisted {
-				if err := t.opts.Store.Save(ctx, t.storeKey(), state); err != nil {
-					return fmt.Errorf("persisting cursor: %w", err)
-				}
-				t.persisted, t.persistedOK = state, true
-			}
-			t.lastLedger = ledger
-			return nil
-		}
-		// Either no ledger information available or still on the same ledger:
-		// persist as normal (for "page" mode or when no ledger boundary crossed).
 	}
 
 	state := CursorState{Cursor: t.cursor, LastID: t.lastID}
@@ -1474,10 +1515,8 @@ func (t *Tailer) emitReady(ctx context.Context, records []Record) (done bool, em
 		return t.emitReadyWithWAL(ctx, records)
 	}
 	for _, r := range records {
-		if t.opts.UntilLedger > 0 && r.Sequence > t.opts.UntilLedger {
-			return true, emitted, nil
-		}
-		if !t.opts.UntilTime.IsZero() && !r.Time.IsZero() && r.Time.After(t.opts.UntilTime) {
+		if t.pastEnd(r) {
+			t.stats.EndReached = true
 			return true, emitted, nil
 		}
 		// IDs are fixed-width and zero-padded, so this comparison is a
@@ -1502,13 +1541,30 @@ func (t *Tailer) emitReady(ctx context.Context, records []Record) (done bool, em
 			return true, emitted, nil
 		}
 	}
-	if t.opts.UntilLedger > 0 && t.lastLedger >= t.opts.UntilLedger {
-		return true, emitted, nil
-	}
-	if !t.opts.UntilTime.IsZero() && !t.lastTime.IsZero() && !t.lastTime.Before(t.opts.UntilTime) {
+	if t.reachedEnd() {
+		t.stats.EndReached = true
 		return true, emitted, nil
 	}
 	return false, emitted, nil
+}
+
+// pastEnd reports whether r lies beyond the run's end bound (UntilLedger or
+// UntilTime). Both bounds are inclusive, so a record at exactly the bound is
+// not past it.
+func (t *Tailer) pastEnd(r Record) bool {
+	if t.opts.UntilLedger > 0 && r.Sequence > t.opts.UntilLedger {
+		return true
+	}
+	return !t.opts.UntilTime.IsZero() && !r.Time.IsZero() && r.Time.After(t.opts.UntilTime)
+}
+
+// reachedEnd reports whether the stream has processed everything up to its
+// end bound, even when no record fell on the bound itself.
+func (t *Tailer) reachedEnd() bool {
+	if t.opts.UntilLedger > 0 && t.lastLedger >= t.opts.UntilLedger {
+		return true
+	}
+	return !t.opts.UntilTime.IsZero() && !t.lastTime.IsZero() && !t.lastTime.Before(t.opts.UntilTime)
 }
 
 func (t *Tailer) emitReadyWithWAL(ctx context.Context, records []Record) (done bool, emitted int, err error) {
@@ -1520,7 +1576,14 @@ func (t *Tailer) emitReadyWithWAL(ctx context.Context, records []Record) (done b
 			return true, 0, nil
 		}
 	}
+	// The end bound applies here exactly as in emitReady: records past it
+	// are never journaled or delivered, and reaching it ends the run.
+	pastEnd := false
 	for _, r := range records {
+		if t.pastEnd(r) {
+			pastEnd = true
+			break
+		}
 		if t.lastID != "" && r.ID <= t.lastID {
 			t.stats.Duplicates++
 			continue
@@ -1538,6 +1601,10 @@ func (t *Tailer) emitReadyWithWAL(ctx context.Context, records []Record) (done b
 		}
 	}
 	if len(toDeliver) == 0 {
+		if pastEnd || t.reachedEnd() {
+			t.stats.EndReached = true
+			return true, 0, nil
+		}
 		return false, 0, nil
 	}
 	if err := t.opts.WAL.AppendBatch(toDeliver); err != nil {
@@ -1554,6 +1621,10 @@ func (t *Tailer) emitReadyWithWAL(ctx context.Context, records []Record) (done b
 	}
 	if err := t.opts.WAL.Commit(); err != nil {
 		return false, emitted, fmt.Errorf("committing wal: %w", err)
+	}
+	if pastEnd || t.reachedEnd() {
+		t.stats.EndReached = true
+		return true, emitted, nil
 	}
 	return t.opts.Limit > 0 && t.stats.Emitted >= t.opts.Limit, emitted, nil
 }
@@ -1612,6 +1683,7 @@ func (t *Tailer) matchFilter(ctx context.Context, r Record) (bool, error) {
 	if !matched {
 		t.lastID = r.ID
 		t.lastLedger = r.Sequence
+		t.stats.LastLedger = r.Sequence
 		t.pendingToken = r.ID
 		t.pendingLedger = r.Sequence
 		t.checkpointDirty = true
@@ -1630,6 +1702,9 @@ func (t *Tailer) matchFilter(ctx context.Context, r Record) (bool, error) {
 }
 
 func (t *Tailer) deliverRecord(ctx context.Context, r Record) error {
+	if err := t.checkpointLedgerBoundary(ctx, r); err != nil {
+		return err
+	}
 	// The sink_write span covers the external write. A sink that accepts
 	// the context can nest its own per-destination spans beneath it; one
 	// that does not is still measured, just as a single span.
@@ -1652,6 +1727,7 @@ func (t *Tailer) deliverRecord(ctx context.Context, r Record) error {
 	sinkSpan.End()
 	t.lastID = r.ID
 	t.lastLedger = r.Sequence
+	t.stats.LastLedger = r.Sequence
 	if r.Sequence > t.lastEmittedLedger {
 		t.lastEmittedLedger = r.Sequence
 	}
@@ -1663,18 +1739,45 @@ func (t *Tailer) deliverRecord(ctx context.Context, r Record) error {
 
 	// The position is held in memory and only committed after the sink
 	// has flushed (or immediately for an unbuffered sink whose Emit is
-	// already durable). A checkpoint on the configured interval bounds
-	// how long progress can wait when no page boundary arrives.
-	if t.immediateCheckpoint {
-		if err := t.commitCheckpoint(ctx); err != nil {
-			return err
-		}
-	} else if t.checkpointInterval > 0 && t.opts.Clock.Now().Sub(t.lastCheckpoint) >= t.checkpointInterval {
-		if err := t.flushAndCheckpoint(ctx); err != nil {
-			return err
-		}
+	// already durable). Record mode flushes and commits every record; in
+	// the other modes a checkpoint on the configured interval bounds how
+	// long progress can wait when no page or ledger boundary arrives.
+	switch {
+	case t.immediateCheckpoint:
+		return t.commitCheckpoint(ctx)
+	case t.checkpointMode == CheckpointModeRecord:
+		return t.flushAndCheckpoint(ctx)
+	case t.checkpointInterval > 0 && t.opts.Clock.Now().Sub(t.lastCheckpoint) >= t.checkpointInterval:
+		return t.flushAndCheckpoint(ctx)
 	}
 	return nil
+}
+
+// checkpointLedgerBoundary takes the ledger-boundary checkpoint of
+// CheckpointModeLedger before r is delivered.
+//
+// Records arrive in ID order, and IDs order by ledger first, so when r
+// belongs to a later ledger than the pending position, every record of that
+// position's ledger has been delivered (or filtered): the pending position
+// is the end of a complete ledger. Flushing and committing it here, before
+// r reaches the sink, is what bounds a crash's replay to the ledger in
+// progress instead of the rest of the page.
+//
+// A boundary reached less than CheckpointBatch after the last checkpoint is
+// left pending, so the next boundary past the window, the page boundary or
+// the interval commits it together with the ledgers after it: one flush and
+// one state write for the group.
+func (t *Tailer) checkpointLedgerBoundary(ctx context.Context, r Record) error {
+	if t.checkpointMode != CheckpointModeLedger || !t.checkpointDirty || t.immediateCheckpoint {
+		return nil
+	}
+	if t.pendingLedger == 0 || r.Sequence <= t.pendingLedger {
+		return nil
+	}
+	if t.checkpointBatch > 0 && t.opts.Clock.Now().Sub(t.lastCheckpoint) < t.checkpointBatch {
+		return nil
+	}
+	return t.flushAndCheckpoint(ctx)
 }
 
 // restoreState resumes the in-memory position from the persisted one.
@@ -1727,13 +1830,14 @@ func (t *Tailer) persistState(pagingToken string, ledger uint32) error {
 		return nil
 	}
 	st := State{
-		Version:     StateVersion,
-		Source:      t.src.Name(),
-		Ledger:      ledger,
-		PagingToken: pagingToken,
-		Cursor:      pagingToken,
-		LastID:      t.lastID,
-		UpdatedAt:   t.opts.Clock.Now(),
+		Version:        StateVersion,
+		Source:         t.src.Name(),
+		Ledger:         ledger,
+		PagingToken:    pagingToken,
+		Cursor:         pagingToken,
+		LastID:         t.lastID,
+		UpdatedAt:      t.opts.Clock.Now(),
+		CheckpointMode: t.checkpointMode,
 	}
 	if err := t.opts.State.Save(st); err != nil {
 		return fmt.Errorf("persisting stream position: %w", err)

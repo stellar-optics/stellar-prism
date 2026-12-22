@@ -7,10 +7,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,6 +21,8 @@ import (
 	"time"
 
 	"github.com/stellar-optics/stellar-prism/internal/fakerpc"
+	"github.com/stellar-optics/stellar-prism/pkg/sink"
+	"github.com/stellar-optics/stellar-prism/pkg/stream"
 )
 
 type webhookRequests struct {
@@ -487,6 +492,22 @@ func TestSinkFlagValidation(t *testing.T) {
 				"--webhook-url", "https://example.com/hook", "--webhook-batch-size", "-1"},
 		},
 		{
+			name: "unknown sink failure policy",
+			args: []string{"events", "--from", "15000", "--sink-failure-policy", "sometimes"},
+		},
+		{
+			name: "dlq failure policy without a file",
+			args: []string{"events", "--from", "15000", "--sink-failure-policy", "dlq"},
+		},
+		{
+			name: "zero breaker threshold",
+			args: []string{"events", "--from", "15000", "--sink-breaker-threshold", "0"},
+		},
+		{
+			name: "non-positive breaker cooldown",
+			args: []string{"events", "--from", "15000", "--sink-breaker-cooldown", "0s"},
+		},
+		{
 			name: "Elasticsearch credentials without URL",
 			args: []string{"events", "--from", "15000", "--sink-es-api-key", "key"},
 		},
@@ -558,6 +579,77 @@ func TestStreamingHelpAdvertisesSinkFlags(t *testing.T) {
 	} {
 		if !strings.Contains(stdout, flag) {
 			t.Errorf("help does not mention %s", flag)
+		}
+	}
+}
+
+// TestSinkFailurePolicyEndToEnd runs a stream with two outputs, stdout and a
+// webhook that answers every request with 500, under each policy: fail-fast
+// stops the stream, best-effort finishes it with every record on stdout and
+// the webhook's failures dropped (#534).
+func TestSinkFailurePolicyEndToEnd(t *testing.T) {
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer hook.Close()
+
+	for _, tc := range []struct {
+		policy  string
+		wantErr bool
+	}{
+		{policy: "fail-fast", wantErr: true},
+		{policy: "best-effort", wantErr: false},
+	} {
+		t.Run(tc.policy, func(t *testing.T) {
+			srv := fakerpc.NewServer(fakerpc.MakeEvents(16000, 4), fakerpc.WithPageLimit(10))
+			withFake(t, srv)
+
+			stdout, _, err := run(t, "events", "--from", "16000", "--json",
+				"--webhook-url", hook.URL,
+				"--webhook-max-retries", "0",
+				"--sink-failure-policy", tc.policy)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("Execute() error = %v, want error: %v", err, tc.wantErr)
+			}
+			if !tc.wantErr {
+				if got := len(nonEmptyLines(stdout)); got != 4 {
+					t.Errorf("stdout has %d records, want all 4 despite the failing webhook", got)
+				}
+			}
+		})
+	}
+}
+
+// TestSinkFailureDLQIsReplayable writes dead letters the way
+// --sink-failure-policy=dlq does and reads them back with the reader `prism
+// dlq replay` uses, so the documented replay path is real.
+func TestSinkFailureDLQIsReplayable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "failures.dlq.ndjson")
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	onFailure := sink.DeadLetterTo(file, nil)
+	records := []stream.Record{{ID: "0000000000000001000-0000000000", Sequence: 1000}, {ID: "0000000000000001001-0000000000", Sequence: 1001}}
+	for _, r := range records {
+		if err := onFailure(r, errors.New("webhook down")); err != nil {
+			t.Fatalf("dead-lettering: %v", err)
+		}
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := readDLQEntries(path)
+	if err != nil {
+		t.Fatalf("readDLQEntries() error = %v", err)
+	}
+	if len(entries) != len(records) {
+		t.Fatalf("replay reader found %d entries, want %d", len(entries), len(records))
+	}
+	for i, e := range entries {
+		if e.Stage != sink.DLQStageDelivery || e.Record == nil || e.Record.ID != records[i].ID {
+			t.Errorf("entry %d = stage %q record %+v, want a delivery entry for %s", i, e.Stage, e.Record, records[i].ID)
 		}
 	}
 }

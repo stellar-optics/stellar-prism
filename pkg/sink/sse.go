@@ -177,9 +177,17 @@ func (s *SseServerSink) Flush() error { return nil }
 // Close disconnects clients and rejects future writes.
 func (s *SseServerSink) Close() error { return s.hub.close() }
 
+// SSEPath is the path an SseServerSink serves its stream at; every other
+// path answers 404. docs/api/asyncapi.yaml and docs/api/openapi.yaml describe
+// it, and a test keeps them in step.
+const SSEPath = "/events"
+
+// SSEPaths lists every path an SseServerSink serves.
+func SSEPaths() []string { return []string{SSEPath} }
+
 // ServeHTTP implements http.Handler.
 func (s *SseServerSink) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/events" {
+	if r.URL.Path != SSEPath {
 		http.NotFound(w, r)
 		return
 	}

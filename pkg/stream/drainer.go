@@ -29,8 +29,11 @@ type DrainerConfig struct {
 	Filter RecordFilter
 	// From is the first ledger to drain. Required.
 	From uint32
-	// Until is the last ledger to drain. Zero means the server's latest
-	// ledger, discovered during the run.
+	// Until is the last ledger to drain, inclusive. Zero means the server's
+	// latest ledger, discovered during the run. A bound past the latest
+	// ledger is capped at it, since later ledgers have not closed yet;
+	// Drainer.Until reports where the drain actually stopped, so a caller can
+	// tell whether the whole range was drained.
 	Until uint32
 	// Workers is the number of concurrent page fetchers. Values below one
 	// become one.
@@ -170,7 +173,7 @@ func (d *Drainer) run(ctx context.Context) (Stats, error) {
 	}
 
 	d.until = d.cfg.Until
-	if d.until == 0 {
+	if d.until == 0 || (batch.Latest != 0 && d.until > batch.Latest) {
 		d.until = batch.Latest
 	}
 	if d.until == 0 {

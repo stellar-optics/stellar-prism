@@ -49,8 +49,8 @@ prism ledgers [flags]
       --batch                                     buffer records and flush them in batches
       --batch-size int                            flush a batch after this many records (0 means only the timeout triggers) (default 100)
       --batch-timeout duration                    flush a batch after this long (0 means only the record count triggers) (default 250ms)
-      --checkpoint string                         checkpoint mode: "record" (per record), "page" (per page, default), or "+
-                                                  			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume (default "page")
+      --checkpoint string                         when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) (default "page")
+      --checkpoint-batch duration                 with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) (default 250ms)
       --checkpoint-interval duration              flush and checkpoint emitted progress at least this often when no page boundary arrives (default 5s)
       --clickhouse-addr string                    ClickHouse native TCP endpoint (host:port, default port 9000)
       --clickhouse-batch-size int                 ClickHouse bulk insert batch size (default 5000)
@@ -147,6 +147,8 @@ prism ledgers [flags]
       --sink-audit-key string                     Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent)
       --sink-aws-batch-size int                   records per SNS/SQS batch API call (1-10) (default 10)
       --sink-aws-flush-interval duration          flush a partial SNS/SQS batch after this interval (0 disables the timer) (default 250ms)
+      --sink-breaker-cooldown duration            how long an open circuit breaker rejects deliveries before it lets one probe through (default 30s)
+      --sink-breaker-threshold int                consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker (default 5)
       --sink-es-api-key string                    Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file)
       --sink-es-api-key-file string               read the value of --sink-es-api-key from this file (keeps the secret off the command line)
       --sink-es-batch-size int                    records per Elasticsearch bulk request (default 100)
@@ -156,6 +158,8 @@ prism ledgers [flags]
       --sink-es-password-file string              read the value of --sink-es-password from this file (keeps the secret off the command line)
       --sink-es-url string                        Elasticsearch or OpenSearch endpoint for bulk ingestion
       --sink-es-username string                   Elasticsearch basic-auth username
+      --sink-failure-dlq string                   file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay
+      --sink-failure-policy string                what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq (default "fail-fast")
       --sink-fanout-async                         give each extra sink its own buffered worker, so a slow destination cannot block the fast ones
       --sink-fanout-buffer int                    per-sink buffer for --sink-fanout-async (default 256)
       --sink-fanout-dlq string                    NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq
@@ -200,8 +204,8 @@ prism ledgers [flags]
       --timescale-flush-interval duration         flush a partial TimescaleDB batch after this interval (default 2s)
       --timescale-table string                    PostgreSQL/TimescaleDB destination table (optionally schema.table) (default "prism_records")
       --tsv                                       write tab-separated output (equivalent to --format tsv)
-      --until-ledger uint32                       stop gracefully after this ledger is processed (0 means no ledger boundary)
-      --until-time string                         stop gracefully after this RFC3339 ledger close time
+      --until-ledger uint32                       stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound)
+      --until-time string                         stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until)
       --wal-dir string                            directory for the write-ahead log that journals in-flight pages before sink delivery
       --webhook-batch-size int                    records per webhook POST (default 50)
       --webhook-batch-timeout duration            POST a partial webhook batch after this long (default 250ms)

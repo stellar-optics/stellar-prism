@@ -344,9 +344,20 @@ func compactStrings(values []string) []string {
 	return out
 }
 
+// WebSocket paths: the stream is served at WebSocketPath, and at
+// WebSocketAliasPath for clients that expect a dedicated WebSocket path.
+// docs/api/asyncapi.yaml describes both, and a test keeps it in step.
+const (
+	WebSocketPath      = "/events"
+	WebSocketAliasPath = "/ws"
+)
+
+// WebSocketPaths lists every path a WebSocketServerSink serves.
+func WebSocketPaths() []string { return []string{WebSocketPath, WebSocketAliasPath} }
+
 // ServeHTTP upgrades a client and handles dynamic subscription messages.
 func (s *WebSocketServerSink) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/events" && r.URL.Path != "/ws" {
+	if r.URL.Path != WebSocketPath && r.URL.Path != WebSocketAliasPath {
 		http.NotFound(w, r)
 		return
 	}
