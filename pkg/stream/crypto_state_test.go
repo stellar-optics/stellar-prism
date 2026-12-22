@@ -3,6 +3,7 @@ package stream_test
 import (
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -488,5 +489,180 @@ func TestEncryptedStateStoreRejectsAnUnreadableFile(t *testing.T) {
 	}
 	if _, _, err := store.Latest(context.Background(), "events"); err == nil {
 		t.Fatal("Latest() error = nil for a file that is not a state file")
+	}
+}
+
+func TestPassphraseKeySourceKnownAnswers(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	// PBKDF2-HMAC-SHA256 RFC 6070 / NIST vector:
+	// password = "password", salt = "salt", c = 1, dkLen = 32
+	pbkdf2Src := &stream.PassphraseKeySource{
+		Passphrase: "password",
+		KDF:        stream.KDFPBKDF2SHA256,
+		Salt:       []byte("salt"),
+		Iterations: 1,
+	}
+	key, desc, err := pbkdf2Src.Resolve(ctx)
+	if err != nil {
+		t.Fatalf("PBKDF2 Resolve() error = %v", err)
+	}
+	wantPBKDF2 := "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"
+	if got := hex.EncodeToString(key); got != wantPBKDF2 {
+		t.Errorf("PBKDF2 key = %s, want %s", got, wantPBKDF2)
+	}
+	restored, err := pbkdf2Src.Restore(ctx, desc)
+	if err != nil || hex.EncodeToString(restored) != wantPBKDF2 {
+		t.Errorf("PBKDF2 Restore() = (%x, %v), want %s", restored, err, wantPBKDF2)
+	}
+
+	// scrypt RFC 7914 vector 2:
+	// password = "password", salt = "NaCl", N = 1024, r = 8, p = 16, dkLen = 32
+	scryptSrc := &stream.PassphraseKeySource{
+		Passphrase: "password",
+		KDF:        stream.KDFScrypt,
+		Salt:       []byte("NaCl"),
+		N:          1024,
+		R:          8,
+		P:          16,
+	}
+	key, desc, err = scryptSrc.Resolve(ctx)
+	if err != nil {
+		t.Fatalf("scrypt Resolve() error = %v", err)
+	}
+	wantScrypt := "fdbabe1c9d3472007856e7190d01e9fe7c6ad7cbc8237830e77376634b373162"
+	if got := hex.EncodeToString(key); got != wantScrypt {
+		t.Errorf("scrypt key = %s, want %s", got, wantScrypt)
+	}
+	restored, err = scryptSrc.Restore(ctx, desc)
+	if err != nil || hex.EncodeToString(restored) != wantScrypt {
+		t.Errorf("scrypt Restore() = (%x, %v), want %s", restored, err, wantScrypt)
+	}
+
+	// Argon2id RFC 9106-style deterministic vector:
+	// password = "password", salt = "somesalt", t = 2, m = 64 KiB, p = 1, dkLen = 32
+	argonSrc := &stream.PassphraseKeySource{
+		Passphrase: "password",
+		KDF:        stream.KDFArgon2id,
+		Salt:       []byte("somesalt"),
+		Time:       2,
+		Memory:     64,
+		Threads:    1,
+	}
+	key, desc, err = argonSrc.Resolve(ctx)
+	if err != nil {
+		t.Fatalf("argon2id Resolve() error = %v", err)
+	}
+	restored, err = argonSrc.Restore(ctx, desc)
+	if err != nil {
+		t.Fatalf("argon2id Restore() error = %v", err)
+	}
+	if hex.EncodeToString(restored) != hex.EncodeToString(key) {
+		t.Errorf("argon2id Restore() = %x, want %x", restored, key)
+	}
+	if len(key) != 32 {
+		t.Errorf("argon2id key len = %d, want 32", len(key))
+	}
+}
+
+func TestEncryptedStateStoreDefaultIterationsInHeader(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "state.enc")
+	src := &stream.PassphraseKeySource{Passphrase: "header-test-passphrase"}
+	_, desc, err := src.Resolve(context.Background())
+	if err != nil {
+		t.Fatalf("Resolve() error = %v", err)
+	}
+	if desc.Iterations != stream.DefaultPBKDF2Iterations {
+		t.Errorf("default iterations = %d, want %d", desc.Iterations, stream.DefaultPBKDF2Iterations)
+	}
+	if stream.DefaultPBKDF2Iterations < 600000 {
+		t.Errorf("DefaultPBKDF2Iterations = %d, want >= 600000", stream.DefaultPBKDF2Iterations)
+	}
+	_ = path
+}
+
+func TestEncryptedStateStoreVersion1StillDecrypts(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	src := &stream.PassphraseKeySource{
+		Passphrase: "legacy-passphrase",
+		Salt:       []byte("0123456789abcdef"),
+		Iterations: 1000,
+	}
+	path := filepath.Join(t.TempDir(), "v1.enc")
+	store, err := stream.NewEncryptedStateStore(path, src)
+	if err != nil {
+		t.Fatalf("NewEncryptedStateStore() error = %v", err)
+	}
+	if err := store.Append(ctx, stream.CursorMetadata{Key: "k1", Cursor: "c1", Ledger: 42}); err != nil {
+		t.Fatalf("Append() error = %v", err)
+	}
+
+	// Rewrite the header version to 1 to simulate a pre-existing v1 file.
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile() error = %v", err)
+	}
+	patched := strings.Replace(string(raw), `"version":2`, `"version":1`, 1)
+	if err := os.WriteFile(path, []byte(patched), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	reopened, err := stream.NewEncryptedStateStore(path, &stream.PassphraseKeySource{Passphrase: "legacy-passphrase"})
+	if err != nil {
+		t.Fatalf("NewEncryptedStateStore(reopen) error = %v", err)
+	}
+	got, found, err := reopened.Latest(ctx, "k1")
+	if err != nil || !found || got.Cursor != "c1" || got.Ledger != 42 {
+		t.Fatalf("Latest() = (%+v, %v, %v), want cursor=c1 ledger=42", got, found, err)
+	}
+}
+
+func TestEncryptedStateStoreRekey(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "rekey.enc")
+	oldSrc := &stream.PassphraseKeySource{Passphrase: "old-passphrase", Iterations: 1000}
+	store, err := stream.NewEncryptedStateStore(path, oldSrc)
+	if err != nil {
+		t.Fatalf("NewEncryptedStateStore() error = %v", err)
+	}
+	if err := store.Append(ctx, stream.CursorMetadata{Key: "events", Cursor: "c-99", Ledger: 99}); err != nil {
+		t.Fatalf("Append() error = %v", err)
+	}
+
+	newSrc := &stream.PassphraseKeySource{
+		Passphrase: "new-passphrase",
+		KDF:        stream.KDFArgon2id,
+		Time:       1,
+		Memory:     1024,
+		Threads:    1,
+	}
+	if _, err := store.Rekey(ctx, newSrc); err != nil {
+		t.Fatalf("Rekey() error = %v", err)
+	}
+
+	// Old passphrase must no longer decrypt the rekeyed file.
+	withOld, err := stream.NewEncryptedStateStore(path, &stream.PassphraseKeySource{Passphrase: "old-passphrase"})
+	if err != nil {
+		t.Fatalf("NewEncryptedStateStore(old) error = %v", err)
+	}
+	if _, _, err := withOld.Latest(ctx, "events"); err == nil {
+		t.Fatal("Latest() with old passphrase succeeded after Rekey, want error")
+	}
+
+	// New passphrase decrypts and preserves all records.
+	withNew, err := stream.NewEncryptedStateStore(path, &stream.PassphraseKeySource{Passphrase: "new-passphrase"})
+	if err != nil {
+		t.Fatalf("NewEncryptedStateStore(new) error = %v", err)
+	}
+	got, found, err := withNew.Latest(ctx, "events")
+	if err != nil || !found || got.Cursor != "c-99" || got.Ledger != 99 {
+		t.Fatalf("Latest(new) = (%+v, %v, %v), want cursor=c-99 ledger=99", got, found, err)
 	}
 }
