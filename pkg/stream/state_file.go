@@ -432,6 +432,24 @@ func StateFileStreams(path string) (ids []string, partitioned bool, err error) {
 	return ids, true, nil
 }
 
+// IsStateFileDocument reports whether path exists and decodes as a structured
+// StateFile JSON document (schema version 1 or 2). It returns false for
+// missing files, empty files, and JSONL cursor journals.
+func IsStateFileDocument(path string) bool {
+	if path == "" {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || len(bytes.TrimSpace(data)) == 0 {
+		return false
+	}
+	doc, err := decodeStateDocument(path, data)
+	if err != nil {
+		return false
+	}
+	return doc.partitioned || doc.single.Source != "" || doc.single.Ledger != 0 || doc.single.PagingToken != ""
+}
+
 // Save atomically replaces this stream's persisted state.
 //
 // It is called by the tailer after each successfully emitted record, which
