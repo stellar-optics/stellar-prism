@@ -437,6 +437,29 @@ prism aggregate [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
+| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
+| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
+| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
+| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
+| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
+| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
+| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
+| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
+| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
+| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
+| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
+| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
+| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
+| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
+| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
+| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
+| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
+| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -460,6 +483,13 @@ prism aggregate [flags]
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
@@ -487,10 +517,13 @@ prism aggregate [flags]
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -504,7 +537,10 @@ prism aggregate [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -747,6 +783,29 @@ prism benchmark [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
+| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
+| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
+| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
+| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
+| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
+| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
+| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
+| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
+| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
+| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
+| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
+| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
+| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
+| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
+| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
+| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
+| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
+| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -770,6 +829,13 @@ prism benchmark [flags]
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
@@ -782,10 +848,13 @@ prism benchmark [flags]
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -793,7 +862,10 @@ prism benchmark [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -1022,6 +1094,29 @@ prism contracts [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
+| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
+| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
+| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
+| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
+| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
+| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
+| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
+| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
+| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
+| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
+| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
+| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
+| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
+| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
+| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
+| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
+| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
+| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -1045,6 +1140,13 @@ prism contracts [flags]
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
@@ -1072,10 +1174,13 @@ prism contracts [flags]
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -1093,7 +1198,10 @@ prism contracts [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -1277,6 +1385,29 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
+| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
+| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
+| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
+| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
+| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
+| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
+| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
+| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
+| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
+| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
+| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
+| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
+| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
+| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
+| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
+| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
+| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
+| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -1300,6 +1431,13 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
@@ -1327,10 +1465,13 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -1342,7 +1483,10 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -1463,6 +1607,29 @@ prism dlq replay <file|dir> [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
+| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
+| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
+| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
+| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
+| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
+| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
+| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
+| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
+| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
+| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
+| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
+| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
+| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
+| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
+| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
+| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
+| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
+| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -1486,6 +1653,13 @@ prism dlq replay <file|dir> [flags]
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
@@ -1498,10 +1672,13 @@ prism dlq replay <file|dir> [flags]
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -1509,7 +1686,10 @@ prism dlq replay <file|dir> [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -1769,6 +1949,29 @@ prism events [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
+| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
+| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
+| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
+| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
+| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
+| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
+| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
+| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
+| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
+| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
+| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
+| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
+| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
+| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
+| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
+| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
+| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
+| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -1792,6 +1995,13 @@ prism events [flags]
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
@@ -1820,10 +2030,13 @@ prism events [flags]
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -1840,7 +2053,10 @@ prism events [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -2034,6 +2250,29 @@ prism fee-stats [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
+| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
+| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
+| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
+| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
+| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
+| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
+| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
+| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
+| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
+| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
+| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
+| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
+| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
+| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
+| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
+| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
+| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
+| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -2057,6 +2296,13 @@ prism fee-stats [flags]
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
@@ -2084,10 +2330,13 @@ prism fee-stats [flags]
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -2099,7 +2348,10 @@ prism fee-stats [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -2450,6 +2702,29 @@ prism ledgers [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
+| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
+| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
+| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
+| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
+| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
+| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
+| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
+| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
+| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
+| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
+| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
+| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
+| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
+| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
+| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
+| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
+| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
+| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -2473,6 +2748,13 @@ prism ledgers [flags]
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
@@ -2500,10 +2782,13 @@ prism ledgers [flags]
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -2515,7 +2800,10 @@ prism ledgers [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -2682,6 +2970,29 @@ prism operations [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
+| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
+| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
+| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
+| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
+| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
+| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
+| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
+| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
+| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
+| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
+| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
+| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
+| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
+| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
+| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
+| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
+| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
+| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -2705,6 +3016,13 @@ prism operations [flags]
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
@@ -2734,10 +3052,13 @@ prism operations [flags]
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -2750,7 +3071,10 @@ prism operations [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -2848,6 +3172,29 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
+| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
+| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
+| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
+| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
+| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
+| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
+| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
+| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
+| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
+| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
+| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
+| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
+| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
+| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
+| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
+| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
+| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
+| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -2871,6 +3218,13 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
@@ -2883,10 +3237,13 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -2894,7 +3251,10 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -3122,6 +3482,29 @@ prism serve [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
+| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
+| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
+| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
+| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
+| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
+| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
+| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
+| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
+| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
+| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
+| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
+| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
+| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
+| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
+| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
+| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
+| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
+| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -3145,6 +3528,13 @@ prism serve [flags]
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
@@ -3173,10 +3563,13 @@ prism serve [flags]
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -3193,7 +3586,10 @@ prism serve [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -3357,6 +3753,29 @@ prism simulate [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
+| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
+| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
+| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
+| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
+| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
+| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
+| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
+| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
+| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
+| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
+| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
+| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
+| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
+| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
+| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
+| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
+| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
+| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -3380,6 +3799,13 @@ prism simulate [flags]
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
@@ -3407,10 +3833,13 @@ prism simulate [flags]
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -3423,7 +3852,10 @@ prism simulate [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -3603,6 +4035,29 @@ prism storage [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
+| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
+| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
+| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
+| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
+| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
+| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
+| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
+| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
+| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
+| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
+| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
+| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
+| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
+| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
+| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
+| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
+| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
+| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -3626,6 +4081,13 @@ prism storage [flags]
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
@@ -3654,10 +4116,13 @@ prism storage [flags]
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -3674,7 +4139,10 @@ prism storage [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -3844,6 +4312,29 @@ prism trades [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
+| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
+| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
+| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
+| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
+| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
+| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
+| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
+| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
+| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
+| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
+| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
+| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
+| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
+| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
+| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
+| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
+| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
+| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -3867,6 +4358,13 @@ prism trades [flags]
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
@@ -3894,10 +4392,13 @@ prism trades [flags]
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -3909,7 +4410,10 @@ prism trades [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -4096,6 +4600,29 @@ prism transactions [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
+| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
+| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
+| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
+| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
+| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
+| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
+| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
+| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
+| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
+| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
+| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
+| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
+| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
+| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
+| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
+| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
+| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
+| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -4119,6 +4646,13 @@ prism transactions [flags]
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
@@ -4147,10 +4681,13 @@ prism transactions [flags]
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -4163,7 +4700,10 @@ prism transactions [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -4447,6 +4987,29 @@ prism wasm [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
+| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
+| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
+| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
+| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
+| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
+| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
+| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
+| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
+| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
+| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
+| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
+| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
+| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
+| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
+| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
+| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
+| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
+| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
+| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
+| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
+| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -4470,6 +5033,13 @@ prism wasm [flags]
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
@@ -4497,10 +5067,13 @@ prism wasm [flags]
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -4512,7 +5085,10 @@ prism wasm [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
