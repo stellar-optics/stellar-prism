@@ -727,7 +727,12 @@ func (t *Tailer) Run(ctx context.Context) (err error) {
 			// still sitting in a buffer.
 			t.cursor = batch.NextCursor
 			cursorChanged = true
-			if ledger, ok := t.src.CursorLedger(t.cursor); ok {
+			// The fetch cursor is past every record of the page, including
+			// any the reorder buffer still holds back for the next page.
+			// Committing it then would make a restart resume beyond records
+			// that were never delivered, so the resume point stays at the
+			// last delivered record until the buffer has released them all.
+			if ledger, ok := t.src.CursorLedger(t.cursor); ok && t.pendingCount() == 0 {
 				t.pendingToken = t.cursor
 				t.pendingLedger = ledger
 			}
