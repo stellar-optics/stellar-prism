@@ -25,6 +25,14 @@ Events are retained by RPC for roughly 24 hours, so --from cannot reach
 further back than that. If the stream ever falls behind that window, prism
 reports the missed ledger range and exits 2 rather than skipping silently.
 
+Bound a run with --until-ledger (alias --to-ledger) or --until-time (alias
+--until, RFC3339). Both bounds are inclusive: events in the bound ledger, or
+in a ledger that closed exactly at the bound time, are emitted, and the first
+event past the bound ends the run. Prism exits 0 once the range is exhausted.
+Without --follow, if the network has not reached the bound yet, it prints how
+far it got and exits 2, so a script can tell a finished range from one to
+retry later; with --follow it waits for the bound instead.
+
 With --pg-dsn the position is committed to PostgreSQL after every record, so
 an interrupted run resumes where it stopped instead of starting over.
 
@@ -47,6 +55,9 @@ prism events [flags]
 
   # NDJSON into jq
   prism events --contract CBGSB... --follow --json | jq -r '.contract'
+
+  # Backfill a closed range: ledgers 100 to 200 inclusive, then exit 0
+  prism events --contract CBGSB... --from 100 --to-ledger 200
 
   # Filter decoded payload values locally
   prism events --filter-expr 'value.amount > 1000000000 && topics[0].symbol == "transfer"'
@@ -260,8 +271,8 @@ prism events [flags]
       --topic-regex stringArray                   client-side topic rule as segment-index:regexp; repeatable and all rules must match
       --tsv                                       write tab-separated output (equivalent to --format tsv)
       --type strings                              event type to include: contract, system or diagnostic (default: all)
-      --until-ledger uint32                       stop gracefully after this ledger is processed (0 means no ledger boundary)
-      --until-time string                         stop gracefully after this RFC3339 ledger close time
+      --until-ledger uint32                       stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound)
+      --until-time string                         stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until)
       --wal-dir string                            directory for the write-ahead log that journals in-flight pages before sink delivery
       --watchlist string                          read contract IDs from this file (one per line, # comments allowed) and hot-reload it while streaming; lifts the 5-contract limit
       --webhook-batch-size int                    records per webhook POST (default 50)

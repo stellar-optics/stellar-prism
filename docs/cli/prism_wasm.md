@@ -218,8 +218,8 @@ prism wasm [flags]
       --timescale-flush-interval duration         flush a partial TimescaleDB batch after this interval (default 2s)
       --timescale-table string                    PostgreSQL/TimescaleDB destination table (optionally schema.table) (default "prism_records")
       --tsv                                       write tab-separated output (equivalent to --format tsv)
-      --until-ledger uint32                       stop gracefully after this ledger is processed (0 means no ledger boundary)
-      --until-time string                         stop gracefully after this RFC3339 ledger close time
+      --until-ledger uint32                       stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound)
+      --until-time string                         stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until)
       --wal-dir string                            directory for the write-ahead log that journals in-flight pages before sink delivery
       --webhook-batch-size int                    records per webhook POST (default 50)
       --webhook-batch-timeout duration            POST a partial webhook batch after this long (default 250ms)

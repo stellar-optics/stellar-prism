@@ -214,8 +214,8 @@ prism serve [flags]
       --topic-regex stringArray                   client-side topic rule as segment-index:regexp; repeatable and all rules must match
       --tsv                                       write tab-separated output (equivalent to --format tsv)
       --type strings                              event type to include: contract, system or diagnostic (default: all)
-      --until-ledger uint32                       stop gracefully after this ledger is processed (0 means no ledger boundary)
-      --until-time string                         stop gracefully after this RFC3339 ledger close time
+      --until-ledger uint32                       stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound)
+      --until-time string                         stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until)
       --wal-dir string                            directory for the write-ahead log that journals in-flight pages before sink delivery
       --watchlist string                          read contract IDs from this file (one per line, # comments allowed) and hot-reload it while streaming; lifts the 5-contract limit
       --webhook-batch-size int                    records per webhook POST (default 50)

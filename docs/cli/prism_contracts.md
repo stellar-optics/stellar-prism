@@ -192,8 +192,8 @@ prism contracts [flags]
       --ttl-warning-ledgers string                remaining TTL threshold for warnings: a ledger count or duration such as 7d (5s per ledger; 0 disables; default: 1000 ledgers)
       --ttl-warning-persistent-ledgers string     remaining TTL threshold for persistent entries; overrides --ttl-warning-ledgers (0 disables)
       --ttl-warning-temporary-ledgers string      remaining TTL threshold for temporary entries; overrides --ttl-warning-ledgers (0 disables)
-      --until-ledger uint32                       stop gracefully after this ledger is processed (0 means no ledger boundary)
-      --until-time string                         stop gracefully after this RFC3339 ledger close time
+      --until-ledger uint32                       stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound)
+      --until-time string                         stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until)
       --wal-dir string                            directory for the write-ahead log that journals in-flight pages before sink delivery
       --watch strings                             contract ID to watch; repeatable
       --webhook-batch-size int                    records per webhook POST (default 50)
