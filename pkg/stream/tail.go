@@ -42,6 +42,15 @@ type Stats struct {
 	RateLimited int
 	// Rewinds counts how many times the stream stepped back to replay records.
 	Rewinds int
+	// EndReached reports that the run stopped because it reached its
+	// UntilLedger or UntilTime bound: the requested range was exhausted. A
+	// run that stopped for any other reason (caught up with the network
+	// without Follow, hit Limit, or was cancelled) leaves it false, so a
+	// caller can tell a finished range from one cut short.
+	EndReached bool
+	// LastLedger is the last ledger the stream processed, or zero before the
+	// first record.
+	LastLedger uint32
 }
 
 // Page describes the progress of one page that was emitted in full.
@@ -69,9 +78,14 @@ type Options struct {
 	Follow bool
 	// Limit stops the stream after this many records. Zero means unlimited.
 	Limit int
-	// UntilLedger stops after this ledger is processed. Zero disables.
+	// UntilLedger stops after this ledger is processed. The bound is
+	// inclusive: records in ledger UntilLedger are emitted, the first record
+	// past it ends the run. Zero disables. See Stats.EndReached.
 	UntilLedger uint32
-	// UntilTime stops after the close-time boundary. Zero disables.
+	// UntilTime stops after the close-time boundary. The bound is inclusive:
+	// a record whose ledger closed exactly at UntilTime is emitted, the
+	// first one that closed after it ends the run. Zero disables. See
+	// Stats.EndReached.
 	UntilTime time.Time
 	// Filter runs before the sink. Rejected records still advance the source
 	// cursor, but do not count toward Limit or Emitted.
@@ -1323,6 +1337,7 @@ func (t *Tailer) persist(ctx context.Context) error {
 				t.persisted, t.persistedOK = state, true
 			}
 			t.lastLedger = ledger
+			t.stats.LastLedger = ledger
 			return nil
 		}
 		// Either no ledger information available or still on the same ledger:
@@ -1474,10 +1489,8 @@ func (t *Tailer) emitReady(ctx context.Context, records []Record) (done bool, em
 		return t.emitReadyWithWAL(ctx, records)
 	}
 	for _, r := range records {
-		if t.opts.UntilLedger > 0 && r.Sequence > t.opts.UntilLedger {
-			return true, emitted, nil
-		}
-		if !t.opts.UntilTime.IsZero() && !r.Time.IsZero() && r.Time.After(t.opts.UntilTime) {
+		if t.pastEnd(r) {
+			t.stats.EndReached = true
 			return true, emitted, nil
 		}
 		// IDs are fixed-width and zero-padded, so this comparison is a
@@ -1502,13 +1515,30 @@ func (t *Tailer) emitReady(ctx context.Context, records []Record) (done bool, em
 			return true, emitted, nil
 		}
 	}
-	if t.opts.UntilLedger > 0 && t.lastLedger >= t.opts.UntilLedger {
-		return true, emitted, nil
-	}
-	if !t.opts.UntilTime.IsZero() && !t.lastTime.IsZero() && !t.lastTime.Before(t.opts.UntilTime) {
+	if t.reachedEnd() {
+		t.stats.EndReached = true
 		return true, emitted, nil
 	}
 	return false, emitted, nil
+}
+
+// pastEnd reports whether r lies beyond the run's end bound (UntilLedger or
+// UntilTime). Both bounds are inclusive, so a record at exactly the bound is
+// not past it.
+func (t *Tailer) pastEnd(r Record) bool {
+	if t.opts.UntilLedger > 0 && r.Sequence > t.opts.UntilLedger {
+		return true
+	}
+	return !t.opts.UntilTime.IsZero() && !r.Time.IsZero() && r.Time.After(t.opts.UntilTime)
+}
+
+// reachedEnd reports whether the stream has processed everything up to its
+// end bound, even when no record fell on the bound itself.
+func (t *Tailer) reachedEnd() bool {
+	if t.opts.UntilLedger > 0 && t.lastLedger >= t.opts.UntilLedger {
+		return true
+	}
+	return !t.opts.UntilTime.IsZero() && !t.lastTime.IsZero() && !t.lastTime.Before(t.opts.UntilTime)
 }
 
 func (t *Tailer) emitReadyWithWAL(ctx context.Context, records []Record) (done bool, emitted int, err error) {
@@ -1520,7 +1550,14 @@ func (t *Tailer) emitReadyWithWAL(ctx context.Context, records []Record) (done b
 			return true, 0, nil
 		}
 	}
+	// The end bound applies here exactly as in emitReady: records past it
+	// are never journaled or delivered, and reaching it ends the run.
+	pastEnd := false
 	for _, r := range records {
+		if t.pastEnd(r) {
+			pastEnd = true
+			break
+		}
 		if t.lastID != "" && r.ID <= t.lastID {
 			t.stats.Duplicates++
 			continue
@@ -1538,6 +1575,10 @@ func (t *Tailer) emitReadyWithWAL(ctx context.Context, records []Record) (done b
 		}
 	}
 	if len(toDeliver) == 0 {
+		if pastEnd || t.reachedEnd() {
+			t.stats.EndReached = true
+			return true, 0, nil
+		}
 		return false, 0, nil
 	}
 	if err := t.opts.WAL.AppendBatch(toDeliver); err != nil {
@@ -1554,6 +1595,10 @@ func (t *Tailer) emitReadyWithWAL(ctx context.Context, records []Record) (done b
 	}
 	if err := t.opts.WAL.Commit(); err != nil {
 		return false, emitted, fmt.Errorf("committing wal: %w", err)
+	}
+	if pastEnd || t.reachedEnd() {
+		t.stats.EndReached = true
+		return true, emitted, nil
 	}
 	return t.opts.Limit > 0 && t.stats.Emitted >= t.opts.Limit, emitted, nil
 }
@@ -1612,6 +1657,7 @@ func (t *Tailer) matchFilter(ctx context.Context, r Record) (bool, error) {
 	if !matched {
 		t.lastID = r.ID
 		t.lastLedger = r.Sequence
+		t.stats.LastLedger = r.Sequence
 		t.pendingToken = r.ID
 		t.pendingLedger = r.Sequence
 		t.checkpointDirty = true
@@ -1652,6 +1698,7 @@ func (t *Tailer) deliverRecord(ctx context.Context, r Record) error {
 	sinkSpan.End()
 	t.lastID = r.ID
 	t.lastLedger = r.Sequence
+	t.stats.LastLedger = r.Sequence
 	if r.Sequence > t.lastEmittedLedger {
 		t.lastEmittedLedger = r.Sequence
 	}
