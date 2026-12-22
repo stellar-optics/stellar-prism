@@ -409,10 +409,13 @@ func (s *sinkFlags) validate(cmd *cobra.Command) error {
 	default:
 		return fmt.Errorf(`invalid --sink-failure-policy %q: want "fail-fast", "best-effort" or "dlq"`, s.failurePolicy)
 	}
-	if s.breakerThreshold == 0 {
+	// Zero means "the default" to sink.NewMultiSink, which is what a
+	// sinkFlags built in code without these fields gets. Typed on the
+	// command line, 0 more likely means "off", so it is refused with a hint.
+	if s.breakerThreshold == 0 && flagChanged(cmd, "sink-breaker-threshold") {
 		return fmt.Errorf("--sink-breaker-threshold must not be zero; use a negative value to disable the breaker")
 	}
-	if s.breakerCooldown <= 0 {
+	if s.breakerCooldown < 0 || (s.breakerCooldown == 0 && flagChanged(cmd, "sink-breaker-cooldown")) {
 		return fmt.Errorf("--sink-breaker-cooldown must be greater than zero")
 	}
 	if s.clickhouseAddr != "" && s.clickhouseBatchSize <= 0 {
@@ -957,4 +960,15 @@ func (s *sinkFlags) objectStore() (sink.ObjectStore, error) {
 	default:
 		return nil, fmt.Errorf(`invalid --cloud-provider %q: want "s3" or "gcs"`, s.cloudProvider)
 	}
+}
+
+// flagChanged reports whether the user set the named flag on cmd. It is
+// false for a nil command or a flag cmd does not define, as when a test
+// builds the flag structs directly.
+func flagChanged(cmd *cobra.Command, name string) bool {
+	if cmd == nil {
+		return false
+	}
+	f := cmd.Flags().Lookup(name)
+	return f != nil && f.Changed
 }
