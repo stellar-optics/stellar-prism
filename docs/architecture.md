@@ -285,6 +285,30 @@ idle or slowly advancing stream still commits. A graceful shutdown and
 drain also flush and persist the final position. A busy stream therefore
 writes the state file once per page/flush, not once per record.
 
+`--checkpoint` chooses how fine the commits are, and so how much a crash
+replays:
+
+| Mode | Commits | A crash replays |
+|---|---|---|
+| `page` (default) | at page boundaries and on the interval | what was delivered since, up to most of a page |
+| `ledger` | also at every ledger boundary inside a page, grouped by `--checkpoint-batch` (default 250ms) | the ledger in progress, plus the ledgers completed inside the current window |
+| `record` | after every record | nothing that was flushed |
+
+Records arrive in ID order, so in `ledger` mode a record from a later ledger
+proves the previous ledger is complete; the tailer flushes and commits just
+before delivering it. The batch window keeps that from becoming one fsync
+per ledger in a backfill: a ledger that completes less than the window after
+the last checkpoint is committed together with the ones after it. A stream
+following the network closes a ledger about every five seconds, far outside
+the window, so each ledger is still committed on its own. The cost is
+measured in [benchmarks.md](benchmarks.md#checkpoint-modes).
+
+**Never past held records.** The reorder buffer holds the newest ledger of a
+page back until the next page shows it is complete. The page's fetch cursor
+is past those records, so a checkpoint commits it only once the buffer is
+empty; until then the resume point stays at the last delivered record, and a
+restart fetches the held records again.
+
 **3. The restored high-water mark keeps de-duplication across the restart.**
 `last_id` is reloaded into the tailer, so a server that replays the tail of
 the stream to a freshly restarted client — which the RPC docs warn to expect
@@ -316,6 +340,16 @@ descriptors between writes, nothing to clean up when the stream terminates
 or is interrupted. Coalescing reduces the cost from one small fsync per
 record to one per page/flush/checkpoint interval, which is what keeps a busy
 contract or backfill from being limited by the state file.
+
+**Shared state files.** With `--stream-id` (or the derived default), several
+prism processes share one state file, each in its own partition. Every read
+and every read-modify-write of a shared file holds an exclusive lock on
+`<path>.lock` (`flock` on Linux and macOS, `LockFileEx` on Windows), so no
+process overwrites another's cursor and no reader holds the file open while
+another process replaces it, which Windows would refuse. The replacement is
+always a single rename over the old file, never a delete followed by a
+rename. CI runs the state file, lock and crash tests on Linux, macOS and
+Windows.
 
 ### Write-ahead log (`--wal-dir`)
 
