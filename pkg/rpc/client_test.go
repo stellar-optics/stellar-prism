@@ -903,3 +903,85 @@ func TestSDKClientGetVersionInfo(t *testing.T) {
 		t.Errorf("GetVersionInfo() = %+v, want version=22.1.0 captiveCore=v22.0.0 protocol=22", info)
 	}
 }
+
+func TestParseRetryAfter(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name   string
+		header string
+		want   time.Duration
+		wantOK bool
+	}{
+		{name: "empty", header: "", want: 0, wantOK: false},
+		{name: "seconds", header: "15", want: 15 * time.Second, wantOK: true},
+		{name: "zero seconds", header: "0", want: 0, wantOK: true},
+		{name: "negative seconds", header: "-5", want: 0, wantOK: false},
+		{name: "http-date future", header: now.Add(42 * time.Second).Format(http.TimeFormat), want: 42 * time.Second, wantOK: true},
+		{name: "http-date past", header: now.Add(-10 * time.Second).Format(http.TimeFormat), want: 0, wantOK: true},
+		{name: "invalid", header: "not-a-date", want: 0, wantOK: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, ok := rpc.ParseRetryAfter(tc.header, now)
+			if ok != tc.wantOK || got != tc.want {
+				t.Errorf("ParseRetryAfter(%q) = (%v, %v), want (%v, %v)", tc.header, got, ok, tc.want, tc.wantOK)
+			}
+		})
+	}
+}
+
+func TestRetryAfter429WithFakeServer(t *testing.T) {
+	t.Parallel()
+
+	t.Run("seconds header", func(t *testing.T) {
+		t.Parallel()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Retry-After", "7")
+			http.Error(w, "rate limited", http.StatusTooManyRequests)
+		}))
+		defer srv.Close()
+
+		client := rpc.New(srv.URL, 5*time.Second)
+		defer client.Close()
+
+		_, err := client.GetLatestLedger(t.Context())
+		if err == nil {
+			t.Fatal("GetLatestLedger() error = nil, want 429 error")
+		}
+		if !rpc.IsRetryable(err) {
+			t.Errorf("IsRetryable(%v) = false, want true", err)
+		}
+		delay, ok := rpc.RetryAfter(err)
+		if !ok || delay != 7*time.Second {
+			t.Errorf("RetryAfter(%v) = (%v, %v), want (7s, true)", err, delay, ok)
+		}
+	})
+
+	t.Run("http-date header", func(t *testing.T) {
+		t.Parallel()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Retry-After", time.Now().UTC().Add(10*time.Second).Truncate(time.Second).Format(http.TimeFormat))
+			http.Error(w, "rate limited", http.StatusTooManyRequests)
+		}))
+		defer srv.Close()
+
+		client := rpc.New(srv.URL, 5*time.Second)
+		defer client.Close()
+
+		_, err := client.GetLatestLedger(t.Context())
+		if err == nil {
+			t.Fatal("GetLatestLedger() error = nil, want 429 error")
+		}
+		if !rpc.IsRetryable(err) {
+			t.Errorf("IsRetryable(%v) = false, want true", err)
+		}
+		delay, ok := rpc.RetryAfter(err)
+		if !ok || delay < 7*time.Second || delay > 11*time.Second {
+			t.Errorf("RetryAfter(%v) = (%v, %v), want ~10s, true", err, delay, ok)
+		}
+	})
+}

@@ -439,7 +439,7 @@ func (d *Drainer) fetch(ctx context.Context, src Source, cursor string) (Batch, 
 				src.Name(), attempt-1, err)
 		}
 
-		delay := d.cfg.Backoff.Delay(attempt)
+		delay, _ := d.cfg.Backoff.RetryDelay(attempt, err)
 		d.notifyRetry(attempt, delay, err)
 		if sleepErr := d.cfg.Clock.Sleep(ctx, delay); sleepErr != nil {
 			return Batch{}, sleepErr
