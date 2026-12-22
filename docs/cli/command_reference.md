@@ -320,7 +320,8 @@ prism aggregate [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -914,7 +915,8 @@ prism contracts [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -1171,7 +1173,8 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -1671,7 +1674,8 @@ prism events [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -1954,7 +1958,8 @@ prism fee-stats [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -2372,7 +2377,8 @@ prism ledgers [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -2609,7 +2615,8 @@ prism operations [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -3046,7 +3053,8 @@ prism serve [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -3296,7 +3304,8 @@ prism simulate [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -3544,7 +3553,8 @@ prism storage [flags]
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
 | `--change` | stringSlice | — | change type to include: created, updated, removed or restored (default: all) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -3791,7 +3801,8 @@ prism trades [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -4044,7 +4055,8 @@ prism transactions [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -4401,7 +4413,8 @@ prism wasm [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |

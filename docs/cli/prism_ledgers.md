@@ -49,8 +49,8 @@ prism ledgers [flags]
       --batch                                     buffer records and flush them in batches
       --batch-size int                            flush a batch after this many records (0 means only the timeout triggers) (default 100)
       --batch-timeout duration                    flush a batch after this long (0 means only the record count triggers) (default 250ms)
-      --checkpoint string                         checkpoint mode: "record" (per record), "page" (per page, default), or "+
-                                                  			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume (default "page")
+      --checkpoint string                         when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) (default "page")
+      --checkpoint-batch duration                 with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) (default 250ms)
       --checkpoint-interval duration              flush and checkpoint emitted progress at least this often when no page boundary arrives (default 5s)
       --clickhouse-addr string                    ClickHouse native TCP endpoint (host:port, default port 9000)
       --clickhouse-batch-size int                 ClickHouse bulk insert batch size (default 5000)

@@ -112,6 +112,9 @@ type streamFlags struct {
 	// checkpointInterval bounds how long emitted progress waits for a
 	// flush-aligned checkpoint.
 	checkpointInterval time.Duration
+	// checkpointBatch groups ledger-boundary checkpoints in --checkpoint
+	// ledger mode.
+	checkpointBatch time.Duration
 
 	// statePassphraseEnv names the environment variable holding the
 	// passphrase that encrypts the state file.
@@ -647,6 +650,14 @@ func (s *streamFlags) validateState(cmd *cobra.Command) error {
 	if s.checkpointInterval < 0 {
 		return fmt.Errorf("--checkpoint-interval must not be negative")
 	}
+	switch s.state.checkpointMode {
+	case "", stream.CheckpointModeRecord, stream.CheckpointModePage, stream.CheckpointModeLedger:
+	default:
+		return fmt.Errorf(`--checkpoint must be "page", "ledger" or "record", not %q`, s.state.checkpointMode)
+	}
+	if s.checkpointBatch < 0 {
+		return fmt.Errorf("--checkpoint-batch must not be negative")
+	}
 	if err := s.validateStateEncryption(cmd); err != nil {
 		return err
 	}
@@ -1005,6 +1016,7 @@ func (s *streamFlags) options(stderr io.Writer, quiet bool) (stream.Options, err
 		GapArchive:         archive,
 		CheckpointMode:     s.state.checkpointMode,
 		CheckpointInterval: s.checkpointInterval,
+		CheckpointBatch:    s.checkpointBatch,
 		OnRetry: func(attempt int, delay time.Duration, err error) {
 			if s.sinks.metrics != nil {
 				s.sinks.metrics.RecordError("rpc")
