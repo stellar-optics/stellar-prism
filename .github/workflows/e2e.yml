@@ -20,7 +20,7 @@ env:
   GO_VERSION: "1.26"
   # The pinned tag is also the docker-compose default; the latest job below
   # overrides it to detect upstream drift early.
-  PRISM_E2E_PINNED_IMAGE: stellar/quickstart:v23.0.0
+  PRISM_E2E_PINNED_IMAGE: stellar/quickstart:testing
 
 jobs:
   e2e:
