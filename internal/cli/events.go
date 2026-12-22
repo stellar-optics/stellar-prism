@@ -66,10 +66,19 @@ type streamFlags struct {
 
 	// Broker output. When configured, records are published to the broker
 	// instead of written to stdout.
-	kafkaBrokers     []string
-	kafkaTopic       string
-	kafkaPartitionBy string
-	kafkaHeaders     bool
+	kafkaBrokers               []string
+	kafkaTopic                 string
+	kafkaPartitionBy           string
+	kafkaHeaders               bool
+	kafkaFormat                string
+	kafkaSchemaRegistryURL     string
+	kafkaSchemaRegistryUser    string
+	kafkaSchemaRegistryPass    string
+	kafkaSchemaRegistryToken   string
+	kafkaSchemaRegistryCA      string
+	kafkaSchemaRegistryCert    string
+	kafkaSchemaRegistryKey     string
+	kafkaSchemaRegistryInsec   bool
 	amqpURL          string
 	amqpQueue        string
 	amqpExchange     string
@@ -399,6 +408,25 @@ func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
 		`Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID`)
 	cmd.Flags().BoolVar(&s.kafkaHeaders, "kafka-headers", true,
 		"attach prism-* metadata headers to Kafka messages")
+	cmd.Flags().StringVar(&s.kafkaFormat, "sink-kafka-format", string(sink.KafkaFormatJSON),
+		`Kafka message value encoding: "json", "avro", or "protobuf"`)
+	cmd.Flags().StringVar(&s.kafkaSchemaRegistryURL, "kafka-schema-registry-url", "",
+		"Confluent-compatible Schema Registry URL (required for avro and protobuf)")
+	cmd.Flags().StringVar(&s.kafkaSchemaRegistryUser, "kafka-schema-registry-user", "",
+		"Schema Registry HTTP Basic auth username")
+	cmd.Flags().StringVar(&s.kafkaSchemaRegistryPass, "kafka-schema-registry-password", "",
+		"Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD)")
+	cmd.Flags().StringVar(&s.kafkaSchemaRegistryToken, "kafka-schema-registry-token", "",
+		"Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN)")
+	cmd.Flags().StringVar(&s.kafkaSchemaRegistryCA, "kafka-schema-registry-ca", "",
+		"CA certificate PEM file for Schema Registry TLS")
+	cmd.Flags().StringVar(&s.kafkaSchemaRegistryCert, "kafka-schema-registry-cert", "",
+		"client certificate PEM file for Schema Registry mTLS")
+	cmd.Flags().StringVar(&s.kafkaSchemaRegistryKey, "kafka-schema-registry-key", "",
+		"client private key PEM file for Schema Registry mTLS")
+	cmd.Flags().BoolVar(&s.kafkaSchemaRegistryInsec, "kafka-schema-registry-insecure", false,
+		"skip TLS certificate verification for Schema Registry")
+	registerFlagCompletion(cmd, "sink-kafka-format", string(sink.KafkaFormatJSON), string(sink.KafkaFormatAvro), string(sink.KafkaFormatProtobuf))
 	cmd.Flags().StringVar(&s.amqpURL, "amqp-url", "",
 		"AMQP 0-9-1 broker URL, e.g. amqp://guest:guest@localhost:5672/; requires --amqp-queue (default $PRISM_AMQP_URL; credentials can come from @/path/to/file or --amqp-url-file)")
 	cmd.Flags().StringVar(&s.amqpQueue, "amqp-queue", "",

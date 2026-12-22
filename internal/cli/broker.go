@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/stellar-optics/stellar-prism/pkg/sink"
 )
@@ -36,6 +37,21 @@ func (s *streamFlags) validateBroker() error {
 		if _, err := sink.ParseKafkaPartition(s.kafkaPartitionBy); err != nil {
 			return err
 		}
+		format, err := sink.ParseKafkaFormat(s.kafkaFormat)
+		if err != nil {
+			return err
+		}
+		if format != sink.KafkaFormatJSON && s.kafkaSchemaRegistryURL == "" {
+			return fmt.Errorf("--sink-kafka-format %s requires --kafka-schema-registry-url", format)
+		}
+		if (s.kafkaSchemaRegistryCert != "") != (s.kafkaSchemaRegistryKey != "") {
+			return fmt.Errorf("--kafka-schema-registry-cert and --kafka-schema-registry-key must both be set")
+		}
+	} else if s.kafkaFormat != "" && s.kafkaFormat != string(sink.KafkaFormatJSON) {
+		if _, err := sink.ParseKafkaFormat(s.kafkaFormat); err != nil {
+			return err
+		}
+		return fmt.Errorf("--sink-kafka-format requires --kafka-topic and --kafka-brokers")
 	}
 	if s.amqpURL != "" || s.amqpQueue != "" {
 		if s.amqpURL == "" {
@@ -54,6 +70,35 @@ func (s *streamFlags) newKafkaSink() (*sink.Kafka, error) {
 	if err != nil {
 		return nil, err
 	}
+	format, err := sink.ParseKafkaFormat(s.kafkaFormat)
+	if err != nil {
+		return nil, err
+	}
+
+	var registry *sink.SchemaRegistryClient
+	if format != sink.KafkaFormatJSON {
+		pass := s.kafkaSchemaRegistryPass
+		if pass == "" {
+			pass = os.Getenv("PRISM_SCHEMA_REGISTRY_PASSWORD")
+		}
+		token := s.kafkaSchemaRegistryToken
+		if token == "" {
+			token = os.Getenv("PRISM_SCHEMA_REGISTRY_TOKEN")
+		}
+		registry, err = sink.NewSchemaRegistryClient(sink.SchemaRegistryConfig{
+			URL:                   s.kafkaSchemaRegistryURL,
+			Username:              s.kafkaSchemaRegistryUser,
+			Password:              pass,
+			BearerToken:           token,
+			TLSCAFile:             s.kafkaSchemaRegistryCA,
+			TLSCertFile:           s.kafkaSchemaRegistryCert,
+			TLSKeyFile:            s.kafkaSchemaRegistryKey,
+			TLSInsecureSkipVerify: s.kafkaSchemaRegistryInsec,
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
 
 	producer := newKafkaProducer(s.kafkaBrokers)
 	if producer == nil {
@@ -65,6 +110,8 @@ func (s *streamFlags) newKafkaSink() (*sink.Kafka, error) {
 		PartitionBy:    partitionBy,
 		Decode:         !s.raw,
 		DisableHeaders: !s.kafkaHeaders,
+		Format:         format,
+		SchemaRegistry: registry,
 	}, producer)
 	if err != nil {
 		return nil, errors.Join(err, producer.Close())
