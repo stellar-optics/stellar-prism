@@ -102,6 +102,12 @@ type sinkFlags struct {
 	awsRegion                string
 	awsBatchSize             int
 	awsFlushInterval         time.Duration
+	kinesisStream            string
+	kinesisPartitionBy       string
+	kinesisEndpoint          string
+	kinesisBatchSize         int
+	kinesisFlushInterval     time.Duration
+	kinesisMaxRetries        int
 	pubsubTopic              string
 	pubsubOrdering           string
 	timescaleDSN             string
@@ -268,6 +274,12 @@ func (s *sinkFlags) register(cmd *cobra.Command) {
 	flags.StringVar(&s.awsRegion, "sink-region", "", "AWS region (uses SDK defaults when empty)")
 	flags.IntVar(&s.awsBatchSize, "sink-aws-batch-size", sink.AWSBatchLimit, "records per SNS/SQS batch API call (1-10)")
 	flags.DurationVar(&s.awsFlushInterval, "sink-aws-flush-interval", 250*time.Millisecond, "flush a partial SNS/SQS batch after this interval (0 disables the timer)")
+	flags.StringVar(&s.kinesisStream, "sink-kinesis-stream", "", "Amazon Kinesis Data Stream name or ARN")
+	flags.StringVar(&s.kinesisPartitionBy, "sink-kinesis-partition-by", string(sink.PartitionContract), `Kinesis PartitionKey strategy: "contract", "tx", or "record"`)
+	flags.StringVar(&s.kinesisEndpoint, "sink-kinesis-endpoint", "", "override Amazon Kinesis endpoint URL")
+	flags.IntVar(&s.kinesisBatchSize, "sink-kinesis-batch-size", sink.KinesisBatchLimit, "records per Kinesis PutRecords API call (1-500)")
+	flags.DurationVar(&s.kinesisFlushInterval, "sink-kinesis-flush-interval", 250*time.Millisecond, "flush a partial Kinesis batch after this interval (0 disables the timer)")
+	flags.IntVar(&s.kinesisMaxRetries, "sink-kinesis-max-retries", 3, "max retries for per-record Kinesis PutRecords partial failures")
 	flags.StringVar(&s.pubsubTopic, "sink-pubsub-topic", "", "Google Pub/Sub topic as projects/PROJECT/topics/TOPIC")
 	flags.StringVar(&s.pubsubOrdering, "pubsub-ordering", string(sink.PubSubOrderingContract), "Pub/Sub message ordering key mode: contract or none")
 	flags.StringVar(&s.timescaleDSN, "timescale-dsn", "",
@@ -322,6 +334,7 @@ func (s *sinkFlags) register(cmd *cobra.Command) {
 	registerFlagCompletion(cmd, "cloud-provider", "s3", "gcs")
 	registerFlagCompletion(cmd, "parquet-codec", "snappy", "zstd", "gzip", "uncompressed")
 	registerFlagCompletion(cmd, "pubsub-ordering", string(sink.PubSubOrderingContract), string(sink.PubSubOrderingNone))
+	registerFlagCompletion(cmd, "sink-kinesis-partition-by", string(sink.PartitionContract), string(sink.PartitionTx), string(sink.PartitionRecord))
 	registerFlagCompletion(cmd, "syslog-format", string(sink.SyslogRFC5424), string(sink.SyslogJournald))
 	registerFlagCompletion(cmd, "syslog-facility",
 		"local0", "local1", "local2", "local3", "local4", "local5", "local6", "local7",
@@ -410,6 +423,21 @@ func (s *sinkFlags) validate(cmd *cobra.Command) error {
 	}
 	if s.awsFlushInterval < 0 {
 		return fmt.Errorf("--sink-aws-flush-interval must not be negative")
+	}
+	if s.kinesisStream != "" {
+		if _, err := sink.ParseKafkaPartition(s.kinesisPartitionBy); err != nil {
+			return fmt.Errorf("--sink-kinesis-partition-by: %w", err)
+		}
+	}
+	if (s.kinesisBatchSize != 0 && (s.kinesisBatchSize < 1 || s.kinesisBatchSize > sink.KinesisBatchLimit)) ||
+		(cmd != nil && cmd.Flags().Changed("sink-kinesis-batch-size") && (s.kinesisBatchSize < 1 || s.kinesisBatchSize > sink.KinesisBatchLimit)) {
+		return fmt.Errorf("--sink-kinesis-batch-size must be between 1 and %d", sink.KinesisBatchLimit)
+	}
+	if s.kinesisFlushInterval < 0 {
+		return fmt.Errorf("--sink-kinesis-flush-interval must not be negative")
+	}
+	if s.kinesisMaxRetries < 0 {
+		return fmt.Errorf("--sink-kinesis-max-retries must not be negative")
 	}
 	if s.parquetDir != "" && strings.TrimSpace(s.parquetDir) == "" {
 		return fmt.Errorf("--sink-parquet-dir must not be blank")
@@ -874,6 +902,40 @@ func (s *sinkFlags) addTo(base stream.Sink, decode bool, onAsyncError func(error
 				OnError:    observeError,
 			}))
 		}
+	}
+	if s.kinesisStream != "" {
+		partitionBy, err := sink.ParseKafkaPartition(s.kinesisPartitionBy)
+		if err != nil {
+			return nil, err
+		}
+		batchSize := s.kinesisBatchSize
+		if batchSize < 1 || batchSize > sink.KinesisBatchLimit {
+			batchSize = sink.KinesisBatchLimit
+		}
+		maxRetries := s.kinesisMaxRetries
+		if maxRetries == 0 {
+			maxRetries = -1
+		}
+		ks, ksErr := sink.NewKinesisSink(sink.KinesisOptions{
+			Stream:       s.kinesisStream,
+			Region:       s.awsRegion,
+			Endpoint:     s.kinesisEndpoint,
+			AccessKey:    os.Getenv(awsAccessKeyEnvVar),
+			SecretKey:    os.Getenv(awsSecretKeyEnvVar),
+			SessionToken: os.Getenv(awsSessionEnvVar),
+			PartitionBy:  partitionBy,
+			Decode:       decode,
+			MaxRetries:   maxRetries,
+		})
+		if ksErr != nil {
+			return nil, ksErr
+		}
+		s.constructedSinks = append(s.constructedSinks, ks)
+		sinks = append(sinks, stream.NewBatcher(ks, stream.BatcherOptions{
+			MaxRecords: batchSize,
+			MaxDelay:   s.kinesisFlushInterval,
+			OnError:    observeError,
+		}))
 	}
 	if s.pubsubTopic != "" {
 		client, pubErr := pubsub.NewClient(context.Background(), strings.TrimPrefix(strings.Split(s.pubsubTopic, "/topics/")[0], "projects/"))

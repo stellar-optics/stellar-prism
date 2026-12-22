@@ -535,6 +535,18 @@ func TestSinkFlagValidation(t *testing.T) {
 			name: "negative AWS flush interval",
 			args: []string{"events", "--from", "15000", "--sink-aws-flush-interval", "-1s"},
 		},
+		{
+			name: "kinesis batch size zero",
+			args: []string{"events", "--from", "15000", "--sink-kinesis-stream", "s", "--sink-kinesis-batch-size", "0"},
+		},
+		{
+			name: "kinesis batch size over limit",
+			args: []string{"events", "--from", "15000", "--sink-kinesis-stream", "s", "--sink-kinesis-batch-size", "501"},
+		},
+		{
+			name: "kinesis invalid partition strategy",
+			args: []string{"events", "--from", "15000", "--sink-kinesis-stream", "s", "--sink-kinesis-partition-by", "ledger"},
+		},
 	}
 
 	for _, tc := range tests {
@@ -575,6 +587,7 @@ func TestStreamingHelpAdvertisesSinkFlags(t *testing.T) {
 		"--metrics-addr", "--syslog-address", "--syslog-format", "--syslog-facility",
 		"--sink-es-url", "--sink-es-index", "--sink-nats", "--nats-subject", "--sink-zmq", "--sink-zmq-pub", "--zmq-topic",
 		"--sink-sqs-queue", "--sink-sns-topic", "--sink-region", "--sink-aws-batch-size", "--sink-aws-flush-interval",
+		"--sink-kinesis-stream", "--sink-kinesis-partition-by", "--sink-kinesis-endpoint", "--sink-kinesis-batch-size",
 		"--sink-audit", "--sink-audit-key", "--sink-audit-checkpoint",
 	} {
 		if !strings.Contains(stdout, flag) {
