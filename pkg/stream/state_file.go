@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"sync"
@@ -387,8 +386,16 @@ func normalize(st State) State {
 // reported as an error wrapping the underlying cause — silently starting
 // over would re-emit the whole stream, which is exactly what durable cursors
 // exist to prevent.
+//
+// A shared file is read under the same cross-process lock as Save, so a
+// reader never holds the file open while another process replaces it:
+// Windows refuses to replace a file that another handle has open.
 func (s *StateFile) Load() (State, error) {
-	doc, err := s.readDocument()
+	var doc stateDocument
+	err := s.withFileLock(func() (err error) {
+		doc, err = s.readDocument()
+		return err
+	})
 	if err != nil {
 		return State{}, err
 	}
@@ -707,12 +714,6 @@ func (s *StateFile) Rewind(target uint32) (string, error) {
 // writeAtomic replaces the file with data through a synced temporary file
 // and a rename. The caller holds mu and, for a shared file, the file lock.
 //
-// On Windows, os.Rename can fail if there are still handles open to the
-// destination file. We handle this by deleting the destination first
-// (releasing any sharing handles), then renaming the temp file. On Unix,
-// os.Rename is used as before, which is atomic when no other process has
-// the file open.
-//
 // The rename is best-effort: if it fails, the previous state is preserved
 // and the error is returned. The temp file is always cleaned up via the
 // deferred Remove, regardless of whether the rename succeeded or failed.
@@ -745,16 +746,15 @@ func (s *StateFile) writeAtomic(data []byte, pattern string) error {
 		return fmt.Errorf("closing state file %q: %w", tmpName, err)
 	}
 
-	// On Windows, os.Rename can fail if other handles are open to the
-	// destination file. To work around this, delete the destination first
-	// (releasing any sharing handles), then rename the temp file.
-	// On Unix, os.Rename is atomic when no other process has the file open.
+	// os.Rename replaces the destination in one step on every platform (on
+	// Windows it is MoveFileEx with MOVEFILE_REPLACE_EXISTING). The
+	// destination is never deleted first: a crash between a delete and the
+	// rename would leave no state file at all, and the next run would start
+	// from its configured position instead of the saved one. Deleting would
+	// not help Windows either, which refuses to delete a file another handle
+	// has open just as it refuses to replace it; that is why a shared file
+	// is only ever read under the lock.
 	var osErr error
-	if runtime.GOOS == "windows" {
-		// Delete the destination if it exists; this releases any handles
-		// that might be blocking the subsequent rename.
-		os.Remove(s.path)
-	}
 	if err := os.Rename(tmpName, s.path); err != nil {
 		osErr = err
 	}
