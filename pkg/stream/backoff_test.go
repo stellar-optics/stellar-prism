@@ -2,10 +2,12 @@ package stream
 
 import (
 	"context"
+	"net/http"
 	"testing"
 	"time"
 
 	"github.com/stellar-optics/stellar-prism/internal/fakerpc"
+	"github.com/stellar-optics/stellar-prism/pkg/rpc"
 )
 
 // This file lives in the internal test package because it asserts on the
@@ -217,5 +219,98 @@ func TestTailerAdaptivePollIntervals(t *testing.T) {
 		if clock.slept[i] != w {
 			t.Errorf("sleep %d = %s, want %s", i, clock.slept[i], w)
 		}
+	}
+}
+
+func TestBackoffRetryDelayHonoursRetryAfter(t *testing.T) {
+	t.Parallel()
+
+	err429 := &rpc.HTTPStatusError{
+		StatusCode: http.StatusTooManyRequests,
+		Status:     "429 Too Many Requests",
+		RetryAfter: 12 * time.Second,
+	}
+
+	b := Backoff{
+		Initial:       500 * time.Millisecond,
+		Max:           5 * time.Second,
+		MaxRetryAfter: 30 * time.Second,
+		Factor:        2,
+		Jitter:        true,
+		rand:          func() float64 { return 0.5 },
+	}
+	delay, rateLimited := b.RetryDelay(1, err429)
+	if !rateLimited {
+		t.Fatal("RetryDelay() rateLimited = false, want true")
+	}
+	// 12s floor + 0.5 * 0.25 * 12s = 13.5s
+	if delay != 13500*time.Millisecond {
+		t.Errorf("RetryDelay() = %s, want 13.5s", delay)
+	}
+
+	// Upper bound caps excessive Retry-After values.
+	huge := &rpc.HTTPStatusError{
+		StatusCode: http.StatusTooManyRequests,
+		RetryAfter: 10 * time.Minute,
+	}
+	capped, rateLimited := b.RetryDelay(1, huge)
+	if !rateLimited {
+		t.Fatal("RetryDelay(huge) rateLimited = false, want true")
+	}
+	if capped != 30*time.Second {
+		t.Errorf("RetryDelay(huge) = %s, want 30s cap", capped)
+	}
+}
+
+type rateLimitSource struct {
+	calls int
+}
+
+func (s *rateLimitSource) Name() string { return "rate-limit-test" }
+func (s *rateLimitSource) CursorLedger(string) (uint32, bool) {
+	return 0, false
+}
+func (s *rateLimitSource) Fetch(_ context.Context, _ string) (Batch, error) {
+	s.calls++
+	if s.calls == 1 {
+		return Batch{}, &rpc.HTTPStatusError{
+			StatusCode: http.StatusTooManyRequests,
+			Status:     "429 Too Many Requests",
+			RetryAfter: 8 * time.Second,
+		}
+	}
+	return Batch{Records: []Record{{ID: "0000000001", Sequence: 1}}, NextCursor: "c1", Latest: 1}, nil
+}
+
+func TestTailerHonoursRetryAfterAndSurfacesWait(t *testing.T) {
+	t.Parallel()
+
+	clock := newFakeClock()
+	var waits []time.Duration
+	tl, err := NewTailer(&rateLimitSource{}, &collector{}, Options{
+		Backoff: Backoff{
+			Initial: 100 * time.Millisecond,
+			Max:     time.Second,
+			Factor:  2,
+			Jitter:  false,
+		},
+		MaxRetryAfter: 20 * time.Second,
+		Clock:         clock,
+		Limit:         1,
+		OnRateLimitWait: func(d time.Duration) {
+			waits = append(waits, d)
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewTailer() error = %v", err)
+	}
+	if err := tl.Run(context.Background()); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if len(clock.slept) != 1 || clock.slept[0] != 8*time.Second {
+		t.Fatalf("slept = %v, want [8s]", clock.slept)
+	}
+	if len(waits) != 1 || waits[0] != 8*time.Second {
+		t.Fatalf("OnRateLimitWait = %v, want [8s]", waits)
 	}
 }

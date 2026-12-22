@@ -101,6 +101,9 @@ type Prometheus struct {
 	// metrics instead of two overlapping exporters.
 	health *stream.HealthMonitor
 
+	rateLimitWaits       uint64
+	rateLimitWaitSeconds float64
+
 	server *metricsServer
 	// buildInfo is the build identity reported by prism_build_info. When
 	// nil, the running binary's metadata is read from runtime/debug.
@@ -334,6 +337,19 @@ func (p *Prometheus) SetGRPCDroppedRecords(n uint64) {
 	p.mu.Unlock()
 }
 
+// RecordRateLimitWait records a Retry-After backoff wait triggered by an HTTP
+// 429 response from an upstream RPC server.
+func (p *Prometheus) RecordRateLimitWait(d time.Duration) {
+	secs := d.Seconds()
+	if secs < 0 {
+		secs = 0
+	}
+	p.mu.Lock()
+	p.rateLimitWaits++
+	p.rateLimitWaitSeconds += secs
+	p.mu.Unlock()
+}
+
 // PrometheusPath is where the metrics server is documented to serve the
 // exposition (docs/api/openapi.yaml). Handler answers on any path.
 const PrometheusPath = "/metrics"
@@ -487,6 +503,18 @@ func (p *Prometheus) gather() string {
 			fmt.Fprintf(&b, "%s{client_id=%s,transport=%s,outcome=%s} %d\n",
 				name, promQuote(k.clientID), promQuote(k.transport), promQuote(k.outcome), p.authClients[k])
 		}
+	}
+
+	if p.rateLimitWaits > 0 {
+		waitsName := p.namespace + "_rpc_rate_limit_waits_total"
+		fmt.Fprintf(&b, "# HELP %s Rate-limit waits triggered by upstream Retry-After responses.\n", waitsName)
+		fmt.Fprintf(&b, "# TYPE %s counter\n", waitsName)
+		fmt.Fprintf(&b, "%s %d\n", waitsName, p.rateLimitWaits)
+
+		secsName := p.namespace + "_rpc_rate_limit_wait_seconds_total"
+		fmt.Fprintf(&b, "# HELP %s Cumulative seconds spent waiting on upstream Retry-After hints.\n", secsName)
+		fmt.Fprintf(&b, "# TYPE %s counter\n", secsName)
+		fmt.Fprintf(&b, "%s %s\n", secsName, formatFloat(p.rateLimitWaitSeconds))
 	}
 
 	latency := p.namespace + "_ledger_latency_seconds"

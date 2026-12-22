@@ -1987,6 +1987,13 @@ func runStream(
 		if rpcInfo != nil {
 			metrics.SetRPCInfo(rpcInfo.RPCVersion, rpcInfo.CaptiveCoreVersion, rpcInfo.ProtocolVersion)
 		}
+		onRateLimitWait := opts.OnRateLimitWait
+		opts.OnRateLimitWait = func(d time.Duration) {
+			metrics.RecordRateLimitWait(d)
+			if onRateLimitWait != nil {
+				onRateLimitWait(d)
+			}
+		}
 	}
 
 	// The lease makes this instance the leader or a standby. Only the leader

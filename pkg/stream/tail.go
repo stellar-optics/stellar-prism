@@ -122,6 +122,11 @@ type Options struct {
 	// OnRetry, when set, is called before each backoff wait so the CLI can
 	// tell the user what is happening rather than appearing to hang.
 	OnRetry func(attempt int, delay time.Duration, err error)
+	// MaxRetryAfter caps server-supplied Retry-After delays when non-zero.
+	MaxRetryAfter time.Duration
+	// OnRateLimitWait, when set, is called whenever a Retry-After wait is
+	// applied before retrying a rate-limited request.
+	OnRateLimitWait func(delay time.Duration)
 	// Store, when set, persists the stream position so a later run resumes
 	// where this one stopped. Nil — the default — keeps the position in
 	// memory only, which is exactly the behaviour prism had before durable
@@ -556,6 +561,9 @@ func NewTailer(src Source, sink Sink, opts Options) (*Tailer, error) {
 	}
 	if opts.Backoff.Initial == 0 && opts.Backoff.Max == 0 {
 		opts.Backoff = DefaultBackoff()
+	}
+	if opts.MaxRetryAfter > 0 && opts.Backoff.MaxRetryAfter == 0 {
+		opts.Backoff.MaxRetryAfter = opts.MaxRetryAfter
 	}
 	strategy, _ := ParseGapStrategy(string(opts.GapStrategy))
 	t := &Tailer{
@@ -1217,7 +1225,10 @@ func (t *Tailer) fetchWithRetry(ctx context.Context) (Batch, error) {
 				t.src.Name(), attempt-1, err)
 		}
 
-		delay := t.opts.Backoff.Delay(attempt)
+		delay, rateLimited := t.opts.Backoff.RetryDelay(attempt, err)
+		if rateLimited && t.opts.OnRateLimitWait != nil {
+			t.opts.OnRateLimitWait(delay)
+		}
 		if t.opts.OnRetry != nil {
 			t.opts.OnRetry(attempt, delay, err)
 		}
