@@ -386,12 +386,23 @@ func (s *HealthServer) Close() error {
 	return errors.Join(shutdownErr, serveErr)
 }
 
+// Health server paths. docs/api/openapi.yaml describes them, and a test
+// keeps it in step with HealthPaths.
+const (
+	HealthzPath       = "/healthz"
+	ReadyzPath        = "/readyz"
+	HealthMetricsPath = "/metrics"
+)
+
+// HealthPaths lists every path the health server serves.
+func HealthPaths() []string { return []string{HealthzPath, ReadyzPath, HealthMetricsPath} }
+
 // Handler returns the handler serving the probe endpoints.
 func (s *HealthServer) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/healthz", s.handleHealthz)
-	mux.HandleFunc("/readyz", s.handleReadyz)
-	mux.HandleFunc("/metrics", s.handleMetrics)
+	mux.HandleFunc(HealthzPath, s.handleHealthz)
+	mux.HandleFunc(ReadyzPath, s.handleReadyz)
+	mux.HandleFunc(HealthMetricsPath, s.handleMetrics)
 	return mux
 }
 

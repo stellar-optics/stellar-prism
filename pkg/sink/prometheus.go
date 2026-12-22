@@ -270,6 +270,10 @@ func (p *Prometheus) RecordAuthRejection() {
 	p.mu.Unlock()
 }
 
+// PrometheusPath is where the metrics server is documented to serve the
+// exposition (docs/api/openapi.yaml). Handler answers on any path.
+const PrometheusPath = "/metrics"
+
 // Handler returns an http.Handler serving the metrics in the Prometheus text
 // exposition format at any path.
 func (p *Prometheus) Handler() http.Handler {
