@@ -19,6 +19,7 @@ import (
 	"github.com/stellar-optics/stellar-prism/pkg/sink"
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
 	prismpb "github.com/stellar-optics/stellar-prism/proto"
+	"google.golang.org/grpc/reflection"
 )
 
 // serve reuses the event command's RPC filters and cursor lifecycle.
@@ -274,7 +275,10 @@ func startBroadcasts(ctx context.Context, g *globalFlags, out stream.Sink, stder
 			cleanup()
 			return nil, nil, fmt.Errorf("grpc listen %s: %w", g.serveGRPC, err)
 		}
-		grpcSink := sink.NewGRPCSink()
+		grpcSink := sink.NewGRPCSinkWithOptions(sink.GRPCSinkOptions{
+			QueueSize:        g.grpcQueueSize,
+			SlowClientPolicy: g.grpcSlowClient,
+		})
 		var grpcOpts []grpc.ServerOption
 		if tlsCfg != nil {
 			grpcOpts = append(grpcOpts, grpc.Creds(credentials.NewTLS(tlsCfg)))
@@ -287,7 +291,9 @@ func startBroadcasts(ctx context.Context, g *globalFlags, out stream.Sink, stder
 		}
 		server := grpc.NewServer(grpcOpts...)
 		prismpb.RegisterPrismStreamServer(server, grpcSink)
-		prismpb.RegisterEventStreamServiceServer(server, grpcSink)
+		if g.serveReflection != "" {
+			reflection.Register(server)
+		}
 		listeners = append(listeners, listener)
 		grpcServers = append(grpcServers, server)
 		grpcSinks = append(grpcSinks, grpcSink)

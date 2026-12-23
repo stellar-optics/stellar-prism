@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -14,6 +15,36 @@ import (
 )
 
 const grpcReplayCapacity = 1024
+
+// DefaultGRPCQueueSize is the default per-subscriber buffer size.
+const DefaultGRPCQueueSize = 128
+
+// GRPCSlowClientPolicy describes what happens when a subscriber's queue is full.
+type GRPCSlowClientPolicy string
+
+const (
+	// GRPCSlowClientDrop drops the record for that subscriber and counts it.
+	GRPCSlowClientDrop GRPCSlowClientPolicy = "drop"
+	// GRPCSlowClientDisconnect closes the stream with ResourceExhausted.
+	GRPCSlowClientDisconnect GRPCSlowClientPolicy = "disconnect"
+)
+
+// GRPCSinkOptions configures a GRPCSink.
+type GRPCSinkOptions struct {
+	// QueueSize is the per-subscriber buffer size. Zero uses the default.
+	QueueSize int
+	// SlowClientPolicy is "drop" or "disconnect". Empty uses disconnect.
+	SlowClientPolicy string
+}
+
+// grpcSubscriber tracks per-subscriber state.
+type grpcSubscriber struct {
+	ch          chan stream.Record
+	dropped     atomic.Uint64
+	disconnect  atomic.Bool
+	disconnectErr error
+	mu          sync.Mutex
+}
 
 // GRPCSink is both a stream sink and the generated PrismStream service. Each
 // subscriber has a bounded queue; a slow disconnected client is never allowed
@@ -25,27 +56,94 @@ const grpcReplayCapacity = 1024
 // proto/prism.proto.
 type GRPCSink struct {
 	prismpb.UnimplementedPrismStreamServer
-	prismpb.UnimplementedEventStreamServiceServer
 	lifecycle closeOnce
 	mu        sync.Mutex
 	next      uint64
-	events    map[uint64]chan stream.Record
-	ledgers   map[uint64]chan stream.Record
+	events    map[uint64]*grpcSubscriber
+	ledgers   map[uint64]*grpcSubscriber
 	history   []stream.Record
 	// ledgerHistory is the bounded replay ring for StreamLedgers.
 	ledgerHistory []stream.Record
+
+	queueSize  int
+	policy     GRPCSlowClientPolicy
+	droppedTotal atomic.Uint64
 }
 
 func NewGRPCSink() *GRPCSink {
-	return &GRPCSink{events: map[uint64]chan stream.Record{}, ledgers: map[uint64]chan stream.Record{}}
+	return NewGRPCSinkWithOptions(GRPCSinkOptions{})
 }
+
+func NewGRPCSinkWithOptions(opts GRPCSinkOptions) *GRPCSink {
+	queueSize := opts.QueueSize
+	if queueSize <= 0 {
+		queueSize = DefaultGRPCQueueSize
+	}
+	policy := GRPCSlowClientPolicy(opts.SlowClientPolicy)
+	if policy == "" {
+		policy = GRPCSlowClientDisconnect
+	}
+	return &GRPCSink{
+		events:    map[uint64]*grpcSubscriber{},
+		ledgers:   map[uint64]*grpcSubscriber{},
+		queueSize: queueSize,
+		policy:    policy,
+	}
+}
+
+// SetQueueSize sets the per-subscriber buffer size. Must be called before
+// any subscriptions are created.
+func (s *GRPCSink) SetQueueSize(size int) {
+	if size <= 0 {
+		size = DefaultGRPCQueueSize
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.queueSize = size
+}
+
+// SetSlowClientPolicy sets the policy for slow clients.
+func (s *GRPCSink) SetSlowClientPolicy(policy string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if policy == "drop" {
+		s.policy = GRPCSlowClientDrop
+	} else {
+		s.policy = GRPCSlowClientDisconnect
+	}
+}
+
+// SlowClientPolicy returns the current slow client policy.
+func (s *GRPCSink) SlowClientPolicy() GRPCSlowClientPolicy {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.policy
+}
+
+// QueueSize returns the per-subscriber buffer size.
+func (s *GRPCSink) QueueSize() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.queueSize <= 0 {
+		return DefaultGRPCQueueSize
+	}
+	return s.queueSize
+}
+
+func (s *GRPCSink) queueSizeLocked() int {
+	if s.queueSize <= 0 {
+		return DefaultGRPCQueueSize
+	}
+	return s.queueSize
+}
+
 func (s *GRPCSink) Emit(r stream.Record) error {
 	if err := s.lifecycle.checkOpen("grpc"); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var clients map[uint64]chan stream.Record
+	var clients map[uint64]*grpcSubscriber
 	switch r.Kind {
 	case stream.KindEvent:
 		clients = s.events
@@ -66,44 +164,62 @@ func (s *GRPCSink) Emit(r stream.Record) error {
 	default:
 		return nil
 	}
-	for _, ch := range clients {
+	for id, sub := range clients {
+		if sub.disconnect.Load() {
+			continue
+		}
 		select {
-		case ch <- r:
+		case sub.ch <- r:
 		default:
+			// Queue is full.
+			s.droppedTotal.Add(1)
+			sub.dropped.Add(1)
+			if s.policy == GRPCSlowClientDisconnect {
+				sub.disconnect.Store(true)
+				sub.disconnectErr = status.Error(codes.ResourceExhausted, "subscriber queue full")
+				close(sub.ch)
+				delete(clients, id)
+			}
 		}
 	}
 	return nil
 }
+
 func (*GRPCSink) Flush() error { return nil }
+
 func (s *GRPCSink) Close() error {
 	if !s.lifecycle.markClosed() {
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, set := range []map[uint64]chan stream.Record{s.events, s.ledgers} {
-		for id, ch := range set {
-			close(ch)
+	for _, set := range []map[uint64]*grpcSubscriber{s.events, s.ledgers} {
+		for id, sub := range set {
+			if !sub.disconnect.Load() {
+				close(sub.ch)
+			}
 			delete(set, id)
 		}
 	}
 	return nil
 }
-func (s *GRPCSink) subscribe(set map[uint64]chan stream.Record) (uint64, <-chan stream.Record) {
+
+func (s *GRPCSink) subscribe(set map[uint64]*grpcSubscriber) (uint64, <-chan stream.Record) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	id := s.next
 	s.next++
-	ch := make(chan stream.Record, 128)
-	set[id] = ch
+	qs := s.queueSizeLocked()
+	ch := make(chan stream.Record, qs)
+	set[id] = &grpcSubscriber{ch: ch}
 	return id, ch
 }
-func (s *GRPCSink) remove(set map[uint64]chan stream.Record, id uint64) {
+
+func (s *GRPCSink) remove(set map[uint64]*grpcSubscriber, id uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if ch := set[id]; ch != nil {
+	if sub := set[id]; sub != nil {
 		delete(set, id)
-		close(ch)
 	}
 }
 
@@ -147,8 +263,10 @@ func (s *GRPCSink) subscribeEventsWithReplay(afterID string, fromLedger uint32) 
 	}
 	id := s.next
 	s.next++
-	ch := make(chan stream.Record, 128)
-	s.events[id] = ch
+	qs := s.queueSizeLocked()
+	ch := make(chan stream.Record, qs)
+	sub := &grpcSubscriber{ch: ch}
+	s.events[id] = sub
 	replay := append([]stream.Record(nil), s.history[start:]...)
 	return id, ch, replay, nil
 }
@@ -242,6 +360,10 @@ func (s *GRPCSink) StreamEvents(req *prismpb.EventRequest, out prismpb.PrismStre
 	if err != nil {
 		return err
 	}
+	// Find the subscriber.
+	s.mu.Lock()
+	sub := s.events[id]
+	s.mu.Unlock()
 	defer s.remove(s.events, id)
 	send := func(r stream.Record) error {
 		matched, err := filter.match(r)
@@ -275,6 +397,10 @@ func (s *GRPCSink) StreamEvents(req *prismpb.EventRequest, out prismpb.PrismStre
 			return out.Context().Err()
 		case r, ok := <-ch:
 			if !ok {
+				// Check if disconnected due to slow client.
+				if sub != nil && sub.disconnect.Load() {
+					return status.Error(codes.ResourceExhausted, "subscriber queue full")
+				}
 				return nil
 			}
 			if err := send(r); err != nil {
@@ -282,11 +408,6 @@ func (s *GRPCSink) StreamEvents(req *prismpb.EventRequest, out prismpb.PrismStre
 			}
 		}
 	}
-}
-
-// Subscribe is the issue-named alias for StreamEvents.
-func (s *GRPCSink) Subscribe(req *prismpb.FilterRequest, out prismpb.EventStreamService_SubscribeServer) error {
-	return s.StreamEvents(req, out)
 }
 
 // subscribeLedgersWithReplay registers a ledger subscriber and returns the
@@ -313,8 +434,10 @@ func (s *GRPCSink) subscribeLedgersWithReplay(fromLedger uint32) (uint64, <-chan
 	}
 	id := s.next
 	s.next++
-	ch := make(chan stream.Record, 128)
-	s.ledgers[id] = ch
+	qs := s.queueSizeLocked()
+	ch := make(chan stream.Record, qs)
+	sub := &grpcSubscriber{ch: ch}
+	s.ledgers[id] = sub
 	return id, ch, append([]stream.Record(nil), s.ledgerHistory[start:]...), nil
 }
 
@@ -323,6 +446,9 @@ func (s *GRPCSink) StreamLedgers(req *prismpb.LedgerRequest, out prismpb.PrismSt
 	if err != nil {
 		return err
 	}
+	s.mu.Lock()
+	sub := s.ledgers[id]
+	s.mu.Unlock()
 	defer s.remove(s.ledgers, id)
 	sendLedger := func(r stream.Record) error {
 		b, e := MarshalRecord(r, false)
@@ -342,6 +468,9 @@ func (s *GRPCSink) StreamLedgers(req *prismpb.LedgerRequest, out prismpb.PrismSt
 			return out.Context().Err()
 		case r, ok := <-ch:
 			if !ok {
+				if sub != nil && sub.disconnect.Load() {
+					return status.Error(codes.ResourceExhausted, "subscriber queue full")
+				}
 				return nil
 			}
 			if e := sendLedger(r); e != nil {
@@ -349,6 +478,37 @@ func (s *GRPCSink) StreamLedgers(req *prismpb.LedgerRequest, out prismpb.PrismSt
 			}
 		}
 	}
+}
+
+// DroppedRecords returns the total number of records dropped across all
+// subscribers.
+func (s *GRPCSink) DroppedRecords() uint64 {
+	return s.droppedTotal.Load()
+}
+
+// Dropped returns the total number of records dropped. Alias for
+// DroppedRecords.
+func (s *GRPCSink) Dropped() uint64 {
+	return s.DroppedRecords()
+}
+
+// DropCount returns the total number of records dropped. Alias for
+// DroppedRecords.
+func (s *GRPCSink) DropCount() uint64 {
+	return s.DroppedRecords()
+}
+
+// SubscriberDropped returns the number of records dropped for the subscriber
+// with the given id. Returns 0 if the subscriber is not found.
+func (s *GRPCSink) SubscriberDropped(id uint64) uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, set := range []map[uint64]*grpcSubscriber{s.events, s.ledgers} {
+		if sub, ok := set[id]; ok {
+			return sub.dropped.Load()
+		}
+	}
+	return 0
 }
 
 var _ context.Context

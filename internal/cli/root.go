@@ -101,7 +101,17 @@ func client(g *globalFlags, stderr io.Writer) (rpc.Client, func(), error) {
 		return nil, nil, err
 	}
 
+	// Resolve regular URLs, and if --rpc-srv is set, expand it into the pool.
 	urls := rpc.ResolveURLs(g.rpcURLs)
+	if g.rpcSRVDomain != "" {
+		srvURLs, err := rpc.ResolveSRV(g.rpcSRVDomain, "https")
+		if err != nil {
+			closeWire()
+			return nil, nil, fmt.Errorf("resolving --rpc-srv %s: %w", g.rpcSRVDomain, err)
+		}
+		// Prepend SRV URLs before the regular ones, so they get included in the pool.
+		urls = append(srvURLs, urls...)
+	}
 	var transport http.RoundTripper
 	if wire != nil {
 		transport = wire
@@ -113,13 +123,16 @@ func client(g *globalFlags, stderr io.Writer) (rpc.Client, func(), error) {
 	}
 
 	var c rpc.Client
-	if transport == nil && (g.rpcMaxLag == 0 || g.rpcMaxLag == rpc.DefaultPoolMaxLag) {
+	var poolOpts []rpc.PoolOption
+	if g.rpcMaxLag > 0 {
+		poolOpts = append(poolOpts, rpc.WithPoolMaxLag(g.rpcMaxLag))
+	}
+	if g.rpcSRVDomain != "" {
+		poolOpts = append(poolOpts, rpc.WithPoolSRVRefresh(g.rpcSRVDomain, "https", g.rpcSRVRefresh, rpc.DefaultSRVResolver))
+	}
+	if transport == nil && len(poolOpts) == 0 {
 		c, err = newClient(urls, g.timeout)
 	} else {
-		var poolOpts []rpc.PoolOption
-		if g.rpcMaxLag > 0 {
-			poolOpts = append(poolOpts, rpc.WithPoolMaxLag(g.rpcMaxLag))
-		}
 		c, err = newClientWithTransport(urls, g.timeout, transport, poolOpts...)
 	}
 	if err != nil {
@@ -224,9 +237,12 @@ func isTerminalWriter(w io.Writer) bool {
 // globalFlags holds options shared by every subcommand.
 type globalFlags struct {
 	dryRun           bool
-	serveSSE         string
-	serveWS          string
-	serveGRPC        string
+	serveSSE          string
+	serveWS           string
+		serveGRPC          string
+	serveReflection    string
+	grpcSlowClient     string
+	grpcQueueSize      int
 	tlsCert          string
 	tlsKey           string
 	tlsAutoReload    bool
@@ -283,6 +299,9 @@ type globalFlags struct {
 	profilerFactory ProfilerFactory
 	// profiler is the running profiling server, if one was started.
 	profiler Profiler
+
+	rpcSRVDomain  string
+	rpcSRVRefresh time.Duration
 }
 
 // validateWireLog checks the debug wire-log options before a command opens a
@@ -412,6 +431,10 @@ redacted before anything is written.`,
 		"validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming")
 	root.PersistentFlags().StringArrayVar(&g.rpcURLs, "rpc-url", nil,
 		"Soroban RPC endpoint; repeat for a failover pool (default $"+rpc.URLEnvVar+", else "+rpc.DefaultURL+")")
+	root.PersistentFlags().StringVar(&g.rpcSRVDomain, "rpc-srv", "",
+		"DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool)")
+	root.PersistentFlags().DurationVar(&g.rpcSRVRefresh, "rpc-srv-refresh", 5*time.Minute,
+		"interval for re-resolving --rpc-srv DNS SRV records (default 5m)")
 	root.PersistentFlags().StringArrayVarP(&g.headers, "header", "H", nil,
 		`custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $`+rpc.HeadersEnvVar+`)`)
 	root.PersistentFlags().DurationVar(&g.timeout, "rpc-timeout", 30*time.Second,
@@ -447,6 +470,9 @@ redacted before anything is written.`,
 	root.PersistentFlags().StringVar(&g.serveWS, "ws", "", "alias for --serve-ws")
 	root.PersistentFlags().StringVar(&g.configFile, "config", "", "explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md")
 	root.PersistentFlags().StringVar(&g.serveGRPC, "serve-grpc", "", "serve gRPC PrismStream at this listen address")
+	root.PersistentFlags().StringVar(&g.serveReflection, "serve-reflection", "", "enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable)")
+	root.PersistentFlags().StringVar(&g.grpcSlowClient, "grpc-slow-client", "disconnect", "policy for slow gRPC client: drop or disconnect")
+	root.PersistentFlags().IntVar(&g.grpcQueueSize, "grpc-queue-size", 0, "per-subscriber buffer size (0 uses default)")
 	root.PersistentFlags().StringVar(&g.tlsCert, "tls-cert", "", "path to TLS certificate file (PEM)")
 	root.PersistentFlags().StringVar(&g.tlsKey, "tls-key", "", "path to TLS private key file (PEM)")
 	root.PersistentFlags().BoolVar(&g.tlsAutoReload, "tls-auto-reload", false, "dynamically reload TLS certificate on file change")

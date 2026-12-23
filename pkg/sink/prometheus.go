@@ -89,6 +89,10 @@ type Prometheus struct {
 
 	// rpcEndpoints holds the latest per-endpoint pool head, lag, and state.
 	rpcEndpoints []rpc.EndpointStatus
+
+	// grpcDroppedRecords is the number of records dropped by gRPC subscribers
+	// due to full queues.
+	grpcDroppedRecords uint64
 	// rpcEndpoint is the primary RPC endpoint reported on prism_rpc_info.
 	rpcEndpoint string
 	// health, when set, is aggregated into the same scrape so one
@@ -301,6 +305,14 @@ func (p *Prometheus) RecordAuthRejection() {
 	p.mu.Unlock()
 }
 
+// SetGRPCDroppedRecords records the number of records dropped by gRPC
+// subscribers due to full queues.
+func (p *Prometheus) SetGRPCDroppedRecords(n uint64) {
+	p.mu.Lock()
+	p.grpcDroppedRecords = n
+	p.mu.Unlock()
+}
+
 // PrometheusPath is where the metrics server is documented to serve the
 // exposition (docs/api/openapi.yaml). Handler answers on any path.
 const PrometheusPath = "/metrics"
@@ -424,6 +436,13 @@ func (p *Prometheus) gather() string {
 		fmt.Fprintf(&b, "# HELP %s Rejected unauthenticated subscriber requests.\n", name)
 		fmt.Fprintf(&b, "# TYPE %s counter\n", name)
 		fmt.Fprintf(&b, "%s %d\n", name, p.authRejections)
+	}
+
+	{
+		name := p.namespace + "_grpc_dropped_records_total"
+		fmt.Fprintf(&b, "# HELP %s Records dropped by gRPC subscribers due to full queues.\n", name)
+		fmt.Fprintf(&b, "# TYPE %s counter\n", name)
+		fmt.Fprintf(&b, "%s %d\n", name, p.grpcDroppedRecords)
 	}
 
 	latency := p.namespace + "_ledger_latency_seconds"
