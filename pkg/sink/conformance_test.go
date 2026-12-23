@@ -48,6 +48,7 @@ func TestSinkConformance(t *testing.T) {
 		"DLQ":                 dlqHarness,
 		"DryRun":              dryRunHarness,
 		"Elasticsearch":       elasticsearchHarness,
+		"Exec":                execHarness,
 		"Fanout":              fanoutHarness,
 		"FileRotator":         fileRotatorHarness,
 		"GRPC":                grpcHarness,

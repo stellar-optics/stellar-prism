@@ -1798,6 +1798,21 @@ The command exits 0 when the trail is intact and 1 when it was tampered with.
 `--print-public-key` prints the key the trail carries, so it can be pinned
 somewhere the trail cannot reach.
 
+#### External command (`--sink-exec`, `pkg/sink/exec.go`)
+
+Starts a program once and writes each record to its stdin as an NDJSON line.
+The program is executed directly, never through a shell, and every
+`--sink-exec-arg` is passed verbatim. The pipe is the only buffer, so a slow
+command slows the stream instead of growing memory, and
+`--sink-exec-timeout` bounds the wait. With `--sink-exec-ack` a record counts
+as delivered only once the command writes a line for it on stdout, which
+makes delivery at-least-once across crashes. A failed or stuck command is
+restarted with exponential backoff according to `--sink-exec-restart`, and
+the record it failed on is written again to the new process. By default the
+command gets a minimal environment, not prism's credentials. The full
+protocol and the security notes are in
+[docs/sinks/exec.md](sinks/exec.md).
+
 #### Configuration rules
 
 Secrets are read from the environment wherever possible, because command-line

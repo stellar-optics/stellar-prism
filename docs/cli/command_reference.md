@@ -449,6 +449,18 @@ prism aggregate [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -763,6 +775,18 @@ prism benchmark [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -1043,6 +1067,18 @@ prism contracts [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -1303,6 +1339,18 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -1493,6 +1541,18 @@ prism dlq replay <file|dir> [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -1813,6 +1873,18 @@ prism events [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -2086,6 +2158,18 @@ prism fee-stats [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -2507,6 +2591,18 @@ prism ledgers [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -2744,6 +2840,18 @@ prism operations [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -2914,6 +3022,18 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -3194,6 +3314,18 @@ prism serve [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -3434,6 +3566,18 @@ prism simulate [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -3685,6 +3829,18 @@ prism storage [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -3931,6 +4087,18 @@ prism trades [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -4188,6 +4356,18 @@ prism transactions [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -4544,6 +4724,18 @@ prism wasm [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
