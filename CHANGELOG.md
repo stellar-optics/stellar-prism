@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+### Added
+
+- CLI: `prism config show [command]` prints the effective configuration
+  as YAML with each value's source (`flag`, `env:PRISM_X`, `file:/path`,
+  `default`) and secrets redacted; `prism config validate [file]`
+  checks a config file offline, rejecting unknown keys with their line
+  number and invalid values through the same flag parsing a real
+  command uses (#475).
+- Metrics: one consolidated `/metrics` scrape now returns sink, health,
+  Go runtime (`go_goroutines`, heap/GC) and process
+  (`process_resident_memory_bytes`, `process_open_fds`) metrics, plus
+  `prism_build_info{version,commit,goversion}` and
+  `prism_rpc_info{endpoint,protocol_version}`. Existing metric names
+  are unchanged; a sample Grafana dashboard ships in
+  `docs/performance/grafana-dashboard.json` (#474).
+- CI: streaming benchmarks run on PRs touching `pkg/stream`
+  (`-count=10` on merge base and head, benchstat in the job summary),
+  failing when allocs/op grows by more than 2%; a weekly scheduled run
+  regenerates the recorded baseline in `docs/benchmarks.md` (#473).
+
+### Changed
+
+- Dependencies: `stellar-xdr-lens` bumped v0.2.0 → v0.3.0, the version
+  stellar-focus already uses, so both tools explain and decode the
+  same transaction identically (addresses render in strkey form;
+  previously-undecodable ledger entry changes now decode). Dependabot
+  groups `github.com/stellar-optics/*` so first-party bumps arrive as
+  one PR (#463).
+
 ### Breaking changes
 
 - `pkg/stream`: `NewTailer` now returns `(*Tailer, error)` and validates its
