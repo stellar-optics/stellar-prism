@@ -200,7 +200,7 @@ prism serve [flags]
       --stats-bar                                 deprecated alias for --status-bar (with --follow and a terminal stdout)
       --status-bar                                show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) (default true)
       --stream-id string                          name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters)
-      --syslog-address string                     send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514
+      --syslog-address string                     send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors)
       --syslog-app string                         syslog APP-NAME / SYSLOG_IDENTIFIER (default "prism")
       --syslog-facility string                    syslog facility (local0..local7, user, daemon, ...) (default "local0")
       --syslog-format string                      syslog message format: "rfc5424" or "journald" (default "rfc5424")

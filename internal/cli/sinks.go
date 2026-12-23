@@ -177,7 +177,7 @@ func (s *sinkFlags) register(cmd *cobra.Command) {
 		"gzip rotated --sink-file-rotate archives in the background")
 
 	flags.StringVar(&s.syslogAddress, "syslog-address", "",
-		"send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514")
+		"send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors)")
 	flags.StringVar(&s.syslogAddress, "sink-syslog", "",
 		"alias for --syslog-address")
 	flags.StringVar(&s.syslogFormat, "syslog-format", string(sink.SyslogRFC5424),
@@ -611,7 +611,10 @@ func (s *sinkFlags) addTo(base stream.Sink, decode bool, onAsyncError func(error
 	}
 
 	if s.syslogAddress != "" {
-		conn, dialErr := sink.DialSyslog(s.syslogAddress)
+		// The writer redials after a collector restart and bounds every write
+		// with a deadline (#540), so a dead or stalled collector cannot wedge
+		// the stream.
+		conn, dialErr := sink.DialSyslogWriter(s.syslogAddress, sink.SyslogDialOptions{})
 		if dialErr != nil {
 			return nil, dialErr
 		}

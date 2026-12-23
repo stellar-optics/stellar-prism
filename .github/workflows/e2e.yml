@@ -18,9 +18,12 @@ permissions:
 
 env:
   GO_VERSION: "1.26"
-  # The pinned tag is also the docker-compose default; the latest job below
-  # overrides it to detect upstream drift early.
-  PRISM_E2E_PINNED_IMAGE: stellar/quickstart:testing
+  # The pinned image is also the Makefile and docker-compose default; the
+  # latest job below overrides it to detect upstream drift early. Pinned by
+  # digest (#546): `testing` moves with every Quickstart release, so the tag
+  # alone let an upstream change fail the nightly run that is meant to be
+  # stable. Bump all three places together.
+  PRISM_E2E_PINNED_IMAGE: stellar/quickstart:testing@sha256:ba6e77efbf5fff3496a3498d27ac0008a0bba62b8d6de49c7d9a2b0cc7a669e5
 
 jobs:
   e2e:
@@ -62,7 +65,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           title="Nightly E2E failure (pinned Quickstart)"
-          body=$(printf 'The nightly E2E suite failed.\n\n- Run: %s\n- Image: %s\n- Artifact: e2e-pinned-logs\n' "$RUN_URL" "$PRISM_E2E_IMAGE")
+          body=$(printf 'The nightly E2E suite failed.\n\n- Run: %s\n- Image: %s\n- Artifact: e2e-pinned-logs\n' "$RUN_URL" "$PRISM_E2E_PINNED_IMAGE")
           existing=$(gh issue list --state open --search "$title in:title" --limit 1 --json number --jq '.[0].number // empty')
           if [ -n "$existing" ]; then
             gh issue comment "$existing" --body "$body"

@@ -113,7 +113,7 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
       --sink-zmq string                           deprecated alias for --sink-zmq-pub
       --sink-zmq-pub string                       bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc)
       --start-ledger uint32                       start ledger sequence (inclusive)
-      --syslog-address string                     send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514
+      --syslog-address string                     send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors)
       --syslog-app string                         syslog APP-NAME / SYSLOG_IDENTIFIER (default "prism")
       --syslog-facility string                    syslog facility (local0..local7, user, daemon, ...) (default "local0")
       --syslog-format string                      syslog message format: "rfc5424" or "journald" (default "rfc5424")
