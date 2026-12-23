@@ -200,6 +200,30 @@ A practical runbook:
    successful calls. Reduce `--rpc-timeout` if you need faster cutover, and
    remember it applies to every call.
 
+## DNS SRV endpoint discovery
+
+When `--rpc-srv <domain>` is set, `prism` resolves the domain's `_rpc._tcp`
+DNS SRV records on startup and periodically re-resolves them on the interval
+configured by `--rpc-srv-refresh` (default 5 minutes). The resolved endpoints
+are added to the RPC pool with their health state preserved. Endpoints removed
+from the SRV record set are drained (in-flight calls finish) rather than closed
+mid-request. The resolver is injectable via `WithPoolSRVRefresh` for testing.
+
+The `--rpc-srv` flag accepts plain domain names (e.g. `srv://rpc.example.org`
+or `srv+http://rpc.example.org` for plaintext test clusters). Resolved targets
+are ordered by priority and spread by weight per RFC 2782.
+
+A practical runbook for SRV:
+
+1. **Initial startup.** Resolves SRV records once; endpoints are added to the
+   pool with sticky routing and health tracking.
+2. **Node added to cluster.** The periodic refresh discovers the new endpoint
+   and adds it to the pool without interrupting a running stream.
+3. **Node removed from cluster.** The periodic refresh removes the endpoint
+   and drains it (finishes in-flight calls) rather than closing it mid-request.
+4. **Refresh interval configuration.** Adjust `--rpc-srv-refresh` (default 5m) to
+   balance discovery latency against RPC overhead.
+
 ---
 
 ## Unsupported strategies
