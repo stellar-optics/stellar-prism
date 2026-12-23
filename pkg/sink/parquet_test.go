@@ -461,3 +461,175 @@ func TestParquetEmptyFlushWritesNothing(t *testing.T) {
 		t.Errorf("an empty flush wrote %d files, want 0", len(files))
 	}
 }
+
+// legacySinkRow mirrors ParquetSink's five-column schema for reading it back.
+type legacySinkRow struct {
+	ID      string `parquet:"id"`
+	Kind    string `parquet:"kind"`
+	Ledger  uint32 `parquet:"ledger"`
+	Time    int64  `parquet:"time"`
+	Payload string `parquet:"payload"`
+}
+
+func legacyRecord(id string, at time.Time) stream.Record {
+	r := eventRecord()
+	r.ID = id
+	r.Time = at
+	return r
+}
+
+// readLegacyPartition reads every records-*.parquet part of one dt= partition.
+func readLegacyPartition(t *testing.T, dir string) []legacySinkRow {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "records-*.parquet"))
+	if err != nil {
+		t.Fatalf("glob: %v", err)
+	}
+	slices.Sort(files)
+	var out []legacySinkRow
+	for _, f := range files {
+		rows, err := parquet.ReadFile[legacySinkRow](f)
+		if err != nil {
+			t.Fatalf("reading %s: %v", f, err)
+		}
+		out = append(out, rows...)
+	}
+	return out
+}
+
+// Issue #538: a restarted ParquetSink must not truncate the day's output.
+func TestParquetSinkRestartKeepsEarlierRows(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	day := time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
+	partition := filepath.Join(dir, "dt=2026-11-23")
+
+	// A records.parquet from the pre-#538 layout must survive untouched.
+	if err := os.MkdirAll(partition, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(partition, "records.parquet")
+	if err := os.WriteFile(legacy, []byte("left by an earlier version"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	first, err := sink.NewParquetSink(dir)
+	if err != nil {
+		t.Fatalf("NewParquetSink() error = %v", err)
+	}
+	for _, id := range []string{"a", "b"} {
+		if err := first.Emit(legacyRecord(id, day)); err != nil {
+			t.Fatalf("Emit(%s) error = %v", id, err)
+		}
+	}
+	if err := first.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+
+	second, err := sink.NewParquetSink(dir)
+	if err != nil {
+		t.Fatalf("NewParquetSink() error = %v", err)
+	}
+	if err := second.Emit(legacyRecord("c", day.Add(time.Hour))); err != nil {
+		t.Fatalf("Emit(c) error = %v", err)
+	}
+	if err := second.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+
+	rows := readLegacyPartition(t, partition)
+	ids := make([]string, len(rows))
+	for i, r := range rows {
+		ids[i] = r.ID
+	}
+	if want := []string{"a", "b", "c"}; !slices.Equal(ids, want) {
+		t.Fatalf("rows after restart = %v, want %v", ids, want)
+	}
+	if got, err := os.ReadFile(legacy); err != nil || string(got) != "left by an earlier version" {
+		t.Fatalf("legacy records.parquet changed: %q, %v", got, err)
+	}
+}
+
+// Issue #538: rows are readable after Flush, without waiting for Close.
+func TestParquetSinkFlushWritesReadablePart(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	ps, err := sink.NewParquetSink(dir)
+	if err != nil {
+		t.Fatalf("NewParquetSink() error = %v", err)
+	}
+	defer ps.Close()
+
+	rec := legacyRecord("only", time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC))
+	if err := ps.Emit(rec); err != nil {
+		t.Fatalf("Emit() error = %v", err)
+	}
+	if err := ps.Flush(); err != nil {
+		t.Fatalf("Flush() error = %v", err)
+	}
+
+	rows := readLegacyPartition(t, filepath.Join(dir, "dt=2026-11-23"))
+	if len(rows) != 1 {
+		t.Fatalf("read %d rows before Close, want 1", len(rows))
+	}
+	got := rows[0]
+	if got.ID != "only" || got.Kind != string(stream.KindEvent) || got.Ledger != rec.Sequence || got.Time != rec.Time.UnixMilli() || got.Payload == "" {
+		t.Errorf("row = %+v, want the record's id, kind, ledger, time and a payload", got)
+	}
+	if leftovers, _ := filepath.Glob(filepath.Join(dir, "dt=2026-11-23", "*.tmp")); len(leftovers) != 0 {
+		t.Errorf("temporary files left behind: %v", leftovers)
+	}
+
+	// An empty flush adds no part.
+	if err := ps.Flush(); err != nil {
+		t.Fatalf("second Flush() error = %v", err)
+	}
+	if parts, _ := filepath.Glob(filepath.Join(dir, "dt=2026-11-23", "records-*.parquet")); len(parts) != 1 {
+		t.Errorf("parts after an empty flush = %d, want 1", len(parts))
+	}
+}
+
+func TestParquetSinkSplitsByUTCDay(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	ps, err := sink.NewParquetSink(dir)
+	if err != nil {
+		t.Fatalf("NewParquetSink() error = %v", err)
+	}
+	if err := ps.Emit(legacyRecord("day1", time.Date(2026, 11, 23, 23, 59, 0, 0, time.UTC))); err != nil {
+		t.Fatal(err)
+	}
+	if err := ps.Emit(legacyRecord("day2", time.Date(2026, 11, 24, 0, 1, 0, 0, time.UTC))); err != nil {
+		t.Fatal(err)
+	}
+	if err := ps.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for day, want := range map[string]string{"dt=2026-11-23": "day1", "dt=2026-11-24": "day2"} {
+		rows := readLegacyPartition(t, filepath.Join(dir, day))
+		if len(rows) != 1 || rows[0].ID != want {
+			t.Errorf("%s rows = %+v, want one row %q", day, rows, want)
+		}
+	}
+}
+
+func TestParquetSinkCloseIsIdempotentAndRefusesEmit(t *testing.T) {
+	t.Parallel()
+
+	ps, err := sink.NewParquetSink(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewParquetSink() error = %v", err)
+	}
+	if err := ps.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+	if err := ps.Close(); err != nil {
+		t.Fatalf("second Close() error = %v", err)
+	}
+	if err := ps.Emit(eventRecord()); !errors.Is(err, sink.ErrParquetClosed) {
+		t.Fatalf("Emit after Close error = %v, want ErrParquetClosed", err)
+	}
+}

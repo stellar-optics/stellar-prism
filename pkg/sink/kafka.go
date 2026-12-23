@@ -100,6 +100,7 @@ type Kafka struct {
 	decode         bool
 	disableHeaders bool
 	timeout        time.Duration
+	lifecycle      closeOnce
 }
 
 // Kafka never buffers, so it satisfies both sink interfaces.
@@ -142,6 +143,9 @@ func (k *Kafka) Emit(r stream.Record) error {
 // EmitBatch implements stream.BatchSink, publishing the whole batch in one
 // producer call so a batched tail costs one round trip per flush.
 func (k *Kafka) EmitBatch(records []stream.Record) error {
+	if err := k.lifecycle.checkOpen("kafka"); err != nil {
+		return err
+	}
 	if len(records) == 0 {
 		return nil
 	}
@@ -181,6 +185,9 @@ func (k *Kafka) Flush() error { return nil }
 // Close releases the producer. It is called once when the stream ends,
 // including on cancellation, so no connection outlives the process.
 func (k *Kafka) Close() error {
+	if !k.lifecycle.markClosed() {
+		return nil
+	}
 	if err := k.producer.Close(); err != nil {
 		return fmt.Errorf("kafka: closing producer: %w", err)
 	}

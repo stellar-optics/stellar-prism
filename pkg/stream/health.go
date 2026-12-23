@@ -386,12 +386,23 @@ func (s *HealthServer) Close() error {
 	return errors.Join(shutdownErr, serveErr)
 }
 
+// Health server paths. docs/api/openapi.yaml describes them, and a test
+// keeps it in step with HealthPaths.
+const (
+	HealthzPath       = "/healthz"
+	ReadyzPath        = "/readyz"
+	HealthMetricsPath = "/metrics"
+)
+
+// HealthPaths lists every path the health server serves.
+func HealthPaths() []string { return []string{HealthzPath, ReadyzPath, HealthMetricsPath} }
+
 // Handler returns the handler serving the probe endpoints.
 func (s *HealthServer) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/healthz", s.handleHealthz)
-	mux.HandleFunc("/readyz", s.handleReadyz)
-	mux.HandleFunc("/metrics", s.handleMetrics)
+	mux.HandleFunc(HealthzPath, s.handleHealthz)
+	mux.HandleFunc(ReadyzPath, s.handleReadyz)
+	mux.HandleFunc(HealthMetricsPath, s.handleMetrics)
 	return mux
 }
 
@@ -446,41 +457,45 @@ func (s *HealthServer) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	if !allowRead(w, r) {
 		return
 	}
-	snapshot := s.monitor.Snapshot()
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
+	if _, err := w.Write([]byte(s.monitor.MetricsText(s.namespace))); err != nil {
+		return
+	}
+}
 
+// MetricsText renders the health state in the Prometheus exposition
+// format under namespace. It is the single implementation behind both
+// the health server's /metrics endpoint and the consolidated metrics
+// handler in pkg/sink, so the two scrapes cannot drift apart.
+func (m *HealthMonitor) MetricsText(namespace string) string {
+	return m.metricsText(namespace, true)
+}
+
+// MetricsTextWithoutRPCInfo is MetricsText without the rpc_info family,
+// for aggregators that emit their own (the consolidated handler adds an
+// endpoint label the health monitor does not know).
+func (m *HealthMonitor) MetricsTextWithoutRPCInfo(namespace string) string {
+	return m.metricsText(namespace, false)
+}
+
+func (m *HealthMonitor) metricsText(namespace string, includeRPCInfo bool) string {
+	snapshot := m.Snapshot()
 	var b strings.Builder
-	namespace := s.namespace
-	fmt.Fprintf(&b, "# HELP %s_health_alive Whether the stream is alive and making progress.\n", namespace)
-	fmt.Fprintf(&b, "# TYPE %s_health_alive gauge\n", namespace)
-	fmt.Fprintf(&b, "%s_health_alive %d\n", namespace, boolValue(snapshot.Alive))
+	gauge := func(name, help string, value uint64) {
+		fmt.Fprintf(&b, "# HELP %s_%s %s\n", namespace, name, help)
+		fmt.Fprintf(&b, "# TYPE %s_%s gauge\n", namespace, name)
+		fmt.Fprintf(&b, "%s_%s %d\n", namespace, name, value)
+	}
+	gauge("health_alive", "Whether the stream is alive and making progress.", uint64(boolValue(snapshot.Alive)))
+	gauge("health_ready", "Whether the stream is fit to serve.", uint64(boolValue(snapshot.Ready)))
+	gauge("health_up", "Whether the RPC endpoint is answering.", uint64(boolValue(snapshot.RPCReachable)))
+	gauge("health_active", "Whether this instance is the one that is streaming.", uint64(boolValue(snapshot.Active)))
+	gauge("stream_lag", "Ledgers the stream is behind the server.", uint64(snapshot.Lag))
+	gauge("stream_current_ledger", "Newest ledger the stream has emitted.", uint64(snapshot.CurrentLedger))
+	gauge("stream_latest_ledger", "Newest ledger the server has.", uint64(snapshot.LatestLedger))
 
-	fmt.Fprintf(&b, "# HELP %s_health_ready Whether the stream is fit to serve.\n", namespace)
-	fmt.Fprintf(&b, "# TYPE %s_health_ready gauge\n", namespace)
-	fmt.Fprintf(&b, "%s_health_ready %d\n", namespace, boolValue(snapshot.Ready))
-
-	fmt.Fprintf(&b, "# HELP %s_health_up Whether the RPC endpoint is answering.\n", namespace)
-	fmt.Fprintf(&b, "# TYPE %s_health_up gauge\n", namespace)
-	fmt.Fprintf(&b, "%s_health_up %d\n", namespace, boolValue(snapshot.RPCReachable))
-
-	fmt.Fprintf(&b, "# HELP %s_health_active Whether this instance is the one that is streaming.\n", namespace)
-	fmt.Fprintf(&b, "# TYPE %s_health_active gauge\n", namespace)
-	fmt.Fprintf(&b, "%s_health_active %d\n", namespace, boolValue(snapshot.Active))
-
-	fmt.Fprintf(&b, "# HELP %s_stream_lag Ledgers the stream is behind the server.\n", namespace)
-	fmt.Fprintf(&b, "# TYPE %s_stream_lag gauge\n", namespace)
-	fmt.Fprintf(&b, "%s_stream_lag %d\n", namespace, snapshot.Lag)
-
-	fmt.Fprintf(&b, "# HELP %s_stream_current_ledger Newest ledger the stream has emitted.\n", namespace)
-	fmt.Fprintf(&b, "# TYPE %s_stream_current_ledger gauge\n", namespace)
-	fmt.Fprintf(&b, "%s_stream_current_ledger %d\n", namespace, snapshot.CurrentLedger)
-
-	fmt.Fprintf(&b, "# HELP %s_stream_latest_ledger Newest ledger the server has.\n", namespace)
-	fmt.Fprintf(&b, "# TYPE %s_stream_latest_ledger gauge\n", namespace)
-	fmt.Fprintf(&b, "%s_stream_latest_ledger %d\n", namespace, snapshot.LatestLedger)
-
-	if snapshot.RPCInfo.RPCVersion != "" || snapshot.RPCInfo.CaptiveCoreVersion != "" || snapshot.RPCInfo.ProtocolVersion > 0 {
+	if includeRPCInfo && (snapshot.RPCInfo.RPCVersion != "" || snapshot.RPCInfo.CaptiveCoreVersion != "" || snapshot.RPCInfo.ProtocolVersion > 0) {
 		fmt.Fprintf(&b, "# HELP %s_rpc_info RPC server version, captive-core version and protocol version.\n", namespace)
 		fmt.Fprintf(&b, "# TYPE %s_rpc_info gauge\n", namespace)
 		fmt.Fprintf(&b, "%s_rpc_info{rpc_version=%s,captive_core_version=%s,protocol_version=%s} 1\n",
@@ -490,10 +505,7 @@ func (s *HealthServer) handleMetrics(w http.ResponseWriter, r *http.Request) {
 			promLabelQuote(strconv.FormatUint(uint64(snapshot.RPCInfo.ProtocolVersion), 10)),
 		)
 	}
-
-	if _, err := w.Write([]byte(b.String())); err != nil {
-		return
-	}
+	return b.String()
 }
 
 // allowRead rejects anything but a read, and reports whether the handler

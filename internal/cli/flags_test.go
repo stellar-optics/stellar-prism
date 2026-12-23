@@ -148,6 +148,8 @@ func TestStateFlagsValidation(t *testing.T) {
 		{[]string{"events", "--state-file", filepath.Join(dir, "s.json"), "--stream-id", "has space"}, "invalid --stream-id"},
 		{[]string{"events", "--state-file", filepath.Join(dir, "s.json"), "--prune-after", "soon"}, "invalid --prune-after"},
 		{[]string{"events", "--ha-standby-poll", "-1s"}, "--ha-standby-poll must not be negative"},
+		{[]string{"events", "--checkpoint", "ledgers"}, `--checkpoint must be "page", "ledger" or "record", not "ledgers"`},
+		{[]string{"events", "--checkpoint", "ledger", "--checkpoint-batch", "-1s"}, "--checkpoint-batch must not be negative"},
 	}
 	for _, tc := range cases {
 		_, _, err := run(t, tc.args...)

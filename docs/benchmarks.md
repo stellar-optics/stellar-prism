@@ -8,6 +8,7 @@ For how to act on the numbers (pooling, pprof, `GOGC`/`GOMEMLIMIT`), see
 
 Sources: [`pkg/stream/bench_test.go`](../pkg/stream/bench_test.go),
 [`pkg/stream/record_bench_test.go`](../pkg/stream/record_bench_test.go).
+Checkpoint costs are in [Checkpoint modes](#checkpoint-modes).
 
 ---
 
@@ -107,6 +108,60 @@ left per event is the record's `*Event` payload, which stays owned by sinks.
 
 ---
 
+## Checkpoint modes
+
+`BenchmarkCheckpointModes` runs the tailer against a real `StateFile` in a
+temporary directory, so every checkpoint pays for a file sync and a
+directory sync (two fsyncs). The corpora: **dense** has 1,000 events at 10 per
+ledger; **sparse** has 500 events at one per ledger, so `ledger` mode meets a
+boundary at every record; **slow** is 500 dense events delivered to a sink
+that takes 2 ms per record. Slow delivery is the case `ledger` mode is for:
+a page takes long enough to deliver that a crash inside it is worth bounding.
+
+```sh
+go test -run '^$' -bench 'CheckpointModes' -benchtime=3x ./pkg/stream
+```
+
+**Environment:** Apple M4, macOS (APFS, where an fsync is about 4.6 ms),
+`go1.26.0 darwin/arm64`, `-benchtime=3x`.
+
+| Corpus | Mode | fsyncs/op | events/s | Replay bound after a crash |
+|---|---|---:|---:|---|
+| dense | `page` | 12 | 17,500 | the page so far |
+| dense | `ledger` | 200 | 1,085 | the ledger in progress |
+| dense | `ledger`, 250ms batch (CLI default) | 12 | 18,100 | ledger in progress + 250ms of ledgers |
+| dense | `record` | 2,010 | 100 | nothing flushed |
+| sparse | `page` | 8 | 14,200 | the page so far |
+| sparse | `ledger` | 1,000 | 108 | the ledger in progress |
+| sparse | `ledger`, 250ms batch | 8 | 13,500 | ledger in progress + 250ms of ledgers |
+| sparse | `record` | 1,006 | 106 | nothing flushed |
+| slow | `page` | 8 | 425 | the page so far (about 400 ms of delivery) |
+| slow | `ledger`, 250ms batch | 12 | 418 | ledger in progress + 250ms of ledgers |
+
+Reading the numbers:
+
+- With the default 250 ms window, `ledger` mode costs **1.7%** of
+  throughput over `page` on the slow sink: four more fsyncs per 500 records.
+  On a fast backfill it costs nothing measurable, because the whole run
+  fits inside the window and only page boundaries commit.
+- The window bounds the overhead whatever the event density. At most one
+  extra checkpoint (two fsyncs) per window, so with an fsync latency *F*
+  the worst case is 2*F*/250 ms. That is about 3.7% of wall time on this
+  disk, and less where fsync is cheaper.
+- Without the window (`--checkpoint-batch 0`) every ledger is committed, and
+  on a disk with a slow fsync that is as expensive as `record` mode once
+  events are sparse. Use it only when replaying even one batch window is
+  unacceptable.
+- A stream following the network closes a ledger about every five seconds.
+  There `ledger` mode commits each ledger individually for about two fsyncs
+  per ledger, whatever the window.
+
+`TestCheckpointModesBoundTheReplayAfterACrash` checks the replay column by
+killing a real process with `os.Exit` inside the sink and restarting from the
+state file it left behind.
+
+---
+
 ## Comparing a change
 
 Use [`benchstat`](https://pkg.go.dev/golang.org/x/perf/cmd/benchstat) with
@@ -136,3 +191,30 @@ go tool pprof -top -sample_index=alloc_space mem.out
 
 For profiling a live node, see
 [Live profiling with pprof](performance/tuning_and_profiling.md#2-live-profiling-with-pprof).
+
+## Continuous tracking
+
+Pull requests touching `pkg/stream` run the full suite with
+`-count=10` on the merge base and the PR head, back to back on the
+same runner (`.github/workflows/bench.yml`). The job summary carries a
+`benchstat` comparison; the gate is **allocs/op**, which is
+deterministic on shared runners — a benchmark whose allocations grow
+by more than 2% fails the job. `ns/op` is reported for information
+only. To reproduce locally:
+
+```sh
+make bench-ci > head.txt        # on your branch
+git stash && make bench-ci > base.txt && git stash pop
+make bench-compare BASE=base.txt HEAD=head.txt
+```
+
+A scheduled weekly run on `main` regenerates the recorded baseline
+below and opens a PR when it moves, so the numbers here keep their
+provenance.
+
+<!-- bench-baseline:begin -->
+
+_No scheduled run has landed yet; the first weekly run on `main`
+populates this table._
+
+<!-- bench-baseline:end -->

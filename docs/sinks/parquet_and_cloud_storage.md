@@ -125,10 +125,13 @@ Rows are ordered by `id` inside each part file. Empty strings are stored as
 > use `--output-file`. If you write your own Go caller, `ParquetConfig` has no
 > schema hook; the mapping lives in `parquetRow`.
 
-The unused `ParquetSink` type in the same Go file writes a five-column
-`id / kind / ledger / time / payload` row under `dt=YYYY-MM-DD/records.parquet`,
-but it is exercised only by tests and is **not** reachable from the CLI. Do not
-base operational plans on that layout.
+The deprecated `ParquetSink` type in the same Go file writes a five-column
+`id / kind / ledger / time / payload` row as part files under
+`dt=YYYY-MM-DD/records-NNNNNN.parquet`. Since #538 it never truncates existing
+output: each flush becomes a new, complete part written through a temporary
+file and a rename. It is **not** reachable from the CLI and will be removed in
+a future minor release; use `NewParquet`, and do not base operational plans on
+that layout.
 
 ---
 

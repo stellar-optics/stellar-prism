@@ -8,7 +8,9 @@ Keep the title in Conventional Commits form, e.g.
 
 ## Linked issue
 
-<!-- "Closes #123" / "Fixes #123". If there is no issue, say why one was not
+<!-- "Closes #123" / "Fixes #123" only when this PR implements the issue in
+     full: merging closes it as completed. For partial work use "Refs #123"
+     and say what remains. If there is no issue, say why one was not
      needed — a typo fix does not need one; a new command does. -->
 
 Closes #

@@ -4,6 +4,13 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      # First-party stellar-optics modules (stellar-xdr-lens today) bump
+      # together in one PR, so prism and stellar-focus move in step
+      # instead of drifting a lens release apart.
+      stellar-optics:
+        patterns:
+          - "github.com/stellar-optics/*"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

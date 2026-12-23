@@ -94,11 +94,24 @@ in one place.
   Tracking: [open alerting issues](https://github.com/stellar-optics/stellar-prism/issues?q=is%3Aissue+is%3Aopen+alerting).
 - **Exactly-once for SQL sinks.** A transaction spanning the sink write and the
   cursor store is still missing, so a crash between the two can replay one
-  record.
+  record. `pkg/stream` defines a `TransactionalSink` interface for it, but no
+  sink implements it yet (#434 was closed without that part; see #539).
   Tracking: [open exactly-once issues](https://github.com/stellar-optics/stellar-prism/issues?q=is%3Aissue+is%3Aopen+exactly-once).
-- **Durable cursor granularity.** The journal records position per page, not
-  per ledger, and the state file partitions streams by key rather than
-  deduplicating identical filter sets.
+- **No alert cooldown, grouping or rate limit.** The rule engine sends one
+  alert per matching record per rule, so a busy contract can flood a
+  Telegram or PagerDuty destination. #443 was closed as completed without this
+  (see #539).
+- **No cursor sharding across workers.** Several processes can share a locked
+  state file, but there is no model for splitting a contract set between
+  workers; #48 was closed as completed without one (see #539).
+- **No client-side RPC rate limiter.** HTTP 429 is retried with backoff, but
+  there is no token bucket and `Retry-After` is not read; `--max-rate`
+  throttles emitted records, not RPC calls. #57 was closed as completed
+  without this (see #539).
+- **Shared state files deduplicate by key, not by filter.** Positions can be
+  committed per ledger (`--checkpoint ledger`), and several processes can
+  share one locked state file, but the file partitions streams by stream ID
+  rather than recognising two IDs with identical filter sets as one stream.
   Tracking: [open cursor issues](https://github.com/stellar-optics/stellar-prism/issues?q=is%3Aissue+is%3Aopen+cursor+state-file).
 
 ## Near term

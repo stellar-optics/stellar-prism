@@ -13,6 +13,7 @@ For what each flag *does*, see the [command reference](command_reference.md).
 - [Annotated example](#annotated-example)
 - [Environment variables](#environment-variables)
 - [Key and variable index](#key-and-variable-index)
+- [Inspecting and validating](#inspecting-and-validating-prism-config)
 - [Validation and troubleshooting](#validation-and-troubleshooting)
 - [Security notes](#security-notes)
 
@@ -415,6 +416,8 @@ Accepted by `events`, `serve`, `transactions`, `ledgers`, `operations`,
 | `pg-dsn-file` | `PRISM_PG_DSN_FILE` | all streaming commands |
 | `poll` | `PRISM_POLL` | all streaming commands |
 | `prune-after` | `PRISM_PRUNE_AFTER` | all streaming commands |
+| `checkpoint` | `PRISM_CHECKPOINT` | all streaming commands |
+| `checkpoint-batch` | `PRISM_CHECKPOINT_BATCH` | all streaming commands |
 | `checkpoint-interval` | `PRISM_CHECKPOINT_INTERVAL` | all streaming commands |
 | `prune-interval` | `PRISM_PRUNE_INTERVAL` | all streaming commands |
 | `prune-keep` | `PRISM_PRUNE_KEEP` | all streaming commands |
@@ -538,6 +541,34 @@ Put these in the matching command section.
 | `watchlist` | `PRISM_WATCHLIST` | `events`, `serve` |
 | `window` | `PRISM_WINDOW` | `aggregate`, `events`, `serve` |
 
+## Inspecting and validating: `prism config`
+
+Two offline subcommands answer "what configuration did prism actually
+end up with?" without contacting any network service:
+
+```sh
+# Effective configuration for a command, as YAML, each value annotated
+# with its source: flag, env:PRISM_X, file:/path or default.
+# Secret values are redacted.
+prism config show events
+
+# Flags after -- are parsed as the target command's own, so their
+# effect on precedence can be inspected without streaming.
+prism config show events -- --page-size 500
+
+# Validate a file (or the --config / discovered files): unknown keys
+# are rejected with their line number, values through the same flag
+# parsing a real command uses. Exits non-zero on any problem.
+prism config validate .prism.yaml
+prism --config deploy.yaml config validate
+```
+
+`config show` prints the command, the config files that were read (in
+merge order), then every flag's effective value and source, following
+the [precedence](#precedence) above. Both subcommands reuse the same
+resolution code path as a real invocation, so what they report is what
+a stream would use.
+
 ## Validation and troubleshooting
 
 - **Bad values fail fast and name their source.** For example:
@@ -552,9 +583,11 @@ Put these in the matching command section.
   is an error.
 - **A list given for a single-value flag is rejected** (`--page-size takes a
   single value, got 2`), and so is a mapping where a value was expected.
-- **Unknown keys are ignored.** A misspelt key (`pagesize:`) has no effect,
-  so if a setting does not seem to apply, compare its spelling with the flag
-  in `prism <command> --help`.
+- **Unknown keys are ignored at run time.** A misspelt key (`pagesize:`) has
+  no effect, so if a setting does not seem to apply, compare its spelling
+  with the flag in `prism <command> --help` — or run
+  `prism config validate`, which rejects unknown keys with their line
+  number.
 - **Something set that you did not expect?** Check, in order, the command
   line, `env | grep '^PRISM_'`, `./.prism.yaml`, and the per-user file.
   Running with `--config /dev/null` (`--config NUL` on Windows) isolates the

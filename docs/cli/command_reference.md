@@ -320,7 +320,8 @@ prism aggregate [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -437,29 +438,8 @@ prism aggregate [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
-| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
-| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
-| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
-| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
-| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
-| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
-| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
-| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
-| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
-| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
-| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
-| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
-| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
-| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
-| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
-| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
-| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
-| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
-| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -469,6 +449,20 @@ prism aggregate [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -512,7 +506,7 @@ prism aggregate [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -531,8 +525,8 @@ prism aggregate [flags]
 | `--topic` | stringArray | — | topic filter as comma-separated base64 ScVals, with "*" and "**" wildcards; repeatable, up to 5 |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
 | `--type` | stringSlice | — | event type to include: contract, system or diagnostic (default: all) |
-| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
-| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
+| `--until-ledger` | uint32 | — | stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound) |
+| `--until-time` | string | — | stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until) |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -783,29 +777,8 @@ prism benchmark [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
-| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
-| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
-| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
-| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
-| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
-| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
-| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
-| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
-| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
-| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
-| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
-| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
-| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
-| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
-| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
-| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
-| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
-| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
-| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -815,6 +788,20 @@ prism benchmark [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -843,7 +830,7 @@ prism benchmark [flags]
 | `--source` | string | `synthetic` | load source: "synthetic" or "replay:DIR" to replay captured fixture records |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -949,6 +936,143 @@ prism completion [bash|zsh|fish|powershell]
   prism completion powershell | Out-String | Invoke-Expression
 ```
 
+### prism config
+
+Show or validate the resolved prism configuration
+
+```text
+prism config [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+
+#### prism config show
+
+Print the configuration a command would run with, as YAML.
+
+Every value is annotated with where it came from: flag, env:PRISM_X,
+file:/path or default, following the usual precedence (CLI flag >
+PRISM_* environment > config file > default). Secret values are
+redacted. Flags after -- are parsed as the target command's own flags,
+so their effect on precedence can be inspected without streaming:
+
+  prism config show events -- --page-size 500
+
+```text
+prism config show [command] [-- <flags>] [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+
+#### prism config validate
+
+Load and validate a config file without contacting any network service.
+
+With no argument the file given by --config is validated, or the
+discovered files (<user config dir>/prism/config.yaml merged with
+./.prism.yaml) when --config is not set. Unknown keys are reported
+with their line number; values are checked through the same flag
+parsing a real command would use. Exits non-zero on any problem.
+
+```text
+prism config validate [file] [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+
 ### prism contracts
 
 Watch contract storage changes, restoration and deployment activity, including TTL live-until ledgers and low-TTL warnings. TTL entries expose their ledger key hash, since RPC does not associate them with contract IDs in transaction metadata. TTL warnings use 1000 remaining ledgers by default; change this with --ttl-warning-ledgers or the persistent and temporary overrides (durations such as 7d use 5 seconds per ledger).
@@ -978,7 +1102,8 @@ prism contracts [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -1094,29 +1219,8 @@ prism contracts [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
-| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
-| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
-| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
-| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
-| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
-| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
-| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
-| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
-| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
-| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
-| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
-| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
-| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
-| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
-| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
-| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
-| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
-| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
-| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -1126,6 +1230,20 @@ prism contracts [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -1169,7 +1287,7 @@ prism contracts [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -1191,8 +1309,8 @@ prism contracts [flags]
 | `--ttl-warning-persistent-ledgers` | string | — | remaining TTL threshold for persistent entries; overrides --ttl-warning-ledgers (0 disables) |
 | `--ttl-warning-temporary` | string | — | alias for --ttl-warning-temporary-ledgers |
 | `--ttl-warning-temporary-ledgers` | string | — | remaining TTL threshold for temporary entries; overrides --ttl-warning-ledgers (0 disables) |
-| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
-| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
+| `--until-ledger` | uint32 | — | stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound) |
+| `--until-time` | string | — | stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until) |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--watch` | stringSlice | — | contract ID to watch; repeatable |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
@@ -1267,7 +1385,8 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -1385,29 +1504,8 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
-| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
-| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
-| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
-| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
-| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
-| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
-| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
-| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
-| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
-| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
-| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
-| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
-| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
-| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
-| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
-| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
-| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
-| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
-| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -1417,6 +1515,20 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -1460,7 +1572,7 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -1477,8 +1589,8 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
 | `--tls-key` | string | — | path to TLS private key file (PEM) |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
-| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
-| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
+| `--until-ledger` | uint32 | — | stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound) |
+| `--until-time` | string | — | stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until) |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -1607,29 +1719,8 @@ prism dlq replay <file|dir> [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
-| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
-| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
-| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
-| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
-| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
-| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
-| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
-| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
-| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
-| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
-| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
-| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
-| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
-| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
-| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
-| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
-| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
-| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
-| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -1639,6 +1730,20 @@ prism dlq replay <file|dir> [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -1667,7 +1772,7 @@ prism dlq replay <file|dir> [flags]
 | `--sse` | string | — | alias for --serve-sse |
 | `--stage` | string | — | only entries with this stage ("validation", "delivery", "flush") |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -1788,6 +1893,14 @@ Events are retained by RPC for roughly 24 hours, so --from cannot reach
 further back than that. If the stream ever falls behind that window, prism
 reports the missed ledger range and exits 2 rather than skipping silently.
 
+Bound a run with --until-ledger (alias --to-ledger) or --until-time (alias
+--until, RFC3339). Both bounds are inclusive: events in the bound ledger, or
+in a ledger that closed exactly at the bound time, are emitted, and the first
+event past the bound ends the run. Prism exits 0 once the range is exhausted.
+Without --follow, if the network has not reached the bound yet, it prints how
+far it got and exits 2, so a script can tell a finished range from one to
+retry later; with --follow it waits for the bound instead.
+
 With --pg-dsn the position is committed to PostgreSQL after every record, so
 an interrupted run resumes where it stopped instead of starting over.
 
@@ -1823,7 +1936,8 @@ prism events [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -1847,6 +1961,7 @@ prism events [flags]
 | `--contracts-file` | string | — | alias for --watchlist |
 | `--csv-fields` | string | — | comma-separated CSV/TSV columns: timestamp,ledger,tx_hash,contract_id,topics,value |
 | `--decode-spec` | bool | — | resolve each contract's ABI through RPC and render events with their declared field names (falls back to the wire shape when no spec is published) |
+| `--dedup-persist` | int | `256` | save this many of the most recent --dedup-window fingerprints with each --state-file checkpoint, so a restart or failover does not re-emit them (0 disables) |
 | `--dedup-window` | int | `10000` | drop re-polled duplicate events, remembering this many recent fingerprints (default 10000; 0 disables) |
 | `--dlq-dir` | string | — | write each malformed or undeliverable record to its own <timestamp>_<id>.json file in this directory, retrying transient failures with exponential backoff |
 | `--dlq-file` | string | — | append malformed or undeliverable records to this file as NDJSON instead of stopping the stream |
@@ -1949,29 +2064,8 @@ prism events [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
-| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
-| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
-| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
-| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
-| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
-| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
-| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
-| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
-| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
-| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
-| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
-| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
-| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
-| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
-| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
-| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
-| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
-| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
-| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -1981,6 +2075,20 @@ prism events [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -2025,7 +2133,7 @@ prism events [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -2046,8 +2154,8 @@ prism events [flags]
 | `--topic-regex` | stringArray | — | client-side topic rule as segment-index:regexp; repeatable and all rules must match |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
 | `--type` | stringSlice | — | event type to include: contract, system or diagnostic (default: all) |
-| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
-| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
+| `--until-ledger` | uint32 | — | stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound) |
+| `--until-time` | string | — | stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until) |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--watchlist` | string | — | read contract IDs from this file (one per line, # comments allowed) and hot-reload it while streaming; lifts the 5-contract limit |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
@@ -2076,6 +2184,9 @@ prism events [flags]
 
   # NDJSON into jq
   prism events --contract CBGSB... --follow --json | jq -r '.contract'
+
+  # Backfill a closed range: ledgers 100 to 200 inclusive, then exit 0
+  prism events --contract CBGSB... --from 100 --to-ledger 200
 
   # Filter decoded payload values locally
   prism events --filter-expr 'value.amount > 1000000000 && topics[0].symbol == "transfer"'
@@ -2135,7 +2246,8 @@ prism fee-stats [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -2250,29 +2362,8 @@ prism fee-stats [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
-| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
-| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
-| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
-| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
-| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
-| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
-| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
-| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
-| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
-| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
-| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
-| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
-| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
-| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
-| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
-| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
-| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
-| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
-| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -2282,6 +2373,20 @@ prism fee-stats [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -2325,7 +2430,7 @@ prism fee-stats [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -2342,8 +2447,8 @@ prism fee-stats [flags]
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
 | `--tls-key` | string | — | path to TLS private key file (PEM) |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
-| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
-| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
+| `--until-ledger` | uint32 | — | stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound) |
+| `--until-time` | string | — | stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until) |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -2585,7 +2690,8 @@ prism ledgers [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -2702,29 +2808,8 @@ prism ledgers [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
-| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
-| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
-| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
-| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
-| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
-| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
-| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
-| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
-| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
-| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
-| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
-| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
-| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
-| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
-| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
-| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
-| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
-| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
-| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -2734,6 +2819,20 @@ prism ledgers [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -2777,7 +2876,7 @@ prism ledgers [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -2794,8 +2893,8 @@ prism ledgers [flags]
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
 | `--tls-key` | string | — | path to TLS private key file (PEM) |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
-| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
-| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
+| `--until-ledger` | uint32 | — | stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound) |
+| `--until-time` | string | — | stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until) |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -2854,7 +2953,8 @@ prism operations [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -2970,29 +3070,8 @@ prism operations [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
-| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
-| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
-| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
-| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
-| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
-| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
-| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
-| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
-| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
-| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
-| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
-| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
-| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
-| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
-| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
-| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
-| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
-| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
-| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -3002,6 +3081,20 @@ prism operations [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -3047,7 +3140,7 @@ prism operations [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -3065,8 +3158,8 @@ prism operations [flags]
 | `--tls-key` | string | — | path to TLS private key file (PEM) |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
 | `--type` | stringSlice | — | operation type to include, such as payment or invoke_host_function |
-| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
-| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
+| `--until-ledger` | uint32 | — | stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound) |
+| `--until-time` | string | — | stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until) |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -3172,29 +3265,8 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
-| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
-| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
-| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
-| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
-| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
-| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
-| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
-| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
-| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
-| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
-| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
-| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
-| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
-| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
-| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
-| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
-| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
-| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
-| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -3204,6 +3276,20 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -3232,7 +3318,7 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--sse` | string | — | alias for --serve-sse |
 | `--start-ledger` | uint32 | — | start ledger sequence (inclusive) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -3355,7 +3441,8 @@ prism serve [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -3379,6 +3466,7 @@ prism serve [flags]
 | `--contracts-file` | string | — | alias for --watchlist |
 | `--csv-fields` | string | — | comma-separated CSV/TSV columns: timestamp,ledger,tx_hash,contract_id,topics,value |
 | `--decode-spec` | bool | — | resolve each contract's ABI through RPC and render events with their declared field names (falls back to the wire shape when no spec is published) |
+| `--dedup-persist` | int | `256` | save this many of the most recent --dedup-window fingerprints with each --state-file checkpoint, so a restart or failover does not re-emit them (0 disables) |
 | `--dedup-window` | int | `10000` | drop re-polled duplicate events, remembering this many recent fingerprints (default 10000; 0 disables) |
 | `--dlq-dir` | string | — | write each malformed or undeliverable record to its own <timestamp>_<id>.json file in this directory, retrying transient failures with exponential backoff |
 | `--dlq-file` | string | — | append malformed or undeliverable records to this file as NDJSON instead of stopping the stream |
@@ -3482,29 +3570,8 @@ prism serve [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
-| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
-| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
-| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
-| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
-| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
-| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
-| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
-| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
-| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
-| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
-| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
-| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
-| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
-| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
-| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
-| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
-| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
-| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
-| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -3514,6 +3581,20 @@ prism serve [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -3558,7 +3639,7 @@ prism serve [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -3579,8 +3660,8 @@ prism serve [flags]
 | `--topic-regex` | stringArray | — | client-side topic rule as segment-index:regexp; repeatable and all rules must match |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
 | `--type` | stringSlice | — | event type to include: contract, system or diagnostic (default: all) |
-| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
-| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
+| `--until-ledger` | uint32 | — | stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound) |
+| `--until-time` | string | — | stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until) |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--watchlist` | string | — | read contract IDs from this file (one per line, # comments allowed) and hot-reload it while streaming; lifts the 5-contract limit |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
@@ -3637,7 +3718,8 @@ prism simulate [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -3753,29 +3835,8 @@ prism simulate [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
-| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
-| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
-| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
-| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
-| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
-| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
-| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
-| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
-| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
-| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
-| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
-| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
-| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
-| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
-| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
-| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
-| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
-| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
-| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -3785,6 +3846,20 @@ prism simulate [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -3828,7 +3903,7 @@ prism simulate [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -3846,8 +3921,8 @@ prism simulate [flags]
 | `--tls-key` | string | — | path to TLS private key file (PEM) |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
 | `--tx-envelope` | string | — | base64 TransactionEnvelope to simulate |
-| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
-| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
+| `--until-ledger` | uint32 | — | stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound) |
+| `--until-time` | string | — | stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until) |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -3868,6 +3943,476 @@ prism simulate [flags]
 ```console
 prism simulate --tx-envelope AAA... --follow
   prism simulate --envelope AAA... --json --limit 1
+```
+
+### prism state
+
+Inspect and repair checkpoint state without reading backend files or
+Redis keys by hand.
+
+Pick one backend:
+
+  --state-file PATH       a state file (JSON), cursor journal (.jsonl), or
+                          encrypted cursor journal (with --state-passphrase-*
+                          or --state-kms-*)
+  --state-redis-key KEY   a cursor journal in Redis (with --state-redis-url)
+  --k8s-lease NAME        the Kubernetes Lease that holds leadership
+
+inspect, verify and export only read. import, reset and rekey change state:
+they print what they would do and need --yes to do it (--dry-run previews
+without --yes). A file is backed up to <file>.backup-<time> before it is
+rewritten. Stop the streams that write the state before changing it.
+
+The runbook is docs/operations/state_recovery.md.
+
+```text
+prism state [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+
+#### prism state export
+
+Write everything a backend holds as one JSON document that prism state import
+reads back, into the same backend or another of the same kind (a file
+journal into Redis, for instance).
+
+An encrypted journal is exported decrypted: protect the export as you would
+protect the key.
+
+```text
+prism state export [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--k8s-api-server` | string | — | Kubernetes API server URL (default the in-cluster service) |
+| `--k8s-ca-file` | string | — | CA bundle of the Kubernetes API (default the in-cluster service account CA) |
+| `--k8s-lease` | string | — | kubernetes backend: the name of the coordination.k8s.io Lease holding leadership |
+| `--k8s-namespace` | string | — | namespace of --k8s-lease (default $POD_NAMESPACE, else the service account's namespace) |
+| `--k8s-token-file` | string | — | bearer token file for the Kubernetes API (default the in-cluster service account token) |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--output` | string | — | write the export to this file (mode 0600) instead of stdout |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--state-file` | string | — | file backend: a state file, cursor journal or encrypted cursor journal |
+| `--state-kms-key-id` | string | — | key of the encrypted state file in the key management service (an ARN for AWS, a resource name for GCP) |
+| `--state-kms-provider` | string | — | key management service of the encrypted state file: "aws" or "gcp" |
+| `--state-kms-region` | string | — | region of the AWS key of the encrypted state file (default us-east-1, else $AWS_REGION) |
+| `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token for the GCP key of the encrypted state file |
+| `--state-passphrase-env` | string | — | environment variable holding the passphrase of the encrypted state file |
+| `--state-passphrase-file` | string | — | file holding the passphrase of the encrypted state file |
+| `--state-redis-key` | string | — | redis backend: the Redis key holding the cursor journal, e.g. prism:cursor:events |
+| `--state-redis-url` | string | — | Redis URL of the redis backend (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
+| `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+
+```console
+prism state export --state-file ./prism.state.json -o state-backup.json
+  prism state export --state-redis-key prism:cursor:events > cursors.json
+```
+
+#### prism state import
+
+Replace what a backend holds with a document written by prism state export
+("-" reads it from stdin). The export must be of the same kind as the
+backend: a state file export into a state file, a journal (file or Redis)
+into a journal. A Kubernetes lease cannot be imported: it is re-acquired by
+the next leader.
+
+A --state-file that does not exist yet is created in the export's format;
+with --state-passphrase-* or --state-kms-* a journal is created encrypted.
+
+```text
+prism state import FILE [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--k8s-api-server` | string | — | Kubernetes API server URL (default the in-cluster service) |
+| `--k8s-ca-file` | string | — | CA bundle of the Kubernetes API (default the in-cluster service account CA) |
+| `--k8s-lease` | string | — | kubernetes backend: the name of the coordination.k8s.io Lease holding leadership |
+| `--k8s-namespace` | string | — | namespace of --k8s-lease (default $POD_NAMESPACE, else the service account's namespace) |
+| `--k8s-token-file` | string | — | bearer token file for the Kubernetes API (default the in-cluster service account token) |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--no-backup` | bool | — | do not keep a <file>.backup-<time> copy of a file before rewriting it |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--state-file` | string | — | file backend: a state file, cursor journal or encrypted cursor journal |
+| `--state-kms-key-id` | string | — | key of the encrypted state file in the key management service (an ARN for AWS, a resource name for GCP) |
+| `--state-kms-provider` | string | — | key management service of the encrypted state file: "aws" or "gcp" |
+| `--state-kms-region` | string | — | region of the AWS key of the encrypted state file (default us-east-1, else $AWS_REGION) |
+| `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token for the GCP key of the encrypted state file |
+| `--state-passphrase-env` | string | — | environment variable holding the passphrase of the encrypted state file |
+| `--state-passphrase-file` | string | — | file holding the passphrase of the encrypted state file |
+| `--state-redis-key` | string | — | redis backend: the Redis key holding the cursor journal, e.g. prism:cursor:events |
+| `--state-redis-url` | string | — | Redis URL of the redis backend (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
+| `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+| `--yes` | bool | — | make the change (without it the plan is printed and nothing changes) |
+
+```console
+prism state import state-backup.json --state-file ./prism.state.json --dry-run
+  prism state import cursors.json --state-redis-key prism:cursor:events --yes
+```
+
+#### prism state inspect
+
+Show what a state backend holds
+
+```text
+prism state inspect [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--json` | bool | — | print the summary as JSON |
+| `--k8s-api-server` | string | — | Kubernetes API server URL (default the in-cluster service) |
+| `--k8s-ca-file` | string | — | CA bundle of the Kubernetes API (default the in-cluster service account CA) |
+| `--k8s-lease` | string | — | kubernetes backend: the name of the coordination.k8s.io Lease holding leadership |
+| `--k8s-namespace` | string | — | namespace of --k8s-lease (default $POD_NAMESPACE, else the service account's namespace) |
+| `--k8s-token-file` | string | — | bearer token file for the Kubernetes API (default the in-cluster service account token) |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--state-file` | string | — | file backend: a state file, cursor journal or encrypted cursor journal |
+| `--state-kms-key-id` | string | — | key of the encrypted state file in the key management service (an ARN for AWS, a resource name for GCP) |
+| `--state-kms-provider` | string | — | key management service of the encrypted state file: "aws" or "gcp" |
+| `--state-kms-region` | string | — | region of the AWS key of the encrypted state file (default us-east-1, else $AWS_REGION) |
+| `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token for the GCP key of the encrypted state file |
+| `--state-passphrase-env` | string | — | environment variable holding the passphrase of the encrypted state file |
+| `--state-passphrase-file` | string | — | file holding the passphrase of the encrypted state file |
+| `--state-redis-key` | string | — | redis backend: the Redis key holding the cursor journal, e.g. prism:cursor:events |
+| `--state-redis-url` | string | — | Redis URL of the redis backend (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
+| `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+
+```console
+prism state inspect --state-file ./prism.state.json
+  prism state inspect --state-redis-key prism:cursor:events --json
+  prism state inspect --k8s-lease prism-leader --k8s-namespace streaming
+```
+
+#### prism state rekey
+
+Decrypt every checkpoint of an encrypted cursor journal with the current key
+(--state-passphrase-*, --state-kms-*) and seal it again under a new one
+(--new-passphrase-*, --new-kms-*), replacing the file atomically. A plaintext
+journal is encrypted under the new key. The backup keeps the old encryption,
+so it needs the old key to be read.
+
+```text
+prism state rekey [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--k8s-api-server` | string | — | Kubernetes API server URL (default the in-cluster service) |
+| `--k8s-ca-file` | string | — | CA bundle of the Kubernetes API (default the in-cluster service account CA) |
+| `--k8s-lease` | string | — | kubernetes backend: the name of the coordination.k8s.io Lease holding leadership |
+| `--k8s-namespace` | string | — | namespace of --k8s-lease (default $POD_NAMESPACE, else the service account's namespace) |
+| `--k8s-token-file` | string | — | bearer token file for the Kubernetes API (default the in-cluster service account token) |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--new-kms-key-id` | string | — | key of the new key in the key management service (an ARN for AWS, a resource name for GCP) |
+| `--new-kms-provider` | string | — | key management service of the new key: "aws" or "gcp" |
+| `--new-kms-region` | string | — | region of the AWS key of the new key (default us-east-1, else $AWS_REGION) |
+| `--new-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token for the GCP key of the new key |
+| `--new-passphrase-env` | string | — | environment variable holding the passphrase of the new key |
+| `--new-passphrase-file` | string | — | file holding the passphrase of the new key |
+| `--no-backup` | bool | — | do not keep a <file>.backup-<time> copy of a file before rewriting it |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--state-file` | string | — | file backend: a state file, cursor journal or encrypted cursor journal |
+| `--state-kms-key-id` | string | — | key of the encrypted state file in the key management service (an ARN for AWS, a resource name for GCP) |
+| `--state-kms-provider` | string | — | key management service of the encrypted state file: "aws" or "gcp" |
+| `--state-kms-region` | string | — | region of the AWS key of the encrypted state file (default us-east-1, else $AWS_REGION) |
+| `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token for the GCP key of the encrypted state file |
+| `--state-passphrase-env` | string | — | environment variable holding the passphrase of the encrypted state file |
+| `--state-passphrase-file` | string | — | file holding the passphrase of the encrypted state file |
+| `--state-redis-key` | string | — | redis backend: the Redis key holding the cursor journal, e.g. prism:cursor:events |
+| `--state-redis-url` | string | — | Redis URL of the redis backend (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
+| `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+| `--yes` | bool | — | make the change (without it the plan is printed and nothing changes) |
+
+```console
+prism state rekey --state-file ./cursors.jsonl \
+    --state-passphrase-env OLD_PASSPHRASE --new-passphrase-env NEW_PASSPHRASE --yes
+```
+
+#### prism state reset
+
+Remove saved positions so the affected streams start again from their
+configured position (--from, or the network head):
+
+  state file   --stream-id ID (repeatable) removes those streams; --all removes
+               the file
+  journal      --key KEY (repeatable) removes that key's checkpoints; --all
+               empties the journal
+  lease        releases the Kubernetes Lease so a standby can take over at
+               once; the epoch is kept, so the old holder stays fenced
+
+```text
+prism state reset [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--all` | bool | — | reset every stream or key of the backend |
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--k8s-api-server` | string | — | Kubernetes API server URL (default the in-cluster service) |
+| `--k8s-ca-file` | string | — | CA bundle of the Kubernetes API (default the in-cluster service account CA) |
+| `--k8s-lease` | string | — | kubernetes backend: the name of the coordination.k8s.io Lease holding leadership |
+| `--k8s-namespace` | string | — | namespace of --k8s-lease (default $POD_NAMESPACE, else the service account's namespace) |
+| `--k8s-token-file` | string | — | bearer token file for the Kubernetes API (default the in-cluster service account token) |
+| `--key` | stringArray | — | journal key whose checkpoints to remove (repeatable) |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--no-backup` | bool | — | do not keep a <file>.backup-<time> copy of a file before rewriting it |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--state-file` | string | — | file backend: a state file, cursor journal or encrypted cursor journal |
+| `--state-kms-key-id` | string | — | key of the encrypted state file in the key management service (an ARN for AWS, a resource name for GCP) |
+| `--state-kms-provider` | string | — | key management service of the encrypted state file: "aws" or "gcp" |
+| `--state-kms-region` | string | — | region of the AWS key of the encrypted state file (default us-east-1, else $AWS_REGION) |
+| `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token for the GCP key of the encrypted state file |
+| `--state-passphrase-env` | string | — | environment variable holding the passphrase of the encrypted state file |
+| `--state-passphrase-file` | string | — | file holding the passphrase of the encrypted state file |
+| `--state-redis-key` | string | — | redis backend: the Redis key holding the cursor journal, e.g. prism:cursor:events |
+| `--state-redis-url` | string | — | Redis URL of the redis backend (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
+| `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
+| `--stream-id` | stringArray | — | stream of a state file to reset (repeatable) |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+| `--yes` | bool | — | make the change (without it the plan is printed and nothing changes) |
+
+```console
+prism state reset --state-file ./prism.state.json --stream-id events/3f9c2a7b1d4e6f08 --dry-run
+  prism state reset --state-redis-key prism:cursor:events --all --yes
+  prism state reset --k8s-lease prism-leader --yes
+```
+
+#### prism state verify
+
+Check that a state backend can be read and that what it holds is consistent.
+Errors (an unreadable or unauthenticated entry, a stream without a source,
+a cursor that went backwards) make the command exit 1; warnings (an expired
+lease, a journal line cut short by a crash) are reported but do not.
+
+```text
+prism state verify [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--json` | bool | — | print the findings as JSON |
+| `--k8s-api-server` | string | — | Kubernetes API server URL (default the in-cluster service) |
+| `--k8s-ca-file` | string | — | CA bundle of the Kubernetes API (default the in-cluster service account CA) |
+| `--k8s-lease` | string | — | kubernetes backend: the name of the coordination.k8s.io Lease holding leadership |
+| `--k8s-namespace` | string | — | namespace of --k8s-lease (default $POD_NAMESPACE, else the service account's namespace) |
+| `--k8s-token-file` | string | — | bearer token file for the Kubernetes API (default the in-cluster service account token) |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--state-file` | string | — | file backend: a state file, cursor journal or encrypted cursor journal |
+| `--state-kms-key-id` | string | — | key of the encrypted state file in the key management service (an ARN for AWS, a resource name for GCP) |
+| `--state-kms-provider` | string | — | key management service of the encrypted state file: "aws" or "gcp" |
+| `--state-kms-region` | string | — | region of the AWS key of the encrypted state file (default us-east-1, else $AWS_REGION) |
+| `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token for the GCP key of the encrypted state file |
+| `--state-passphrase-env` | string | — | environment variable holding the passphrase of the encrypted state file |
+| `--state-passphrase-file` | string | — | file holding the passphrase of the encrypted state file |
+| `--state-redis-key` | string | — | redis backend: the Redis key holding the cursor journal, e.g. prism:cursor:events |
+| `--state-redis-url` | string | — | Redis URL of the redis backend (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
+| `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+
+```console
+prism state verify --state-file ./prism.state.json
+  prism state verify --state-file ./cursors.jsonl --state-passphrase-env PRISM_STATE_PASSPHRASE
 ```
 
 ### prism storage
@@ -3917,7 +4462,8 @@ prism storage [flags]
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
 | `--change` | stringSlice | — | change type to include: created, updated, removed or restored (default: all) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -4035,29 +4581,8 @@ prism storage [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
-| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
-| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
-| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
-| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
-| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
-| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
-| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
-| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
-| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
-| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
-| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
-| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
-| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
-| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
-| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
-| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
-| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
-| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
-| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -4067,6 +4592,20 @@ prism storage [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -4111,7 +4650,7 @@ prism storage [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -4133,8 +4672,8 @@ prism storage [flags]
 | `--ttl-warning-persistent-ledgers` | string | — | remaining TTL threshold for persistent entries; overrides --ttl-warning-ledgers (0 disables) |
 | `--ttl-warning-temporary` | string | — | alias for --ttl-warning-temporary-ledgers |
 | `--ttl-warning-temporary-ledgers` | string | — | remaining TTL threshold for temporary entries; overrides --ttl-warning-ledgers (0 disables) |
-| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
-| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
+| `--until-ledger` | uint32 | — | stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound) |
+| `--until-time` | string | — | stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until) |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -4196,7 +4735,8 @@ prism trades [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -4312,29 +4852,8 @@ prism trades [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
-| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
-| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
-| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
-| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
-| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
-| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
-| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
-| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
-| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
-| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
-| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
-| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
-| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
-| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
-| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
-| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
-| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
-| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
-| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -4344,6 +4863,20 @@ prism trades [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -4387,7 +4920,7 @@ prism trades [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -4404,8 +4937,8 @@ prism trades [flags]
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
 | `--tls-key` | string | — | path to TLS private key file (PEM) |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
-| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
-| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
+| `--until-ledger` | uint32 | — | stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound) |
+| `--until-time` | string | — | stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until) |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -4481,7 +5014,8 @@ prism transactions [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -4600,29 +5134,8 @@ prism transactions [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
-| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
-| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
-| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
-| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
-| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
-| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
-| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
-| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
-| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
-| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
-| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
-| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
-| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
-| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
-| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
-| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
-| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
-| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
-| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -4632,6 +5145,20 @@ prism transactions [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -4676,7 +5203,7 @@ prism transactions [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -4694,8 +5221,8 @@ prism transactions [flags]
 | `--tls-key` | string | — | path to TLS private key file (PEM) |
 | `--trapped` | bool | — | only emit Soroban transactions whose contract execution trapped or panicked |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
-| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
-| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
+| `--until-ledger` | uint32 | — | stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound) |
+| `--until-time` | string | — | stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until) |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
@@ -4870,7 +5397,8 @@ prism wasm [flags]
 | `--batch` | bool | — | buffer records and flush them in batches |
 | `--batch-size` | int | `100` | flush a batch after this many records (0 means only the timeout triggers) |
 | `--batch-timeout` | duration | `250ms` | flush a batch after this long (0 means only the record count triggers) |
-| `--checkpoint` | string | `page` | checkpoint mode: "record" (per record), "page" (per page, default), or "+ 			"ledger" (per ledger). Affects how the state file position is persisted andinterpreted on resume |
+| `--checkpoint` | string | `page` | when to commit the stream position to --state-file or the cursor store: "page" (after every page), "ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) or "record" (after every record) |
+| `--checkpoint-batch` | duration | `250ms` | with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, with one flush and one state write (0 commits every ledger boundary on its own) |
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
@@ -4987,29 +5515,8 @@ prism wasm [flags]
 | `--sink-audit-key` | string | — | Ed25519 private key signing the audit checkpoints (default <audit file>.key, created if absent) |
 | `--sink-aws-batch-size` | int | `10` | records per SNS/SQS batch API call (1-10) |
 | `--sink-aws-flush-interval` | duration | `250ms` | flush a partial SNS/SQS batch after this interval (0 disables the timer) |
-| `--sink-azure-client-id` | string | — | Entra ID client ID for service principal authentication |
-| `--sink-azure-client-secret` | string | — | Entra ID client secret (default $PRISM_AZURE_CLIENT_SECRET; prefer a file/env secret) |
-| `--sink-azure-client-secret-file` | string | — | read the value of --sink-azure-client-secret from this file (keeps the secret off the command line) |
-| `--sink-azure-connection-string` | string | — | Azure SAS connection string (default $PRISM_AZURE_CONNECTION_STRING; prefer --sink-azure-connection-string-file, @/path or env) |
-| `--sink-azure-connection-string-file` | string | — | read the value of --sink-azure-connection-string from this file (keeps the secret off the command line) |
-| `--sink-azure-event-hub` | string | — | Azure Event Hub name to publish records to |
-| `--sink-azure-event-hub-batch-size` | int | `50` | maximum records per Azure Event Hubs batch |
-| `--sink-azure-event-hub-initial-backoff` | duration | `200ms` | initial Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-backoff` | duration | `5s` | maximum Azure Event Hubs retry backoff |
-| `--sink-azure-event-hub-max-retries` | int | `3` | retries for transient Azure Event Hubs failures |
-| `--sink-azure-event-hub-timeout` | duration | `30s` | timeout for one Azure Event Hubs send attempt |
-| `--sink-azure-flush-interval` | duration | `250ms` | flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer) |
-| `--sink-azure-managed-identity` | bool | — | authenticate with an Azure managed identity instead of the default credential chain |
-| `--sink-azure-managed-identity-client-id` | string | — | client ID of a user-assigned Azure managed identity |
-| `--sink-azure-namespace` | string | — | Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net |
-| `--sink-azure-servicebus-batch-size` | int | `50` | maximum records per Azure Service Bus batch |
-| `--sink-azure-servicebus-initial-backoff` | duration | `200ms` | initial Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-backoff` | duration | `5s` | maximum Azure Service Bus retry backoff |
-| `--sink-azure-servicebus-max-retries` | int | `3` | retries for transient Azure Service Bus failures |
-| `--sink-azure-servicebus-queue` | string | — | Azure Service Bus queue name to publish records to |
-| `--sink-azure-servicebus-timeout` | duration | `30s` | timeout for one Azure Service Bus send attempt |
-| `--sink-azure-servicebus-topic` | string | — | Azure Service Bus topic name to publish records to |
-| `--sink-azure-tenant-id` | string | — | Entra ID tenant ID for service principal authentication |
+| `--sink-breaker-cooldown` | duration | `30s` | how long an open circuit breaker rejects deliveries before it lets one probe through |
+| `--sink-breaker-threshold` | int | `5` | consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker |
 | `--sink-es-api-key` | string | — | Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $PRISM_ES_API_KEY; also @/path/to/file or --sink-es-api-key-file) |
 | `--sink-es-api-key-file` | string | — | read the value of --sink-es-api-key from this file (keeps the secret off the command line) |
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
@@ -5019,6 +5526,20 @@ prism wasm [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
+| `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
+| `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
 | `--sink-fanout-buffer` | int | `256` | per-sink buffer for --sink-fanout-async |
 | `--sink-fanout-dlq` | string | — | NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq |
@@ -5062,7 +5583,7 @@ prism wasm [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
@@ -5079,8 +5600,8 @@ prism wasm [flags]
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
 | `--tls-key` | string | — | path to TLS private key file (PEM) |
 | `--tsv` | bool | — | write tab-separated output (equivalent to --format tsv) |
-| `--until-ledger` | uint32 | — | stop gracefully after this ledger is processed (0 means no ledger boundary) |
-| `--until-time` | string | — | stop gracefully after this RFC3339 ledger close time |
+| `--until-ledger` | uint32 | — | stop after this ledger, inclusive: its records are emitted, the next ledger's are not (alias --to-ledger; 0 means no end bound) |
+| `--until-time` | string | — | stop after this RFC3339 ledger close time, inclusive: a ledger closed exactly then is emitted, a later one is not (alias --until) |
 | `--wal-dir` | string | — | directory for the write-ahead log that journals in-flight pages before sink delivery |
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |

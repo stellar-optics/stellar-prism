@@ -150,6 +150,40 @@ func TestAuditTrailVerifies(t *testing.T) {
 	}
 }
 
+// TestAuditEmitBatchWritesAVerifiableTrail is the regression test for
+// EmitBatch flushing through Flush while it already held the sink's lock,
+// which deadlocked every batch.
+func TestAuditEmitBatchWritesAVerifiableTrail(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "audit.log")
+	trail, err := sink.NewAuditSink(sink.AuditOptions{Path: path, CheckpointRecords: 2})
+	if err != nil {
+		t.Fatalf("NewAuditSink() error = %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- trail.EmitBatch(auditRecords()) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("EmitBatch() error = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("EmitBatch() did not return: the batch deadlocked on the sink's own lock")
+	}
+	if err := trail.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+
+	report, err := sink.VerifyAuditLog(strings.NewReader(strings.Join(readAuditLines(t, path), "\n")), sink.AuditVerifyOptions{})
+	if err != nil {
+		t.Fatalf("VerifyAuditLog() error = %v", err)
+	}
+	if !report.OK() || report.Records != 5 {
+		t.Fatalf("verified %d records, anomalies %v; want 5 records and no anomalies", report.Records, auditAnomalyTypes(report))
+	}
+}
+
 func TestAuditChainFollowsTheDocumentedFormula(t *testing.T) {
 	t.Parallel()
 

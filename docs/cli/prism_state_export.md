@@ -1,0 +1,85 @@
+## prism state export
+
+Write a backend's state as a portable JSON document
+
+### Synopsis
+
+Write everything a backend holds as one JSON document that prism state import
+reads back, into the same backend or another of the same kind (a file
+journal into Redis, for instance).
+
+An encrypted journal is exported decrypted: protect the export as you would
+protect the key.
+
+```
+prism state export [flags]
+```
+
+### Examples
+
+```
+  prism state export --state-file ./prism.state.json -o state-backup.json
+  prism state export --state-redis-key prism:cursor:events > cursors.json
+```
+
+### Options
+
+```
+  -h, --help                           help for export
+      --k8s-api-server string          Kubernetes API server URL (default the in-cluster service)
+      --k8s-ca-file string             CA bundle of the Kubernetes API (default the in-cluster service account CA)
+      --k8s-lease string               kubernetes backend: the name of the coordination.k8s.io Lease holding leadership
+      --k8s-namespace string           namespace of --k8s-lease (default $POD_NAMESPACE, else the service account's namespace)
+      --k8s-token-file string          bearer token file for the Kubernetes API (default the in-cluster service account token)
+  -o, --output string                  write the export to this file (mode 0600) instead of stdout
+      --state-file string              file backend: a state file, cursor journal or encrypted cursor journal
+      --state-kms-key-id string        key of the encrypted state file in the key management service (an ARN for AWS, a resource name for GCP)
+      --state-kms-provider string      key management service of the encrypted state file: "aws" or "gcp"
+      --state-kms-region string        region of the AWS key of the encrypted state file (default us-east-1, else $AWS_REGION)
+      --state-kms-token-env string     environment variable holding the OAuth token for the GCP key of the encrypted state file (default "GOOGLE_OAUTH_ACCESS_TOKEN")
+      --state-passphrase-env string    environment variable holding the passphrase of the encrypted state file
+      --state-passphrase-file string   file holding the passphrase of the encrypted state file
+      --state-redis-key string         redis backend: the Redis key holding the cursor journal, e.g. prism:cursor:events
+      --state-redis-url string         Redis URL of the redis backend (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file)
+      --state-redis-url-file string    read the value of --state-redis-url from this file (keeps the secret off the command line)
+```
+
+### Options inherited from parent commands
+
+```
+      --color string                  when to colourise output: "auto", "always" or "never" (default "auto")
+      --config string                 explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md
+      --dry-run                       validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming
+  -H, --header stringArray            custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS)
+      --highlight string              alias for --highlight-regex
+      --highlight-regex string        highlight terminal text matching this regular expression
+      --insecure-skip-network-check   skip RPC network passphrase validation
+      --metrics-port int              serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence)
+      --network string                expected Stellar network: testnet, mainnet, futurenet, or standalone (default "testnet")
+      --otel-endpoint string          OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry)
+      --otel-metrics                  export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set (default true)
+      --otel-sample-rate float        fraction of traces to sample, between 0 and 1 (default 1)
+      --pprof-port int                serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables)
+      --rpc-max-lag uint32            maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing (default 10)
+      --rpc-timeout duration          timeout for a single RPC call (default 30s)
+      --rpc-url stringArray           Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org)
+      --rules string                  load dynamic event alert rules from a YAML file
+      --serve-auth-token string       require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN)
+      --serve-grpc string             serve gRPC PrismStream at this listen address
+      --serve-sse string              broadcast SSE at this listen address (/events); retains 1024 records for replay
+      --serve-ws string               broadcast WebSocket events at this listen address (/events or /ws)
+      --sse string                    alias for --serve-sse
+      --strict-protocol               exit with an error before streaming if the RPC reports a protocol version newer than the supported range
+      --tls-auto-reload               dynamically reload TLS certificate on file change
+      --tls-cert string               path to TLS certificate file (PEM)
+      --tls-client-ca string          require and verify client certificates signed by this CA (PEM); enables mTLS
+      --tls-key string                path to TLS private key file (PEM)
+      --wire-log string               write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr)
+      --wire-log-max-body int         maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture)
+      --ws string                     alias for --serve-ws
+```
+
+### SEE ALSO
+
+* [prism state](prism_state.md)	 - Inspect, verify, export, import, reset or rekey checkpoint state
+

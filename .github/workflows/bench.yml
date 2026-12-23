@@ -1,0 +1,134 @@
+name: Benchmarks
+
+# Streaming benchmarks on pull requests that touch the hot path, plus a
+# scheduled run on main that refreshes the recorded baseline in
+# docs/benchmarks.md. Allocations per op are the gating signal (they
+# are deterministic); ns/op is reported for information only because
+# shared runners are noisy. Base and head run back to back on the same
+# runner so the hardware is constant.
+
+on:
+  pull_request:
+    paths:
+      - "pkg/stream/**"
+      - "go.mod"
+      - "go.sum"
+      - ".github/workflows/bench.yml"
+      - ".github/scripts/bench-compare.py"
+  schedule:
+    # Weekly, Monday 06:00 UTC.
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: "1.26"
+  BENCH_COUNT: "10"
+  # Fail when allocs/op grows by more than this percentage.
+  ALLOC_THRESHOLD_PERCENT: "2"
+
+jobs:
+  compare:
+    name: Benchmark comparison (allocs gate)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Benchmark merge base
+        run: |
+          base="$(git merge-base HEAD "origin/${{ github.base_ref }}")"
+          echo "merge base: $base"
+          git worktree add /tmp/bench-base "$base"
+          cd /tmp/bench-base
+          go test -run '^$' -bench . -benchmem -count="$BENCH_COUNT" \
+            ./pkg/stream > /tmp/bench-base.txt
+
+      - name: Benchmark PR head
+        run: |
+          go test -run '^$' -bench . -benchmem -count="$BENCH_COUNT" \
+            ./pkg/stream > /tmp/bench-head.txt
+
+      - name: Compare with benchstat and gate on allocations
+        run: |
+          go install golang.org/x/perf/cmd/benchstat@latest
+          {
+            echo "## Streaming benchmarks"
+            echo
+            echo "Merge base vs PR head, \`-count=$BENCH_COUNT\`, same runner."
+            echo
+            benchstat /tmp/bench-base.txt /tmp/bench-head.txt || true
+            echo
+            python3 .github/scripts/bench-compare.py \
+              /tmp/bench-base.txt /tmp/bench-head.txt \
+              "$ALLOC_THRESHOLD_PERCENT"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload raw results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bench-results
+          path: |
+            /tmp/bench-base.txt
+            /tmp/bench-head.txt
+          if-no-files-found: ignore
+
+  baseline:
+    name: Refresh recorded baseline
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Run benchmarks on main
+        run: |
+          go test -run '^$' -bench . -benchmem -count="$BENCH_COUNT" \
+            ./pkg/stream | tee /tmp/bench-main.txt
+
+      - name: Regenerate the recorded baseline table
+        run: |
+          python3 .github/scripts/bench-docs.py /tmp/bench-main.txt \
+            docs/benchmarks.md
+
+      - name: Open a PR when the baseline moved
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- docs/benchmarks.md; then
+            echo "baseline unchanged"
+            exit 0
+          fi
+          branch="bench/baseline-$(date -u +%Y%m%d)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add docs/benchmarks.md
+          git commit -m "docs: refresh streaming benchmark baseline"
+          git push origin "$branch"
+          gh pr create --base main --head "$branch" \
+            --title "docs: refresh streaming benchmark baseline" \
+            --body "Scheduled benchmark run on main (\`-count=$BENCH_COUNT\`); regenerates the recorded baseline in docs/benchmarks.md."

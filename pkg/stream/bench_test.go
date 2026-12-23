@@ -219,6 +219,89 @@ func BenchmarkTailerStateFileFiftyThousandEvents(b *testing.B) {
 	b.ReportMetric(float64(totalFsyncs)/float64(b.N), "fsyncs")
 }
 
+// BenchmarkCheckpointModes measures what each checkpoint mode costs with a
+// real StateFile in a temporary directory, so every checkpoint pays for a
+// file sync and a directory sync. Two corpora bracket real streams: "dense"
+// has 10 events per ledger, "sparse" one, which gives "ledger" mode a boundary
+// at every record. fsyncs/op is the price; the replay a crash can cause is
+// what it buys (see TestCheckpointModesBoundTheReplayAfterACrash).
+//
+// "slow" delivers the dense corpus to a sink that takes 2ms a record, where a
+// page takes long enough to deliver that "ledger" mode's batched boundary
+// checkpoints actually fire: it is the case the mode exists for, and its
+// overhead over "page" is the number to watch.
+func BenchmarkCheckpointModes(b *testing.B) {
+	dense := benchmarkRecords(1_000)
+	sparse := benchmarkRecords(500)
+	for i := range sparse {
+		ledger := uint32(1_000_000 + i) //nolint:gosec // test data
+		sparse[i].Sequence = ledger
+		sparse[i].ID = fmt.Sprintf("%010d-%06d-%06d", ledger, 0, 0)
+	}
+	modes := []struct {
+		name  string
+		mode  string
+		batch time.Duration
+	}{
+		{name: "page", mode: stream.CheckpointModePage},
+		{name: "ledger", mode: stream.CheckpointModeLedger},
+		{name: "ledger-batch-250ms", mode: stream.CheckpointModeLedger, batch: stream.DefaultCheckpointBatch},
+		{name: "record", mode: stream.CheckpointModeRecord},
+	}
+	for _, corpus := range []struct {
+		name    string
+		records []stream.Record
+		delay   time.Duration
+	}{{"dense", dense, 0}, {"sparse", sparse, 0}, {"slow", dense[:500], 2 * time.Millisecond}} {
+		for _, m := range modes {
+			if corpus.delay > 0 && m.mode != stream.CheckpointModePage && m.batch == 0 {
+				continue // unbatched modes are already measured above
+			}
+			b.Run(corpus.name+"/"+m.name, func(b *testing.B) {
+				dir := b.TempDir()
+				var fsyncs int64
+				for i := 0; i < b.N; i++ {
+					sf, err := stream.OpenStateFile(filepath.Join(dir, fmt.Sprintf("state-%d.json", i)))
+					if err != nil {
+						b.Fatalf("OpenStateFile() error = %v", err)
+					}
+					sink := &slowBenchmarkSink{delay: corpus.delay}
+					tailer, err := stream.NewTailer(
+						&benchmarkSource{records: corpus.records, pageSize: 200},
+						sink,
+						stream.Options{State: sf, CheckpointMode: m.mode, CheckpointBatch: m.batch},
+					)
+					if err != nil {
+						b.Fatalf("NewTailer() error = %v", err)
+					}
+					if err := tailer.Run(context.Background()); err != nil {
+						b.Fatalf("Run() error = %v", err)
+					}
+					if got := sink.emitted.Load(); got != int64(len(corpus.records)) {
+						b.Fatalf("emitted %d records, want %d", got, len(corpus.records))
+					}
+					fsyncs += sf.FsyncCount()
+				}
+				b.ReportMetric(float64(fsyncs)/float64(b.N), "fsyncs/op")
+				reportEventsPerSecond(b, len(corpus.records))
+			})
+		}
+	}
+}
+
+// slowBenchmarkSink is a benchmarkSink whose every Emit takes delay.
+type slowBenchmarkSink struct {
+	benchmarkSink
+	delay time.Duration
+}
+
+func (s *slowBenchmarkSink) Emit(r stream.Record) error {
+	if s.delay > 0 {
+		time.Sleep(s.delay)
+	}
+	return s.benchmarkSink.Emit(r)
+}
+
 func BenchmarkDedupSinkFiftyThousandEvents(b *testing.B) {
 	records := benchmarkRecords(benchmarkEvents)
 	b.ReportAllocs()

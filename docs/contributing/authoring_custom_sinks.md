@@ -677,6 +677,67 @@ The tests cover order and completeness across several batches, the timer
 flushing a partial batch, a failed Redis surfacing as an error (rather than
 records being dropped), use after `Close`, and `MaxLen` trimming.
 
+#### Run the shared conformance suite
+
+The tests above check what is specific to Redis Streams. The part of the
+contract every sink shares is covered by
+[`streamtest.RunSinkConformance`](../../pkg/streamtest/sink_conformance.go).
+Every in-tree sink runs the same suite in
+[`pkg/sink/conformance_test.go`](../../pkg/sink/conformance_test.go). Add it
+to `redissink_test.go`:
+
+```go
+import "github.com/stellar-optics/stellar-prism/pkg/streamtest"
+
+func TestConformance(t *testing.T) {
+	streamtest.RunSinkConformance(t, func(t testing.TB) streamtest.SinkHarness {
+		mr := miniredis.RunT(t)
+		client := redis.NewClient(&redis.Options{Addr: mr.Addr(), MaxRetries: -1})
+		t.Cleanup(func() { _ = client.Close() })
+		s, err := New(context.Background(), Options{Client: client, Stream: "prism:test"})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		return streamtest.SinkHarness{
+			Sink: s,
+			// How many records reached the destination so far.
+			Delivered: func() int {
+				n, _ := client.XLen(context.Background(), "prism:test").Result()
+				return int(n)
+			},
+		}
+	})
+}
+```
+
+The factory runs once per check, so every check gets a fresh sink and a
+fresh destination. The suite runs these checks:
+
+| Check | Rule |
+| --- | --- |
+| `EmitThenFlushDelivers` | every record `Emit` accepted has reached the destination when `Flush` returns |
+| `FlushWithoutRecords` | `Flush` on a fresh sink succeeds and delivers nothing, twice |
+| `RepeatedFlushDoesNotRedeliver` | a second `Flush` does not deliver the same records again |
+| `EmitDoesNotModifyTheRecord` | the record, and the event it points to, are left exactly as given |
+| `EmitBatchDelivers` | `stream.BatchSink` only: a batch is delivered in full, and an empty batch is a no-op |
+| `EmitContextDelivers` | `stream.ContextSink` only: `EmitContext` behaves like `Emit` |
+| `CloseIsIdempotent` | `io.Closer` only: `Close` succeeds, and a second `Close` returns nil |
+| `EmitAfterCloseFails` | `io.Closer` only: `Emit` and `EmitBatch` on a closed sink return an error, and `Flush` does not panic |
+| `ConcurrentEmit` | only when `SinkHarness.ConcurrentEmit` is set: `Emit` from eight goroutines delivers every record once |
+
+Every call runs under a timeout (`SinkHarness.Timeout`, default 10s), so a
+deadlock fails the check instead of hanging `go test`. A panic is reported as
+a failure of the check that caused it. The other harness fields:
+
+- **`Delivered`**: leave it nil when the destination cannot be observed, such
+  as a metrics exporter. The suite then checks the error and lifecycle rules
+  only.
+- **`ConcurrentEmit`**: set it only if your sink promises that `Emit` is safe
+  from several goroutines. The tailer calls a sink from one goroutine, so this
+  is an extra promise. Run with `-race` for the check to mean anything.
+- **`Records`**: replaces the default fixture (four event records with
+  decodable XDR) when your sink only accepts some record kinds.
+
 ### Step 4: wire it into a stream
 
 Save as `cmd/prism-redis/main.go`:
@@ -825,6 +886,9 @@ To make a sink available as CLI flags on every streaming command:
    [`docs/cli/command_reference.md`](../cli/command_reference.md#additional-sinks).
 5. **Test it** table-driven, through the fake client: delivery, batching,
    error propagation, and `Close` stopping every goroutine.
+6. **Add it to the conformance table** in
+   [`pkg/sink/conformance_test.go`](../../pkg/sink/conformance_test.go), so it
+   runs `streamtest.RunSinkConformance` like every other in-tree sink.
 
 ## Checklist
 
@@ -837,3 +901,4 @@ To make a sink available as CLI flags on every streaming command:
 - [ ] Records are never mutated; output carries `Record.ID` for de-duplication
 - [ ] JSON output uses `sink.MarshalRecord` so it matches `--json`
 - [ ] Tests run offline (a fake client or an in-process server) and pass with `-race`
+- [ ] `streamtest.RunSinkConformance` passes against the sink

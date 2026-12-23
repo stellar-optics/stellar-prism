@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"sync"
@@ -66,10 +65,8 @@ type Checkpoint struct {
 	// RecordedAt is when the checkpoint was taken. Retention is measured
 	// against it.
 	RecordedAt time.Time `json:"recorded_at"`
-	// Mode is the checkpoint mode that was in effect when this checkpoint
-	// was recorded. One of "record", "page", or "ledger". When resuming,
-	// the mode stored in the state file is used to determine how to
-	// interpret the resume position.
+	// Mode is the checkpoint mode ("record", "page" or "ledger") of the run
+	// that recorded this checkpoint.
 	Mode string `json:"mode,omitempty"`
 }
 
@@ -98,11 +95,20 @@ type State struct {
 	LastID string `json:"last_id"`
 	// UpdatedAt is when the position was last persisted.
 	UpdatedAt time.Time `json:"updated_at"`
-	// CheckpointMode is the mode in which checkpoints are recorded. One of
-	// "record", "page", or "ledger". This mode determines how the resume
-	// position is interpreted when the stream is restarted. The mode is
-	// stored in the state file so that --resume uses the correct mode.
+	// CheckpointMode is the checkpoint mode ("record", "page" or "ledger")
+	// of the run that saved this position, which says how much a crash of
+	// that run could have replayed. Resuming does not depend on it: every
+	// mode saves a position that resumes after the last flushed record.
+	// A file written before modes existed loads as "page".
 	CheckpointMode string `json:"checkpoint_mode,omitempty"`
+	// DedupWindow holds the most recent de-duplication fingerprints (see
+	// EventKey), oldest first, as they stood when this position was saved.
+	// The tailer reloads them into Options.DedupWindow at startup and when
+	// it takes over leadership, so records replayed from just before the
+	// checkpoint are still recognised after a restart or failover. Its
+	// length is bounded by the persisting run's Options.DedupPersist; it is
+	// empty when no window was configured.
+	DedupWindow []string `json:"dedup_window,omitempty"`
 	// History is the checkpoint journal, oldest first. StateFile.Save
 	// maintains it: a caller that leaves it nil keeps the persisted history
 	// and has a checkpoint appended at most once per checkpoint interval.
@@ -264,15 +270,22 @@ func (s *StateFile) withFileLock(fn func() error) (err error) {
 	if !s.partitioned() {
 		return fn()
 	}
-	f, err := os.OpenFile(s.lockPath(), os.O_CREATE|os.O_RDWR, 0o600)
+	return withStatePathLock(s.path, fn)
+}
+
+// withStatePathLock runs fn holding the exclusive cross-process lock on
+// <path>.lock that every writer of a shared state file takes.
+func withStatePathLock(path string, fn func() error) (err error) {
+	lockPath := path + ".lock"
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return fmt.Errorf("opening state lock %q: %w", s.lockPath(), err)
+		return fmt.Errorf("opening state lock %q: %w", lockPath, err)
 	}
 	defer func() {
 		err = errors.Join(err, unlockFile(f), f.Close())
 	}()
 	if err := lockFile(f, true, true); err != nil {
-		return fmt.Errorf("locking shared state file %q: %w", s.path, err)
+		return fmt.Errorf("locking shared state file %q: %w", path, err)
 	}
 	return fn()
 }
@@ -388,8 +401,16 @@ func normalize(st State) State {
 // reported as an error wrapping the underlying cause — silently starting
 // over would re-emit the whole stream, which is exactly what durable cursors
 // exist to prevent.
+//
+// A shared file is read under the same cross-process lock as Save, so a
+// reader never holds the file open while another process replaces it:
+// Windows refuses to replace a file that another handle has open.
 func (s *StateFile) Load() (State, error) {
-	doc, err := s.readDocument()
+	var doc stateDocument
+	err := s.withFileLock(func() (err error) {
+		doc, err = s.readDocument()
+		return err
+	})
 	if err != nil {
 		return State{}, err
 	}
@@ -554,6 +575,7 @@ func (s *StateFile) mergeHistory(prev, st State, now time.Time) []Checkpoint {
 		PagingToken: token,
 		LastID:      st.LastID,
 		RecordedAt:  at.UTC(),
+		Mode:        st.CheckpointMode,
 	})
 }
 
@@ -687,6 +709,9 @@ func (s *StateFile) Rewind(target uint32) (string, error) {
 			return fmt.Errorf("writing state backup: %w", err)
 		}
 		current.Ledger, current.PagingToken, current.Cursor, current.LastID = target, "", "", ""
+		// The persisted window would suppress exactly the records the
+		// rewind asks to see again.
+		current.DedupWindow = nil
 		current.UpdatedAt = time.Now().UTC()
 		current.Version = StateVersion
 		if current.History == nil {
@@ -706,12 +731,6 @@ func (s *StateFile) Rewind(target uint32) (string, error) {
 
 // writeAtomic replaces the file with data through a synced temporary file
 // and a rename. The caller holds mu and, for a shared file, the file lock.
-//
-// On Windows, os.Rename can fail if there are still handles open to the
-// destination file. We handle this by deleting the destination first
-// (releasing any sharing handles), then renaming the temp file. On Unix,
-// os.Rename is used as before, which is atomic when no other process has
-// the file open.
 //
 // The rename is best-effort: if it fails, the previous state is preserved
 // and the error is returned. The temp file is always cleaned up via the
@@ -745,16 +764,15 @@ func (s *StateFile) writeAtomic(data []byte, pattern string) error {
 		return fmt.Errorf("closing state file %q: %w", tmpName, err)
 	}
 
-	// On Windows, os.Rename can fail if other handles are open to the
-	// destination file. To work around this, delete the destination first
-	// (releasing any sharing handles), then rename the temp file.
-	// On Unix, os.Rename is atomic when no other process has the file open.
+	// os.Rename replaces the destination in one step on every platform (on
+	// Windows it is MoveFileEx with MOVEFILE_REPLACE_EXISTING). The
+	// destination is never deleted first: a crash between a delete and the
+	// rename would leave no state file at all, and the next run would start
+	// from its configured position instead of the saved one. Deleting would
+	// not help Windows either, which refuses to delete a file another handle
+	// has open just as it refuses to replace it; that is why a shared file
+	// is only ever read under the lock.
 	var osErr error
-	if runtime.GOOS == "windows" {
-		// Delete the destination if it exists; this releases any handles
-		// that might be blocking the subsequent rename.
-		os.Remove(s.path)
-	}
 	if err := os.Rename(tmpName, s.path); err != nil {
 		osErr = err
 	}

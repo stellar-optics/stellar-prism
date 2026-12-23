@@ -40,118 +40,107 @@ const (
 // commands. Every one is off unless its flag is set, so default behaviour is
 // unchanged and no network is touched.
 type sinkFlags struct {
-	webhookURL                string
-	webhookSecret             string
-	webhookBatch              int
-	webhookTimeout            time.Duration
-	webhookConcurrency        int
-	webhookMaxRetry           int
-	webhookRequestTimeout     time.Duration
-	webhookInitialBackoff     time.Duration
-	webhookMaxBackoff         time.Duration
-	cloudURL                  string
-	cloudProvider             string
-	cloudBucket               string
-	cloudPrefix               string
-	cloudRegion               string
-	cloudRecords              int
-	cloudBytes                int
-	cloudTimeout              time.Duration
-	cloudCompress             bool
-	metricsAddr               string
-	fileRotatePath            string
-	fileRotateMaxMB           int64
-	fileRotateBackups         int
-	fileRotateCompress        bool
-	syslogAddress             string
-	syslogFormat              string
-	syslogFacility            string
-	syslogAppName             string
-	esURL                     string
-	esIndex                   string
-	esUsername                string
-	esPassword                string
-	esAPIKey                  string
-	esBatchSize               int
-	esFlushInterval           time.Duration
-	natsURL                   string
-	natsSubject               string
-	natsJetStream             bool
-	zmqPubEndpoint            string
-	zmqEndpoint               string
-	zmqTopic                  string
-	auditFile                 string
-	auditKeyFile              string
-	auditCheckpoint           int
-	parquetDir                string
-	parquetCodec              string
-	parquetRowGroupSize       int64
-	parquetMaxSizeMB          int64
-	amqpURL                   string
-	amqpQueue                 string
-	amqpExchange              string
-	fanoutAsync               bool
-	fanoutBuffer              int
-	fanoutOverflow            string
-	fanoutDLQPath             string
-	clickhouseAddr            string
-	clickhouseDB              string
-	clickhouseUser            string
-	clickhousePassword        string
-	clickhouseBatchSize       int
-	sqsQueue                  string
-	snsTopic                  string
-	awsRegion                 string
-	awsBatchSize              int
-	awsFlushInterval          time.Duration
-	pubsubTopic               string
-	pubsubOrdering            string
-	timescaleDSN              string
-	timescaleTable            string
-	timescaleBatchSize        int
-	timescaleFlushInterval    time.Duration
-	timescaleTransactional    bool
-	timescaleCursorTable      string
-	timescaleCursorKey        string
-	timescaleLeaseTable       string
-	timescaleLeaseName        string
-	sqlitePath                string
-	sqliteTable               string
-	sqliteBatchSize           int
-	sqliteFlushInterval       time.Duration
-	sqliteFlushTimeout        time.Duration
-	sqliteRetentionMaxAge     time.Duration
-	sqliteRetentionRecords    int64
-	azureEventHubName         string
-	azureNamespace            string
-	azureConnectionString     string
-	azureTenantID             string
-	azureClientID             string
-	azureClientSecret         string
-	azureManagedIdentity      bool
-	azureManagedIdentityID    string
-	azureEventHubBatchSize    int
-	azureEventHubTimeout      time.Duration
-	azureEventHubMaxRetries   int
-	azureEventHubBackoff      time.Duration
-	azureEventHubMaxBackoff   time.Duration
-	azureServiceBusQueue      string
-	azureServiceBusTopic      string
-	azureServiceBusBatchSize  int
-	azureServiceBusTimeout    time.Duration
-	azureServiceBusRetries    int
-	azureServiceBusBackoff    time.Duration
-	azureServiceBusMaxBackoff time.Duration
-	azureFlushInterval        time.Duration
-	alertRules                []string
-	alertTelegramToken        string
-	alertTelegramChatID       string
-	alertTelegramEndpoint     string
-	alertPagerDutyRoutingKey  string
-	alertPagerDutyEndpoint    string
-	metrics                   *sink.Prometheus
-	otelMetrics               *sink.OTelMetrics
-	constructedSinks          []io.Closer
+	webhookURL               string
+	webhookSecret            string
+	webhookBatch             int
+	webhookTimeout           time.Duration
+	webhookConcurrency       int
+	webhookMaxRetry          int
+	cloudURL                 string
+	cloudProvider            string
+	cloudBucket              string
+	cloudPrefix              string
+	cloudRegion              string
+	cloudRecords             int
+	cloudBytes               int
+	cloudTimeout             time.Duration
+	cloudCompress            bool
+	metricsAddr              string
+	fileRotatePath           string
+	fileRotateMaxMB          int64
+	fileRotateBackups        int
+	fileRotateCompress       bool
+	syslogAddress            string
+	syslogFormat             string
+	syslogFacility           string
+	syslogAppName            string
+	esURL                    string
+	esIndex                  string
+	esUsername               string
+	esPassword               string
+	esAPIKey                 string
+	esBatchSize              int
+	esFlushInterval          time.Duration
+	natsURL                  string
+	natsSubject              string
+	natsJetStream            bool
+	zmqPubEndpoint           string
+	zmqEndpoint              string
+	zmqTopic                 string
+	auditFile                string
+	auditKeyFile             string
+	auditCheckpoint          int
+	parquetDir               string
+	parquetCodec             string
+	parquetRowGroupSize      int64
+	parquetMaxSizeMB         int64
+	amqpURL                  string
+	amqpQueue                string
+	amqpExchange             string
+	fanoutAsync              bool
+	fanoutBuffer             int
+	fanoutOverflow           string
+	fanoutDLQPath            string
+	failurePolicy            string
+	failureDLQPath           string
+	breakerThreshold         int
+	breakerCooldown          time.Duration
+	clickhouseAddr           string
+	clickhouseDB             string
+	clickhouseUser           string
+	clickhousePassword       string
+	clickhouseBatchSize      int
+	sqsQueue                 string
+	snsTopic                 string
+	awsRegion                string
+	awsBatchSize             int
+	awsFlushInterval         time.Duration
+	pubsubTopic              string
+	pubsubOrdering           string
+	timescaleDSN             string
+	timescaleTable           string
+	timescaleBatchSize       int
+	timescaleFlushInterval   time.Duration
+	alertRules               []string
+	alertTelegramToken       string
+	alertTelegramChatID      string
+	alertTelegramEndpoint    string
+	alertPagerDutyRoutingKey string
+	alertPagerDutyEndpoint   string
+	execCommand              string
+	execArgs                 []string
+	execEnv                  []string
+	execInheritEnv           bool
+	execDir                  string
+	execAck                  bool
+	execRestart              string
+	execMaxRestarts          int
+	execBackoff              time.Duration
+	execMaxBackoff           time.Duration
+	execTimeout              time.Duration
+	execShutdownTimeout      time.Duration
+	metrics                  *sink.Prometheus
+	otelMetrics              *sink.OTelMetrics
+	constructedSinks         []io.Closer
+}
+
+// execFlagNames are the --sink-exec-* options, which mean nothing without
+// --sink-exec.
+var execFlagNames = []string{
+	"sink-exec-arg", "sink-exec-env", "sink-exec-inherit-env", "sink-exec-dir",
+	"sink-exec-ack", "sink-exec-restart", "sink-exec-max-restarts",
+	"sink-exec-backoff", "sink-exec-max-backoff", "sink-exec-timeout",
+	"sink-exec-shutdown-timeout",
 }
 
 // newTimescaleSink is overridden in tests to inject a fake TimescaleDatabase
@@ -219,7 +208,7 @@ func (s *sinkFlags) register(cmd *cobra.Command) {
 		"gzip rotated --sink-file-rotate archives in the background")
 
 	flags.StringVar(&s.syslogAddress, "syslog-address", "",
-		"send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514")
+		"send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors)")
 	flags.StringVar(&s.syslogAddress, "sink-syslog", "",
 		"alias for --syslog-address")
 	flags.StringVar(&s.syslogFormat, "syslog-format", string(sink.SyslogRFC5424),
@@ -268,6 +257,14 @@ func (s *sinkFlags) register(cmd *cobra.Command) {
 		`what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq"`)
 	flags.StringVar(&s.fanoutDLQPath, "sink-fanout-dlq", "",
 		"NDJSON file that receives overflowed records when --sink-fanout-overflow=dlq")
+	flags.StringVar(&s.failurePolicy, "sink-failure-policy", string(sink.MultiSinkFailFast),
+		`what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq`)
+	flags.StringVar(&s.failureDLQPath, "sink-failure-dlq", "",
+		"file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay")
+	flags.IntVar(&s.breakerThreshold, "sink-breaker-threshold", sink.DefaultBreakerThreshold,
+		"consecutive failed deliveries that open an output's circuit breaker; a negative value disables the breaker")
+	flags.DurationVar(&s.breakerCooldown, "sink-breaker-cooldown", sink.DefaultBreakerCooldown,
+		"how long an open circuit breaker rejects deliveries before it lets one probe through")
 	flags.StringVar(&s.clickhouseAddr, "clickhouse-addr", "", "ClickHouse native TCP endpoint (host:port, default port 9000)")
 	flags.StringVar(&s.clickhouseDB, "clickhouse-db", "default", "ClickHouse database name")
 	flags.StringVar(&s.clickhouseUser, "clickhouse-user", "default", "ClickHouse user")
@@ -361,7 +358,34 @@ func (s *sinkFlags) register(cmd *cobra.Command) {
 	flags.StringVar(&s.alertPagerDutyEndpoint, "alert-pagerduty-endpoint", "",
 		"override PagerDuty Events API v2 endpoint URL (default https://events.pagerduty.com/v2/enqueue)")
 
+	flags.StringVar(&s.execCommand, "sink-exec", "",
+		"also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md)")
+	flags.StringArrayVar(&s.execArgs, "sink-exec-arg", nil,
+		"argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order)")
+	flags.StringArrayVar(&s.execEnv, "sink-exec-env", nil,
+		"KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable)")
+	flags.BoolVar(&s.execInheritEnv, "sink-exec-inherit-env", false,
+		"pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables)")
+	flags.StringVar(&s.execDir, "sink-exec-dir", "",
+		"working directory for --sink-exec (default prism's)")
+	flags.BoolVar(&s.execAck, "sink-exec-ack", false,
+		"wait for --sink-exec to write one line to its stdout per record before counting the record delivered")
+	flags.StringVar(&s.execRestart, "sink-exec-restart", string(sink.ExecRestartOnFailure),
+		`when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always"`)
+	flags.IntVar(&s.execMaxRestarts, "sink-exec-max-restarts", sink.DefaultExecMaxRestarts,
+		"consecutive --sink-exec restarts before the stream stops (-1 restarts without limit)")
+	flags.DurationVar(&s.execBackoff, "sink-exec-backoff", sink.DefaultExecInitialBackoff,
+		"wait before the first --sink-exec restart; doubles for each consecutive restart")
+	flags.DurationVar(&s.execMaxBackoff, "sink-exec-max-backoff", sink.DefaultExecMaxBackoff,
+		"longest wait between --sink-exec restarts")
+	flags.DurationVar(&s.execTimeout, "sink-exec-timeout", sink.DefaultExecWriteTimeout,
+		"how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely)")
+	flags.DurationVar(&s.execShutdownTimeout, "sink-exec-shutdown-timeout", sink.DefaultExecShutdownTimeout,
+		"how long --sink-exec may take to exit after end of input before it is killed")
+
 	registerSecretFlags(cmd)
+	registerFlagCompletion(cmd, "sink-exec-restart",
+		string(sink.ExecRestartNever), string(sink.ExecRestartOnFailure), string(sink.ExecRestartAlways))
 	registerFlagCompletion(cmd, "cloud-provider", "s3", "gcs")
 	registerFlagCompletion(cmd, "parquet-codec", "snappy", "zstd", "gzip", "uncompressed")
 	registerFlagCompletion(cmd, "pubsub-ordering", string(sink.PubSubOrderingContract), string(sink.PubSubOrderingNone))
@@ -506,6 +530,24 @@ func (s *sinkFlags) validate(cmd *cobra.Command) error {
 	if overflow == sink.OverflowDLQ && s.fanoutDLQPath == "" {
 		return fmt.Errorf("--sink-fanout-overflow=dlq requires --sink-fanout-dlq")
 	}
+	switch sink.MultiSinkPolicy(s.failurePolicy) {
+	case "", sink.MultiSinkFailFast, sink.MultiSinkAbortAll, sink.MultiSinkBestEffort:
+	case sink.MultiSinkDLQ, sink.MultiSinkContinueAndDLQ:
+		if s.failureDLQPath == "" {
+			return fmt.Errorf("--sink-failure-policy=dlq requires --sink-failure-dlq")
+		}
+	default:
+		return fmt.Errorf(`invalid --sink-failure-policy %q: want "fail-fast", "best-effort" or "dlq"`, s.failurePolicy)
+	}
+	// Zero means "the default" to sink.NewMultiSink, which is what a
+	// sinkFlags built in code without these fields gets. Typed on the
+	// command line, 0 more likely means "off", so it is refused with a hint.
+	if s.breakerThreshold == 0 && flagChanged(cmd, "sink-breaker-threshold") {
+		return fmt.Errorf("--sink-breaker-threshold must not be zero; use a negative value to disable the breaker")
+	}
+	if s.breakerCooldown < 0 || (s.breakerCooldown == 0 && flagChanged(cmd, "sink-breaker-cooldown")) {
+		return fmt.Errorf("--sink-breaker-cooldown must be greater than zero")
+	}
 	if s.clickhouseAddr != "" && s.clickhouseBatchSize <= 0 {
 		return fmt.Errorf("--clickhouse-batch-size must be greater than zero")
 	}
@@ -610,7 +652,75 @@ func (s *sinkFlags) validate(cmd *cobra.Command) error {
 			return fmt.Errorf("--max-backups must not be negative")
 		}
 	}
+	if err := s.validateExec(cmd); err != nil {
+		return err
+	}
 	return s.validateAudit(cmd)
+}
+
+// validateExec checks the --sink-exec options, so a bad combination fails
+// before any command is started or RPC call made.
+func (s *sinkFlags) validateExec(cmd *cobra.Command) error {
+	if s.execCommand == "" {
+		for _, name := range execFlagNames {
+			if flagChanged(cmd, name) {
+				return fmt.Errorf("--%s requires --sink-exec", name)
+			}
+		}
+		return nil
+	}
+	if strings.TrimSpace(s.execCommand) == "" {
+		return fmt.Errorf("--sink-exec must not be blank")
+	}
+	switch sink.ExecRestartPolicy(s.execRestart) {
+	case "", sink.ExecRestartNever, sink.ExecRestartOnFailure, sink.ExecRestartAlways:
+	default:
+		return fmt.Errorf(`invalid --sink-exec-restart %q: want "never", "on-failure" or "always"`, s.execRestart)
+	}
+	if s.execMaxRestarts == 0 || s.execMaxRestarts < -1 {
+		return fmt.Errorf("--sink-exec-max-restarts must be -1 or at least 1; use --sink-exec-restart never to disable restarts")
+	}
+	if s.execBackoff <= 0 || s.execMaxBackoff <= 0 {
+		return fmt.Errorf("--sink-exec-backoff and --sink-exec-max-backoff must be greater than zero")
+	}
+	if s.execMaxBackoff < s.execBackoff {
+		return fmt.Errorf("--sink-exec-max-backoff must not be less than --sink-exec-backoff")
+	}
+	if s.execTimeout < 0 {
+		return fmt.Errorf("--sink-exec-timeout must not be negative")
+	}
+	if s.execShutdownTimeout <= 0 {
+		return fmt.Errorf("--sink-exec-shutdown-timeout must be greater than zero")
+	}
+	return nil
+}
+
+// execOptions translates the flags into sink.ExecOptions. On the command
+// line a zero --sink-exec-timeout means "wait indefinitely", which the
+// library spells as a negative timeout.
+func (s *sinkFlags) execOptions(decode bool) sink.ExecOptions {
+	timeout := s.execTimeout
+	if timeout == 0 {
+		timeout = -1
+	}
+	return sink.ExecOptions{
+		Command:         s.execCommand,
+		Args:            s.execArgs,
+		Env:             s.execEnv,
+		InheritEnv:      s.execInheritEnv,
+		Dir:             s.execDir,
+		Decode:          decode,
+		Ack:             s.execAck,
+		WriteTimeout:    timeout,
+		ShutdownTimeout: s.execShutdownTimeout,
+		Restart:         sink.ExecRestartPolicy(s.execRestart),
+		MaxRestarts:     s.execMaxRestarts,
+		InitialBackoff:  s.execBackoff,
+		MaxBackoff:      s.execMaxBackoff,
+		OnRestart: func(attempt int, cause error) {
+			fmt.Fprintf(os.Stderr, "prism: restarting --sink-exec (attempt %d): %v\n", attempt, cause)
+		},
+	}
 }
 
 // validateAudit checks the audit trail options.
@@ -761,7 +871,10 @@ func (s *sinkFlags) addTo(base stream.Sink, decode bool, onAsyncError func(error
 	}
 
 	if s.syslogAddress != "" {
-		conn, dialErr := sink.DialSyslog(s.syslogAddress)
+		// The writer redials after a collector restart and bounds every write
+		// with a deadline (#540), so a dead or stalled collector cannot wedge
+		// the stream.
+		conn, dialErr := sink.DialSyslogWriter(s.syslogAddress, sink.SyslogDialOptions{})
 		if dialErr != nil {
 			return nil, dialErr
 		}
@@ -932,66 +1045,13 @@ func (s *sinkFlags) addTo(base stream.Sink, decode bool, onAsyncError func(error
 		s.constructedSinks = append(s.constructedSinks, client)
 		sinks = append(sinks, p)
 	}
-	if s.sqlitePath != "" {
-		sqliteSink, sqliteErr := sink.NewSQLite(context.Background(), sink.SQLiteConfig{
-			Path:                s.sqlitePath,
-			Table:               s.sqliteTable,
-			BatchSize:           s.sqliteBatchSize,
-			FlushInterval:       s.sqliteFlushInterval,
-			FlushTimeout:        s.sqliteFlushTimeout,
-			RetentionMaxAge:     s.sqliteRetentionMaxAge,
-			RetentionMaxRecords: s.sqliteRetentionRecords,
-		})
-		if sqliteErr != nil {
-			return nil, sqliteErr
+	if s.execCommand != "" {
+		execSink, execErr := sink.NewExecSink(s.execOptions(decode))
+		if execErr != nil {
+			return nil, execErr
 		}
-		s.constructedSinks = append(s.constructedSinks, sqliteSink)
-		sinks = append(sinks, sqliteSink)
-	}
-	if s.azureEventHubName != "" {
-		ehSink, ehErr := sink.NewAzureEventHubsSink(context.Background(), sink.AzureEventHubsConfig{
-			Auth:           s.azureAuth(),
-			EventHubName:   s.azureEventHubName,
-			BatchSize:      s.azureEventHubBatchSize,
-			Timeout:        s.azureEventHubTimeout,
-			MaxRetries:     s.azureEventHubMaxRetries,
-			InitialBackoff: s.azureEventHubBackoff,
-			MaxBackoff:     s.azureEventHubMaxBackoff,
-			Decode:         decode,
-		})
-		if ehErr != nil {
-			return nil, ehErr
-		}
-		s.constructedSinks = append(s.constructedSinks, ehSink)
-		sinks = append(sinks, s.batchAzureSink(ehSink, s.azureEventHubBatchSize, observeError))
-	}
-	addServiceBus := func(queue, topic string) error {
-		if queue == "" && topic == "" {
-			return nil
-		}
-		sbSink, sbErr := sink.NewAzureServiceBusSink(context.Background(), sink.AzureServiceBusConfig{
-			Auth:           s.azureAuth(),
-			Queue:          queue,
-			Topic:          topic,
-			BatchSize:      s.azureServiceBusBatchSize,
-			Timeout:        s.azureServiceBusTimeout,
-			MaxRetries:     s.azureServiceBusRetries,
-			InitialBackoff: s.azureServiceBusBackoff,
-			MaxBackoff:     s.azureServiceBusMaxBackoff,
-			Decode:         decode,
-		})
-		if sbErr != nil {
-			return sbErr
-		}
-		s.constructedSinks = append(s.constructedSinks, sbSink)
-		sinks = append(sinks, s.batchAzureSink(sbSink, s.azureServiceBusBatchSize, observeError))
-		return nil
-	}
-	if err := addServiceBus(s.azureServiceBusQueue, ""); err != nil {
-		return nil, err
-	}
-	if err := addServiceBus("", s.azureServiceBusTopic); err != nil {
-		return nil, err
+		s.constructedSinks = append(s.constructedSinks, execSink)
+		sinks = append(sinks, execSink)
 	}
 	if dsn := s.resolvedTimescaleDSN(); dsn != "" {
 		tsSink, tsErr := newTimescaleSink(context.Background(), dsn, sink.TimescaleConfig{
@@ -1041,7 +1101,23 @@ func (s *sinkFlags) addTo(base stream.Sink, decode bool, onAsyncError func(error
 		s.constructedSinks = append(s.constructedSinks, async)
 		return async, nil
 	}
-	return sink.NewMultiSink(sinks, sink.MultiSinkOptions{Policy: sink.MultiSinkAbortAll})
+	opts := sink.MultiSinkOptions{
+		Policy:           sink.MultiSinkPolicy(s.failurePolicy),
+		OnError:          observeError,
+		BreakerThreshold: s.breakerThreshold,
+		BreakerCooldown:  s.breakerCooldown,
+	}
+	if p := sink.MultiSinkPolicy(s.failurePolicy); p == sink.MultiSinkDLQ || p == sink.MultiSinkContinueAndDLQ {
+		file, openErr := os.OpenFile(s.failureDLQPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if openErr != nil {
+			return nil, fmt.Errorf("opening the sink failure dead letter queue: %w", openErr)
+		}
+		s.constructedSinks = append(s.constructedSinks, file)
+		// Dead letter entries in the DLQ format, so `prism dlq replay` can
+		// send them again once the output is back.
+		opts.OnFailure = sink.DeadLetterTo(file, nil)
+	}
+	return sink.NewMultiSink(sinks, opts)
 }
 
 func (s *sinkFlags) batchAzureSink(inner stream.Sink, batchSize int, onError func(error)) stream.Sink {
@@ -1224,4 +1300,15 @@ func (s *sinkFlags) objectStore() (sink.ObjectStore, error) {
 	default:
 		return nil, fmt.Errorf(`invalid --cloud-provider %q: want "s3" or "gcs"`, s.cloudProvider)
 	}
+}
+
+// flagChanged reports whether the user set the named flag on cmd. It is
+// false for a nil command or a flag cmd does not define, as when a test
+// builds the flag structs directly.
+func flagChanged(cmd *cobra.Command, name string) bool {
+	if cmd == nil {
+		return false
+	}
+	f := cmd.Flags().Lookup(name)
+	return f != nil && f.Changed
 }

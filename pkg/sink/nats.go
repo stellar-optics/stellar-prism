@@ -39,6 +39,7 @@ type NATSSink struct {
 	publisher any
 	subject   *template.Template
 	decode    bool
+	lifecycle closeOnce
 }
 
 func NewNATSSink(opts NATSOptions) (*NATSSink, error) {
@@ -73,6 +74,9 @@ func NewNATSSink(opts NATSOptions) (*NATSSink, error) {
 }
 
 func (s *NATSSink) Emit(r stream.Record) error {
+	if err := s.lifecycle.checkOpen("nats"); err != nil {
+		return err
+	}
 	var subject bytes.Buffer
 	data := subjectTemplateData(r)
 	if err := s.subject.Execute(&subject, data); err != nil {
@@ -144,6 +148,9 @@ func subjectTemplateData(r stream.Record) struct {
 }
 func (s *NATSSink) Flush() error { return nil }
 func (s *NATSSink) Close() error {
+	if !s.lifecycle.markClosed() {
+		return nil
+	}
 	if c, ok := s.publisher.(interface{ Close() error }); ok {
 		return c.Close()
 	}

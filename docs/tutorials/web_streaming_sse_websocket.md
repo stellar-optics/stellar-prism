@@ -15,6 +15,12 @@ This tutorial is grounded in the implementation:
 [security hardening guide](../security/hardening.md) for listener defaults,
 TLS, and deployment hardening.
 
+The same endpoints are described machine-readably in
+[`docs/api/asyncapi.yaml`](../api/asyncapi.yaml) (the SSE and WebSocket
+streams and their messages) and [`docs/api/openapi.yaml`](../api/openapi.yaml)
+(the HTTP contract and the health and metrics endpoints), for generating
+clients; see [docs/api](../api/README.md).
+
 - [Start the broadcaster](#start-the-broadcaster)
 - [SSE: `/events`](#sse-events)
 - [WebSocket: `/ws`](#websocket-ws)

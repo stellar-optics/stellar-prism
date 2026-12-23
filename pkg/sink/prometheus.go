@@ -53,6 +53,7 @@ type Prometheus struct {
 	namespace string
 	buckets   []float64
 	now       func() time.Time
+	lifecycle closeOnce
 
 	mu             sync.Mutex
 	records        map[string]uint64
@@ -88,6 +89,12 @@ type Prometheus struct {
 
 	// rpcEndpoints holds the latest per-endpoint pool head, lag, and state.
 	rpcEndpoints []rpc.EndpointStatus
+	// rpcEndpoint is the primary RPC endpoint reported on prism_rpc_info.
+	rpcEndpoint string
+	// health, when set, is aggregated into the same scrape so one
+	// /metrics endpoint returns sink, health, runtime and process
+	// metrics instead of two overlapping exporters.
+	health *stream.HealthMonitor
 
 	server *metricsServer
 	// buildInfo is the build identity reported by prism_build_info. When
@@ -146,6 +153,9 @@ func NewPrometheus(opts PrometheusOptions) (*Prometheus, error) {
 
 // Emit implements stream.Sink.
 func (p *Prometheus) Emit(r stream.Record) error {
+	if err := p.lifecycle.checkOpen("prometheus"); err != nil {
+		return err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -156,6 +166,9 @@ func (p *Prometheus) Emit(r stream.Record) error {
 
 // EmitBatch implements stream.BatchSink, taking the lock once per batch.
 func (p *Prometheus) EmitBatch(records []stream.Record) error {
+	if err := p.lifecycle.checkOpen("prometheus"); err != nil {
+		return err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -203,6 +216,24 @@ func (p *Prometheus) SetRPCInfo(rpcVersion, captiveCoreVersion string, protocolV
 	p.captiveCoreVersion = captiveCoreVersion
 	p.protocolVersion = protocolVersion
 	p.rpcInfoSet = true
+	p.mu.Unlock()
+}
+
+// SetHealthMonitor aggregates the health monitor's metrics into this
+// sink's scrape. The health server keeps serving /healthz and /readyz;
+// its /metrics remains for compatibility but the consolidated endpoint
+// is the one to scrape.
+func (p *Prometheus) SetHealthMonitor(m *stream.HealthMonitor) {
+	p.mu.Lock()
+	p.health = m
+	p.mu.Unlock()
+}
+
+// SetRPCEndpoint records the primary RPC endpoint reported as the
+// endpoint label on prism_rpc_info. Callers redact credentials first.
+func (p *Prometheus) SetRPCEndpoint(endpoint string) {
+	p.mu.Lock()
+	p.rpcEndpoint = endpoint
 	p.mu.Unlock()
 }
 
@@ -270,6 +301,10 @@ func (p *Prometheus) RecordAuthRejection() {
 	p.mu.Unlock()
 }
 
+// PrometheusPath is where the metrics server is documented to serve the
+// exposition (docs/api/openapi.yaml). Handler answers on any path.
+const PrometheusPath = "/metrics"
+
 // Handler returns an http.Handler serving the metrics in the Prometheus text
 // exposition format at any path.
 func (p *Prometheus) Handler() http.Handler {
@@ -299,6 +334,9 @@ func (p *Prometheus) Addr() string {
 
 // Close stops the metrics server. It is safe to call more than once.
 func (p *Prometheus) Close() error {
+	if !p.lifecycle.markClosed() {
+		return nil
+	}
 	p.mu.Lock()
 	server := p.server
 	p.server = nil
@@ -439,11 +477,12 @@ func (p *Prometheus) gather() string {
 	build := p.namespace + "_build_info"
 	fmt.Fprintf(&b, "# HELP %s Build identity of the running prism binary.\n", build)
 	fmt.Fprintf(&b, "# TYPE %s gauge\n", build)
-	fmt.Fprintf(&b, "%s{version=%s,commit=%s,modified=%s,go_version=%s,go_stellar_sdk=%s,stellar_xdr_lens=%s} 1\n",
+	fmt.Fprintf(&b, "%s{version=%s,commit=%s,modified=%s,goversion=%s,go_version=%s,go_stellar_sdk=%s,stellar_xdr_lens=%s} 1\n",
 		build,
 		promQuote(info.Version),
 		promQuote(info.Commit),
 		promQuote(strconv.FormatBool(info.Modified)),
+		promQuote(info.GoVersion),
 		promQuote(info.GoVersion),
 		promQuote(info.StellarGoSDK),
 		promQuote(info.StellarXDRLens))
@@ -452,8 +491,9 @@ func (p *Prometheus) gather() string {
 		rpcInfo := p.namespace + "_rpc_info"
 		fmt.Fprintf(&b, "# HELP %s RPC server version, captive-core version and protocol version.\n", rpcInfo)
 		fmt.Fprintf(&b, "# TYPE %s gauge\n", rpcInfo)
-		fmt.Fprintf(&b, "%s{rpc_version=%s,captive_core_version=%s,protocol_version=%s} 1\n",
+		fmt.Fprintf(&b, "%s{endpoint=%s,rpc_version=%s,captive_core_version=%s,protocol_version=%s} 1\n",
 			rpcInfo,
+			promQuote(p.rpcEndpoint),
 			promQuote(p.rpcVersion),
 			promQuote(p.captiveCoreVersion),
 			promQuote(strconv.FormatUint(uint64(p.protocolVersion), 10)),
@@ -497,6 +537,17 @@ func (p *Prometheus) gather() string {
 			}
 		}
 	}
+
+	if p.health != nil {
+		// The sink's rpc_info carries the endpoint label, so the health
+		// copy is dropped when both are known; no family is emitted twice.
+		if p.rpcInfoSet {
+			b.WriteString(p.health.MetricsTextWithoutRPCInfo(p.namespace))
+		} else {
+			b.WriteString(p.health.MetricsText(p.namespace))
+		}
+	}
+	writeRuntimeMetrics(&b)
 
 	return b.String()
 }

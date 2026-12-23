@@ -55,12 +55,15 @@ func (s *streamFlags) registerStateFlags(cmd *cobra.Command, before map[string]b
 			"(default: a hash of the command, its arguments and its filters)")
 	cmd.Flags().StringVar(&s.state.pruneAfter, "prune-after", defaultPruneAfter,
 		`drop --state-file history checkpoints older than this, e.g. "7d" or "36h"; the latest checkpoint and the resume cursor are always kept (0 keeps all)`)
-	cmd.Flags().StringVar(&s.state.checkpointMode, "checkpoint", "page",
-		`checkpoint mode: "record" (per record), "page" (per page, default), or "+
-			"ledger" (per ledger). Affects how the state file position is persisted and`+
-			`interpreted on resume`)
+	cmd.Flags().StringVar(&s.state.checkpointMode, "checkpoint", stream.CheckpointModePage,
+		`when to commit the stream position to --state-file or the cursor store: "page" (after every page), `+
+			`"ledger" (also at every ledger boundary, so a crash replays at most the ledger in progress; see --checkpoint-batch) `+
+			`or "record" (after every record)`)
 	cmd.Flags().DurationVar(&s.checkpointInterval, "checkpoint-interval", stream.DefaultCheckpointInterval,
 		"flush and checkpoint emitted progress at least this often when no page boundary arrives")
+	cmd.Flags().DurationVar(&s.checkpointBatch, "checkpoint-batch", stream.DefaultCheckpointBatch,
+		"with --checkpoint ledger, commit the ledgers that complete within this long of the last checkpoint together, "+
+			"with one flush and one state write (0 commits every ledger boundary on its own)")
 
 	s.state.operational = map[string]bool{}
 	cmd.Flags().VisitAll(func(f *pflag.Flag) {

@@ -90,6 +90,7 @@ prism [flags]
 * [prism audit-verify](prism_audit-verify.md)	 - Verify a tamper-evident audit trail
 * [prism benchmark](prism_benchmark.md)	 - Measure end-to-end ingestion and sink throughput
 * [prism completion](prism_completion.md)	 - Generate a shell autocompletion script
+* [prism config](prism_config.md)	 - Show or validate the resolved prism configuration
 * [prism contracts](prism_contracts.md)	 - Stream watched contract upgrades and state maintenance
 * [prism diff](prism_diff.md)	 - Diff transactions or follow contract storage changes
 * [prism dlq](prism_dlq.md)	 - Replay dead-lettered records from a DLQ file or directory
@@ -105,6 +106,7 @@ prism [flags]
 * [prism rewind](prism_rewind.md)	 - Rewind a state file so a stream can replay records
 * [prism serve](prism_serve.md)	 - Broadcast live contract events over SSE or WebSocket
 * [prism simulate](prism_simulate.md)	 - Continuously simulate a transaction template
+* [prism state](prism_state.md)	 - Inspect, verify, export, import, reset or rekey checkpoint state
 * [prism storage](prism_storage.md)	 - Stream contract storage changes
 * [prism trades](prism_trades.md)	 - Stream Stellar path payments and Soroban swap events
 * [prism transactions](prism_transactions.md)	 - Stream transactions, optionally filtered by status or envelope

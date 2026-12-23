@@ -1,0 +1,310 @@
+openapi: 3.0.3
+info:
+  title: prism HTTP endpoints
+  version: "1"
+  description: |
+    The plain HTTP endpoints a running prism process serves.
+
+    - `GET /events` is the Server-Sent Events stream of `prism serve --serve-sse`
+      (alias `--sse`). The SSE framing and the record payload are described as
+      messages in [asyncapi.yaml](asyncapi.yaml), which also covers the
+      WebSocket stream of `--serve-ws`.
+    - `/healthz`, `/readyz` and `/metrics` are the probes of `--health-port`,
+      served on `127.0.0.1:<port>`.
+    - `/metrics` is also the Prometheus exposition of `--metrics-addr`
+      (or `--metrics-port`), which answers on any path.
+
+    A test (`internal/apispec`) validates this document against the official
+    OpenAPI 3.0 schema and checks that its paths and methods are exactly the
+    routes the handlers serve.
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+servers:
+  - url: http://127.0.0.1:8080
+    description: "`prism serve --serve-sse 127.0.0.1:8080`; https when --tls-cert and --tls-key are set."
+tags:
+  - name: stream
+    description: Live contract events.
+  - name: health
+    description: Liveness, readiness and metrics probes.
+paths:
+  /events:
+    get:
+      tags: [stream]
+      operationId: streamEvents
+      summary: Stream live contract events as Server-Sent Events
+      description: |
+        Opens a `text/event-stream`. The stream starts with the comment
+        `: connected`, sends `: ping` every 15 seconds, and carries one SSE
+        event per record: `id:` is the record ID and `data:` is the record as
+        one line of JSON (see the `EventRecord` message in asyncapi.yaml).
+
+        The last 1,024 records are kept for replay. A client that reconnects
+        with `Last-Event-ID` receives every retained record after that ID; an
+        ID that is no longer retained is refused with 409. Replay does not
+        survive a restart, and a client that cannot keep up is disconnected
+        and may reconnect to replay.
+      parameters:
+        - $ref: "#/components/parameters/Contract"
+        - $ref: "#/components/parameters/Topic"
+        - name: Last-Event-ID
+          in: header
+          required: false
+          description: Resume after this record ID, from the replay buffer.
+          schema:
+            type: string
+            example: "0000000438086680576-0000000000"
+      security:
+        - {}
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The event stream. It stays open until the client or the server closes it.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum: [no-cache]
+          content:
+            text/event-stream:
+              schema:
+                type: string
+              example: |
+                : connected
+
+                id: 0000000438086680576-0000000000
+                data: {"kind":"event","id":"0000000438086680576-0000000000","ledger":102,"time":"2023-11-14T22:15:02Z","type":"contract","contract":"CBGSBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKKY3","tx":"ab","txIndex":1,"opIndex":0,"topicsXdr":["AAAAAwAAAAc="],"valueXdr":"AAAAAwAAAAc="}
+
+                : ping
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "409":
+          description: "`Last-Event-ID` is not in the replay history."
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: Last-Event-ID is not in replay history
+        "500":
+          description: The connection cannot be flushed incrementally, so it cannot stream.
+          content:
+            text/plain:
+              schema:
+                type: string
+        "503":
+          description: The broadcast is shutting down.
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: broadcast sink closed
+  /healthz:
+    servers:
+      - url: http://127.0.0.1:{port}
+        description: "`--health-port <port>`; always bound to loopback."
+        variables:
+          port:
+            default: "8086"
+    get:
+      tags: [health]
+      operationId: getHealthz
+      summary: Liveness probe
+      responses:
+        "200":
+          description: The stream is making progress.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Healthz"
+        "503":
+          description: The stream has stopped making progress.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Healthz"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowedGetHead"
+    head:
+      tags: [health]
+      operationId: headHealthz
+      summary: Liveness probe without a body
+      responses:
+        "200":
+          description: The stream is making progress.
+        "503":
+          description: The stream has stopped making progress.
+  /readyz:
+    servers:
+      - url: http://127.0.0.1:{port}
+        description: "`--health-port <port>`; always bound to loopback."
+        variables:
+          port:
+            default: "8086"
+    get:
+      tags: [health]
+      operationId: getReadyz
+      summary: Readiness probe
+      responses:
+        "200":
+          description: The stream is fit to serve.
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: ready
+        "503":
+          description: Not ready; the body says why.
+          content:
+            text/plain:
+              schema:
+                type: string
+        "405":
+          $ref: "#/components/responses/MethodNotAllowedGetHead"
+    head:
+      tags: [health]
+      operationId: headReadyz
+      summary: Readiness probe without a body
+      responses:
+        "200":
+          description: The stream is fit to serve.
+        "503":
+          description: Not ready.
+  /metrics:
+    servers:
+      - url: http://127.0.0.1:{port}
+        description: "`--health-port <port>`; always bound to loopback."
+        variables:
+          port:
+            default: "8086"
+      - url: http://{address}
+        description: "`--metrics-addr <host:port>`, or `--metrics-port <port>` on 127.0.0.1. Answers on any path."
+        variables:
+          address:
+            default: 127.0.0.1:9090
+    get:
+      tags: [health]
+      operationId: getMetrics
+      summary: Prometheus metrics
+      description: |
+        On the health server, the `<namespace>_health_*` gauges (`alive`,
+        `ready`, `up`, `active`, ...). On the `--metrics-addr` server, the
+        stream and sink counters. Both use the Prometheus text exposition
+        format, version 0.0.4.
+      responses:
+        "200":
+          description: The metrics.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: |
+                # HELP prism_health_alive Whether the stream is alive and making progress.
+                # TYPE prism_health_alive gauge
+                prism_health_alive 1
+        "405":
+          $ref: "#/components/responses/MethodNotAllowedGetHead"
+    head:
+      tags: [health]
+      operationId: headMetrics
+      summary: Prometheus metrics without a body
+      responses:
+        "200":
+          description: The metrics are available.
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        Required when `--serve-auth-token` (or `PRISM_SERVE_AUTH_TOKEN`) is set,
+        on the SSE, WebSocket and gRPC endpoints. The probes and metrics
+        endpoints take no token.
+  parameters:
+    Contract:
+      name: contract
+      in: query
+      required: false
+      description: |
+        Only records from these contracts. Repeat the parameter or separate
+        values with commas; values are ORed together and ANDed with `topic`.
+      style: form
+      explode: true
+      schema:
+        type: array
+        items:
+          type: string
+          example: CBGSBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKKY3
+    Topic:
+      name: topic
+      in: query
+      required: false
+      description: |
+        Only records with a topic segment matching one of these values: a raw
+        base64 XDR segment, the decoded symbol or string (`transfer`), or a
+        topic pattern. Repeat the parameter or separate values with commas.
+      style: form
+      explode: true
+      schema:
+        type: array
+        items:
+          type: string
+          example: transfer
+  responses:
+    Unauthorized:
+      description: A bearer token is required and was missing or wrong.
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+            example: Bearer realm="prism"
+      content:
+        text/plain:
+          schema:
+            type: string
+            example: unauthorized
+    MethodNotAllowed:
+      description: Only GET is served.
+      headers:
+        Allow:
+          schema:
+            type: string
+            enum: [GET]
+      content:
+        text/plain:
+          schema:
+            type: string
+    MethodNotAllowedGetHead:
+      description: Only GET and HEAD are served.
+      headers:
+        Allow:
+          schema:
+            type: string
+            enum: ["GET, HEAD"]
+      content:
+        text/plain:
+          schema:
+            type: string
+  schemas:
+    Healthz:
+      type: object
+      required: [status, alive]
+      properties:
+        status:
+          type: string
+          enum: [ok, stuck]
+        alive:
+          type: boolean
+        reason:
+          type: string
+          description: Why the stream is not alive.
+        rpcVersion:
+          type: string
+        captiveCoreVersion:
+          type: string
+        protocolVersion:
+          type: integer
+          format: int32
+          minimum: 0

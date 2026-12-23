@@ -109,8 +109,9 @@ type PubSubSink struct {
 	maxOutstanding int
 	timeout        time.Duration
 
-	mu      sync.Mutex
-	pending []pendingPublish
+	mu        sync.Mutex
+	pending   []pendingPublish
+	lifecycle closeOnce
 }
 
 var _ stream.BatchSink = (*PubSubSink)(nil)
@@ -161,6 +162,9 @@ func NewPubSubSinkWithOptions(publisher PubSubPublisher, opts PubSubOptions) (*P
 // Emit enqueues a record asynchronously on the Pub/Sub publisher and flushes
 // when the number of outstanding results reaches the configured bound.
 func (s *PubSubSink) Emit(r stream.Record) error {
+	if err := s.lifecycle.checkOpen("pubsub"); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.emitLocked(r)
@@ -169,6 +173,9 @@ func (s *PubSubSink) Emit(r stream.Record) error {
 // EmitBatch implements stream.BatchSink by publishing all records
 // asynchronously in bounded chunks and collecting their results.
 func (s *PubSubSink) EmitBatch(records []stream.Record) error {
+	if err := s.lifecycle.checkOpen("pubsub"); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, r := range records {
@@ -241,8 +248,12 @@ func (s *PubSubSink) flushLocked() error {
 	return firstErr
 }
 
-// Close flushes pending publishes and stops the underlying publisher.
+// Close flushes pending publishes and stops the underlying publisher. A
+// second Close is a no-op.
 func (s *PubSubSink) Close() error {
+	if !s.lifecycle.markClosed() {
+		return nil
+	}
 	err := s.Flush()
 	if stopper, ok := s.publisher.(pubsubStopper); ok {
 		stopper.Stop()

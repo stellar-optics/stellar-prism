@@ -18,17 +18,33 @@ import (
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
 )
 
-// ParquetSink stores the stable record envelope in date partitions. Rows are
-// written incrementally; Flush closes the current row group without retaining
-// stream data in memory.
+// ParquetSink stores the stable record envelope in UTC date partitions, one
+// directory per day (dt=YYYY-MM-DD) and five columns per row: id, kind,
+// ledger, time and payload (the record's JSON envelope).
+//
+// Rows are staged in memory and written as a new part file
+// (records-000001.parquet, records-000002.parquet, ...) on Flush, on Close,
+// when the UTC day changes and every DefaultParquetBatchSize rows. Each part
+// is written under a temporary name and then renamed, so every file in a
+// partition is a complete, readable Parquet file as soon as it appears, and
+// a restarted sink continues the numbering after the parts already there. It
+// never truncates or overwrites existing output (#538); a records.parquet
+// left by an earlier version is not touched.
+//
+// Deprecated: ParquetSink is not used by the CLI and will be removed in a
+// future minor release. Use NewParquet, which the CLI uses: it adds timed
+// flushes and size-based rotation, and its schema is documented in
+// docs/sinks/parquet_and_cloud_storage.md.
 type ParquetSink struct {
 	dir          string
-	mu           sync.Mutex
-	day          string
-	file         *os.File
-	writer       *parquet.GenericWriter[parquetSinkRow]
 	compression  string
 	rowGroupSize int64
+	batchSize    int
+
+	mu     sync.Mutex
+	day    string
+	staged []parquetSinkRow
+	closed bool
 }
 
 type parquetSinkRow struct {
@@ -39,16 +55,31 @@ type parquetSinkRow struct {
 	Payload string `parquet:"payload"`
 }
 
+// parquetSinkPrefix names ParquetSink's part files inside a dt= partition.
+const parquetSinkPrefix = "records"
+
+// ParquetSinkOption configures a ParquetSink.
+//
+// Deprecated: see ParquetSink.
 type ParquetSinkOption func(*ParquetSink)
 
+// WithParquetSinkCompression sets the Parquet compression codec.
+//
+// Deprecated: see ParquetSink; use ParquetConfig.Compression with NewParquet.
 func WithParquetSinkCompression(codec string) ParquetSinkOption {
 	return func(s *ParquetSink) { s.compression = codec }
 }
 
+// WithParquetSinkRowGroupSize sets the row group size in bytes.
+//
+// Deprecated: see ParquetSink; use ParquetConfig.RowGroupSize with NewParquet.
 func WithParquetSinkRowGroupSize(size int64) ParquetSinkOption {
 	return func(s *ParquetSink) { s.rowGroupSize = size }
 }
 
+// NewParquetSink returns a ParquetSink writing date partitions under dir.
+//
+// Deprecated: see ParquetSink; use NewParquet.
 func NewParquetSink(dir string, opts ...ParquetSinkOption) (*ParquetSink, error) {
 	if dir == "" {
 		return nil, fmt.Errorf("parquet: directory is required")
@@ -57,6 +88,7 @@ func NewParquetSink(dir string, opts ...ParquetSinkOption) (*ParquetSink, error)
 		dir:          dir,
 		compression:  DefaultParquetCompression,
 		rowGroupSize: DefaultParquetRowGroupSize,
+		batchSize:    DefaultParquetBatchSize,
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -64,61 +96,99 @@ func NewParquetSink(dir string, opts ...ParquetSinkOption) (*ParquetSink, error)
 	return s, nil
 }
 
+// Emit stages the record for its UTC day's partition. A record with no time
+// goes into today's partition.
 func (s *ParquetSink) Emit(r stream.Record) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	day := r.Time.UTC().Format("2006-01-02")
-	if day == "0001-01-01" {
-		day = time.Now().UTC().Format("2006-01-02")
-	}
-	if day != s.day {
-		if err := s.closeLocked(); err != nil {
-			return err
-		}
-		path := filepath.Join(s.dir, "dt="+day)
-		if err := os.MkdirAll(path, 0o755); err != nil {
-			return err
-		}
-		f, err := os.Create(filepath.Join(path, "records.parquet"))
-		if err != nil {
-			return err
-		}
-		s.file = f
-		s.writer = parquet.NewGenericWriter[parquetSinkRow](f, parquetWriterOptions(s.compression, s.rowGroupSize)...)
-		s.day = day
-	}
 	b, err := MarshalRecord(r, false)
 	if err != nil {
 		return err
 	}
-	_, err = s.writer.Write([]parquetSinkRow{{r.ID, string(r.Kind), r.Sequence, r.Time.UnixMilli(), string(b)}})
-	return err
+	day := r.Time.UTC().Format("2006-01-02")
+	if day == "0001-01-01" {
+		day = time.Now().UTC().Format("2006-01-02")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return ErrParquetClosed
+	}
+	if day != s.day {
+		if err := s.flushLocked(); err != nil {
+			return err
+		}
+		s.day = day
+	}
+	s.staged = append(s.staged, parquetSinkRow{r.ID, string(r.Kind), r.Sequence, r.Time.UnixMilli(), string(b)})
+	if len(s.staged) >= s.batchSize {
+		return s.flushLocked()
+	}
+	return nil
 }
 
+// Flush writes the staged rows as a new, complete part file.
 func (s *ParquetSink) Flush() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.writer != nil {
-		return s.writer.Flush()
+	return s.flushLocked()
+}
+
+// Close writes any staged rows and closes the sink. It is safe to call more
+// than once. If the final write fails, the rows stay staged and the sink stays
+// open, so Close can be retried.
+func (s *ParquetSink) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil
 	}
+	if err := s.flushLocked(); err != nil {
+		return err
+	}
+	s.closed = true
 	return nil
 }
 
-func (s *ParquetSink) Close() error { s.mu.Lock(); defer s.mu.Unlock(); return s.closeLocked() }
-
-func (s *ParquetSink) closeLocked() error {
-	if s.writer != nil {
-		if err := s.writer.Close(); err != nil {
-			return err
-		}
-		s.writer = nil
+// flushLocked writes the staged rows, in arrival order, to the next free part
+// file of the current day's partition. The caller must hold s.mu.
+func (s *ParquetSink) flushLocked() error {
+	if len(s.staged) == 0 {
+		return nil
 	}
-	if s.file != nil {
-		err := s.file.Close()
-		s.file = nil
+	dir := filepath.Join(s.dir, "dt="+s.day)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
+	path, err := nextFreePart(dir, parquetSinkPrefix)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := writeParquetPart(tmp, s.staged, s.compression, s.rowGroupSize); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("parquet: writing %s: %w", path, err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("parquet: finalising %s: %w", path, err)
+	}
+	s.staged = s.staged[:0]
 	return nil
+}
+
+// nextFreePart returns the first unused <prefix>-NNNNNN.parquet name in dir
+// after the highest part already present.
+func nextFreePart(dir, prefix string) (string, error) {
+	for seq := highestPart(dir, prefix) + 1; ; seq++ {
+		path := filepath.Join(dir, fmt.Sprintf("%s-%06d.parquet", prefix, seq))
+		_, err := os.Stat(path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return path, nil
+		case err != nil:
+			return "", fmt.Errorf("parquet: checking %s: %w", path, err)
+		}
+	}
 }
 
 // Defaults for the Parquet sink.
@@ -460,7 +530,7 @@ func (t *Parquet) flushLocked(ctx context.Context) error {
 	return nil
 }
 
-func writeParquetPart(path string, rows []parquetRecordRow, compression string, rowGroupSize int64) (err error) {
+func writeParquetPart[T any](path string, rows []T, compression string, rowGroupSize int64) (err error) {
 	f, err := os.Create(path)
 	if err != nil {
 		return err
@@ -471,7 +541,7 @@ func writeParquetPart(path string, rows []parquetRecordRow, compression string, 
 		}
 	}()
 
-	w := parquet.NewGenericWriter[parquetRecordRow](f, parquetWriterOptions(compression, rowGroupSize)...)
+	w := parquet.NewGenericWriter[T](f, parquetWriterOptions(compression, rowGroupSize)...)
 	if _, err := w.Write(rows); err != nil {
 		_ = w.Close()
 		return err
