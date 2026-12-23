@@ -483,6 +483,7 @@ redacted before anything is written.`,
 		newStateCmd(g, stdout, stderr),
 		newReplayCmd(g, stdout, stderr),
 		newDLQReplayCmd(g, stdout, stderr),
+		newConfigCmd(g, stdout, stderr),
 		newVersionCmd(stdout),
 		newCompletionCmd(stdout),
 	)

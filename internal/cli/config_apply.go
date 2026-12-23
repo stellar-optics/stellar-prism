@@ -111,10 +111,21 @@ func loadConfigFiles(src configSources) (*viper.Viper, []string, error) {
 // the environment or a file behaves like the flag in every check that asks
 // whether a flag was set.
 func applyConfigSources(cmd *cobra.Command, src configSources) error {
+	_, err := applyConfigSourcesWithProvenance(cmd, src)
+	return err
+}
+
+// applyConfigSourcesWithProvenance is applyConfigSources plus, for every
+// flag, where its effective value came from: "flag", "env:PRISM_X",
+// "file:/path" or "default". `prism config show` prints it; the
+// resolution itself is the same code path every command runs.
+func applyConfigSourcesWithProvenance(cmd *cobra.Command, src configSources) (map[string]string, error) {
 	v, _, err := loadConfigFiles(src)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	sources := make(map[string]string)
+	layers := configFileLayers(src)
 	lookupEnv := src.lookupEnv
 	if lookupEnv == nil {
 		lookupEnv = os.LookupEnv
@@ -134,14 +145,21 @@ func applyConfigSources(cmd *cobra.Command, src configSources) error {
 
 	var errs []error
 	flags.VisitAll(func(f *pflag.Flag) {
-		if f.Changed || f.Name == "help" || f.Name == "config" || secretFlags[f.Name] || secretFileFlags[f.Name] {
+		switch {
+		case f.Changed:
+			sources[f.Name] = "flag"
+			return
+		case f.Name == "help" || f.Name == "config" || secretFlags[f.Name] || secretFileFlags[f.Name]:
 			return
 		}
+		sources[f.Name] = "default"
 
 		envName := EnvVarForFlag(f.Name)
 		if raw, ok := lookupEnv(envName); ok && strings.TrimSpace(raw) != "" {
 			if err := setFlagValues(flags, f, splitEnvValue(f, raw)); err != nil {
 				errs = append(errs, fmt.Errorf("$%s: %w", envName, err))
+			} else {
+				sources[f.Name] = "env:" + envName
 			}
 			return
 		}
@@ -157,13 +175,64 @@ func applyConfigSources(cmd *cobra.Command, src configSources) error {
 		}
 		if err := setFlagValues(flags, f, values); err != nil {
 			errs = append(errs, fmt.Errorf("config key %q: %w", key, err))
+		} else if len(values) > 0 {
+			sources[f.Name] = "file:" + fileForKey(layers, section, f.Name)
 		}
 	})
 
-	if err := applySecretFlags(flags, v, section, lookupEnv, cliChanged, cmd.ErrOrStderr()); err != nil {
+	secretSources, err := applySecretFlags(flags, v, section, lookupEnv, cliChanged, cmd.ErrOrStderr())
+	if err != nil {
 		errs = append(errs, err)
 	}
-	return errors.Join(errs...)
+	for name, source := range secretSources {
+		if strings.HasPrefix(source, "file:") {
+			source = "file:" + fileForKey(layers, section, strings.TrimPrefix(source, "file:"))
+		}
+		sources[name] = source
+	}
+	return sources, errors.Join(errs...)
+}
+
+// configFileLayer is one config file parsed on its own, so provenance can
+// name the file a value came from even though resolution merges them.
+type configFileLayer struct {
+	path string
+	v    *viper.Viper
+}
+
+// configFileLayers returns the files loadConfigFiles would read, highest
+// precedence first. Unreadable files are skipped: loadConfigFiles has
+// already reported them.
+func configFileLayers(src configSources) []configFileLayer {
+	paths := []string{src.projectFile, src.userFile}
+	if src.explicit != "" {
+		paths = []string{src.explicit}
+	}
+	var layers []configFileLayer
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		v := viper.New()
+		v.SetConfigType("yaml")
+		v.SetConfigFile(path)
+		if err := v.ReadInConfig(); err != nil {
+			continue
+		}
+		layers = append(layers, configFileLayer{path: path, v: v})
+	}
+	return layers
+}
+
+// fileForKey returns the highest-precedence file that sets flag (in the
+// command section or at the top level), or "" when none does.
+func fileForKey(layers []configFileLayer, section, flag string) string {
+	for _, layer := range layers {
+		if _, ok := configKey(layer.v, section, flag); ok {
+			return layer.path
+		}
+	}
+	return ""
 }
 
 // commandSection is the config section that holds a command's own keys: the

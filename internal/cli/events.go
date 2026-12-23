@@ -1893,6 +1893,14 @@ func runStream(
 	otelMetrics := g.otelMetricsSink
 	if metrics != nil {
 		metrics.SetBuildInfo(currentBuildInfo())
+		if health != nil {
+			// One scrape returns sink, health, runtime and process
+			// metrics; the health port keeps the probes.
+			metrics.SetHealthMonitor(health)
+		}
+		if urls := rpc.ResolveURLs(g.rpcURLs); len(urls) > 0 {
+			metrics.SetRPCEndpoint(RedactURL(urls[0]))
+		}
 	}
 	onProgress := opts.OnProgress
 	opts.OnProgress = func(progress stream.Progress) {
