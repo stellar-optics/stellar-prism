@@ -182,8 +182,12 @@ func NewDLQ(primary stream.Sink, out io.Writer, opts DLQOptions) (*DLQ, error) {
 		}
 	}
 	if opts.Directory != "" {
-		if err := os.MkdirAll(opts.Directory, 0o755); err != nil {
+		if err := os.MkdirAll(opts.Directory, 0o700); err != nil {
 			return nil, fmt.Errorf("dlq: creating directory %s: %w", opts.Directory, err)
+		}
+		// Ensure existing directories are not left overly permissive.
+		if err := os.Chmod(opts.Directory, 0o700); err != nil && !os.IsNotExist(err) {
+			return nil, fmt.Errorf("dlq: securing directory %s: %w", opts.Directory, err)
 		}
 	}
 	return d, nil
@@ -351,19 +355,90 @@ func (d *DLQ) writeDirLocked(entry DLQEntry) error {
 	stamp := d.now().UTC().Format("20060102T150405.000000000Z")
 	base := fmt.Sprintf("%s_%s", stamp, safeDLQName(id))
 
-	path := filepath.Join(d.dir, base+".json")
-	for i := 1; ; i++ {
-		if _, statErr := os.Stat(path); errors.Is(statErr, os.ErrNotExist) {
-			break
-		}
-		path = filepath.Join(d.dir, fmt.Sprintf("%s.%d.json", base, i))
+	// Write to a unique temp file, then atomically publish. We use a hard link
+	// to claim a final name without clobbering (rename would overwrite), which
+	// makes concurrent writers/processes race-free.
+	tmp, err := os.CreateTemp(d.dir, ".tmp-"+base+".*")
+	if err != nil {
+		return fmt.Errorf("dlq: creating temp %s entry for record %s: %w", entry.Stage, id, err)
 	}
-
-	if err := os.WriteFile(path, data, 0o644); err != nil {
+	tmpName := tmp.Name()
+	cleanupTmp := func() {
+		_ = os.Remove(tmpName)
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		cleanupTmp()
+		return fmt.Errorf("dlq: securing temp %s entry for record %s: %w", entry.Stage, id, err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		cleanupTmp()
 		return fmt.Errorf("dlq: writing %s entry for record %s: %w", entry.Stage, id, err)
 	}
-	d.notifyLocked(entry)
-	return nil
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		cleanupTmp()
+		return fmt.Errorf("dlq: syncing %s entry for record %s: %w", entry.Stage, id, err)
+	}
+	if err := tmp.Close(); err != nil {
+		cleanupTmp()
+		return fmt.Errorf("dlq: closing %s entry for record %s: %w", entry.Stage, id, err)
+	}
+
+	for i := 0; ; i++ {
+		name := base + ".json"
+		if i > 0 {
+			name = fmt.Sprintf("%s.%d.json", base, i)
+		}
+		finalPath := filepath.Join(d.dir, name)
+		err := os.Link(tmpName, finalPath)
+		if err == nil {
+			cleanupTmp()
+			// Best-effort directory fsync for durability on crash-prone filesystems.
+			if dirf, err := os.Open(d.dir); err == nil {
+				_ = dirf.Sync()
+				_ = dirf.Close()
+			}
+			d.notifyLocked(entry)
+			return nil
+		}
+		if errors.Is(err, os.ErrExist) || isLinkErrExist(err) {
+			continue
+		}
+		// Fallback for filesystems without hard-link support: try an exclusive
+		// create+rename via a per-attempt temp name.
+		if isLinkUnsupported(err) {
+			altTmp := finalPath + ".tmp"
+			if rerr := os.Rename(tmpName, altTmp); rerr == nil {
+				if rerr2 := os.Rename(altTmp, finalPath); rerr2 == nil {
+					if dirf, derr := os.Open(d.dir); derr == nil {
+						_ = dirf.Sync()
+						_ = dirf.Close()
+					}
+					d.notifyLocked(entry)
+					return nil
+				} else if errors.Is(rerr2, os.ErrExist) {
+					_ = os.Remove(altTmp)
+					continue
+				} else {
+					_ = os.Remove(altTmp)
+					return fmt.Errorf("dlq: committing %s entry for record %s: %w", entry.Stage, id, rerr2)
+				}
+			}
+		}
+		cleanupTmp()
+		return fmt.Errorf("dlq: committing %s entry for record %s: %w", entry.Stage, id, err)
+	}
+}
+
+func isLinkErrExist(err error) bool {
+	return strings.Contains(strings.ToLower(err.Error()), "file exists") || strings.Contains(strings.ToLower(err.Error()), "already exists")
+}
+
+func isLinkUnsupported(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "operation not permitted") || strings.Contains(msg, "not supported") || strings.Contains(msg, "cross-device")
 }
 
 // safeDLQName keeps a record ID usable as one path component: record IDs are

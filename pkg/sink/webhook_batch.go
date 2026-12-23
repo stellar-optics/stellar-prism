@@ -106,6 +106,7 @@ func NewWebhookBatch(opts WebhookBatchOptions) (*WebhookBatch, error) {
 		transport.ForceAttemptHTTP2 = true
 		client = &http.Client{Transport: transport, Timeout: opts.Timeout}
 	}
+	client = noRedirectHTTPClient(client)
 	w := &WebhookBatch{opts: opts, http: client, now: opts.Now, sleep: opts.Sleep, work: make(chan []stream.Record, opts.Concurrency*2)}
 	for range opts.Concurrency {
 		w.workers.Add(1)

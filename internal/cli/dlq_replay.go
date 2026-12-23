@@ -123,16 +123,25 @@ func readDLQEntries(path string) ([]sink.DLQEntry, error) {
 			if f.IsDir() {
 				continue
 			}
-			if !strings.HasSuffix(f.Name(), ".json") {
+			name := f.Name()
+			// Ignore temp/partial files; atomic writes use .tmp.
+			if strings.HasSuffix(name, ".tmp") || strings.HasPrefix(name, ".tmp-") {
 				continue
 			}
-			data, err := os.ReadFile(filepath.Join(path, f.Name()))
+			if !strings.HasSuffix(name, ".json") {
+				continue
+			}
+			full := filepath.Join(path, name)
+			data, err := os.ReadFile(full)
 			if err != nil {
-				return nil, fmt.Errorf("reading DLQ file %s: %w", f.Name(), err)
+				fmt.Fprintf(os.Stderr, "skipping DLQ file %s: %v\n", name, err)
+				continue
 			}
 			var entry sink.DLQEntry
 			if err := json.Unmarshal(data, &entry); err != nil {
-				return nil, fmt.Errorf("parsing DLQ entry %s: %w", f.Name(), err)
+				// Partial/corrupt files should not block replay of valid entries.
+				fmt.Fprintf(os.Stderr, "skipping partial/corrupt DLQ file %s: %v\n", name, err)
+				continue
 			}
 			entries = append(entries, entry)
 		}
@@ -157,7 +166,9 @@ func readDLQEntries(path string) ([]sink.DLQEntry, error) {
 			if errors.Is(err, io.EOF) {
 				break
 			}
-			return nil, fmt.Errorf("parsing DLQ entry from %s: %w", path, err)
+			// Report and stop at corrupt tail rather than failing the whole run.
+			fmt.Fprintf(os.Stderr, "stopping DLQ replay at corrupt entry in %s: %v\n", path, err)
+			break
 		}
 		entries = append(entries, entry)
 	}

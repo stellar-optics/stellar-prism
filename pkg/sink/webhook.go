@@ -191,7 +191,20 @@ func NewWebhook(opts WebhookOptions) (*Webhook, error) {
 	}
 	client := opts.Client
 	if client == nil {
-		client = &http.Client{Timeout: opts.Timeout}
+		client = &http.Client{
+			Timeout: opts.Timeout,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+	} else if client.CheckRedirect == nil {
+		// Wrap a shallow copy to avoid mutating caller-owned client while
+		// preventing credential/body forwarding on redirects.
+		c := *client
+		c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		}
+		client = &c
 	}
 
 	return &Webhook{opts: opts, now: now, sleep: sleep, http: client}, nil
@@ -411,6 +424,16 @@ func (w *Webhook) post(deliveryID string, body []byte) error {
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return nil
+	}
+	if isRedirectStatus(resp.StatusCode) {
+		loc := strings.TrimSpace(resp.Header.Get("Location"))
+		if loc == "" {
+			loc = "(no Location header)"
+		}
+		return &webhookStatusError{
+			code: resp.StatusCode,
+			body: "redirect blocked (not followed): " + loc,
+		}
 	}
 	return &webhookStatusError{
 		code:       resp.StatusCode,

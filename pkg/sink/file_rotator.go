@@ -109,9 +109,13 @@ func NewRotatingWriter(path string, opts RotatorOptions) (*RotatingWriter, error
 }
 
 func (w *RotatingWriter) open() error {
-	f, err := os.OpenFile(w.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := os.OpenFile(w.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return fmt.Errorf("rotating writer: open %s: %w", w.path, err)
+	}
+	if err := f.Chmod(0o600); err != nil {
+		closeErr := f.Close()
+		return errors.Join(fmt.Errorf("rotating writer: chmod %s: %w", w.path, err), closeErr)
 	}
 
 	info, err := f.Stat()
@@ -403,7 +407,7 @@ func compressFile(path string) (string, error) {
 	}
 
 	compressed := path + ".gz"
-	dst, err := os.OpenFile(compressed, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	dst, err := os.OpenFile(compressed, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return "", fmt.Errorf("rotating writer: create %s: %w", compressed, err)
 	}

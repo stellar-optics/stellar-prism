@@ -59,6 +59,7 @@ func NewElasticsearchSink(opts ElasticsearchOptions) (*ElasticsearchSink, error)
 	if opts.Client == nil {
 		opts.Client = &http.Client{Timeout: 10 * time.Second}
 	}
+	opts.Client = noRedirectHTTPClient(opts.Client)
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
@@ -171,6 +172,9 @@ func (s *ElasticsearchSink) postBulk(records []stream.Record) error {
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if err != nil {
 		return fmt.Errorf("elasticsearch: reading bulk response: %w", err)
+	}
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return fmt.Errorf("elasticsearch: bulk request returned redirect %s (not followed)", resp.Status)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return fmt.Errorf("elasticsearch: bulk request returned %s: %s", resp.Status, strings.TrimSpace(string(data)))

@@ -9,6 +9,7 @@ package rpc
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -142,6 +143,8 @@ type SDKClient struct {
 	url        string
 	httpClient *http.Client
 	inner      *rpcclient.Client
+
+	maxResponseBytes int64
 }
 
 // New returns a Client backed by the Stellar SDK, talking to url.
@@ -171,17 +174,32 @@ func NewMulti(urls []string, timeout time.Duration, opts ...PoolOption) (*Pool, 
 // intended use: it observes the exchange while remaining transparent to the
 // streaming code and the SDK.
 func NewWithTransport(url string, timeout time.Duration, transport http.RoundTripper) *SDKClient {
+	return newWithTransport(url, timeout, transport, DefaultMaxRPCResponseBytes)
+}
+
+func newWithTransport(url string, timeout time.Duration, transport http.RoundTripper, maxResp int64) *SDKClient {
 	if timeout <= 0 {
 		timeout = 30 * time.Second
 	}
-	httpClient := &http.Client{Timeout: timeout}
-	if transport != nil {
-		httpClient.Transport = transport
+	if maxResp == 0 {
+		maxResp = DefaultMaxRPCResponseBytes
+	}
+	base := transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	httpClient := &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+		Transport: &responseLimitTransport{base: base, max: maxResp},
 	}
 	return &SDKClient{
-		url:        url,
-		httpClient: httpClient,
-		inner:      rpcclient.NewClient(url, httpClient),
+		url:              url,
+		httpClient:       httpClient,
+		inner:            rpcclient.NewClient(url, httpClient),
+		maxResponseBytes: maxResp,
 	}
 }
 
@@ -200,7 +218,12 @@ func NewWithOptions(url string, timeout time.Duration, opts ...NewClientOption) 
 		return nil, err
 	}
 	transport := NewHeaderTransport(applied.transport, applied.headers)
-	return NewWithTransport(url, timeout, transport), nil
+	maxResp := DefaultMaxRPCResponseBytes
+	if applied.maxResponseSet {
+		maxResp = applied.maxResponseBytes
+	}
+	c := newWithTransport(url, timeout, transport, maxResp)
+	return c, nil
 }
 
 // GetEvents implements Client.
@@ -272,13 +295,22 @@ func (c *SDKClient) GetEventsBatch(ctx context.Context, reqs []protocol.GetEvent
 	if err != nil {
 		return nil, fmt.Errorf("rpc getEventsBatch: %w", err)
 	}
-	body, readErr := io.ReadAll(httpResp.Body)
+	body, readErr := c.readResponseBody(httpResp)
 	closeErr := httpResp.Body.Close()
 	if readErr != nil {
 		return nil, fmt.Errorf("rpc getEventsBatch: reading response: %w", errors.Join(readErr, closeErr))
 	}
 	if closeErr != nil {
 		return nil, fmt.Errorf("rpc getEventsBatch: closing response: %w", closeErr)
+	}
+
+	// Treat redirects as errors to avoid forwarding request bodies/credentials.
+	if isRedirectStatus(httpResp.StatusCode) {
+		loc := strings.TrimSpace(httpResp.Header.Get("Location"))
+		if loc == "" {
+			loc = "(no Location header)"
+		}
+		return nil, fmt.Errorf("rpc getEventsBatch: unexpected redirect %d to %s", httpResp.StatusCode, loc)
 	}
 
 	// Servers that do not implement JSON-RPC 2.0 batching commonly respond
@@ -342,6 +374,106 @@ func (c *SDKClient) getEventsSequential(ctx context.Context, reqs []protocol.Get
 	}
 	return responses, nil
 }
+
+func isRedirectStatus(code int) bool {
+	return code == http.StatusMultipleChoices ||
+		code == http.StatusMovedPermanently ||
+		code == http.StatusFound ||
+		code == http.StatusSeeOther ||
+		code == http.StatusNotModified ||
+		code == http.StatusUseProxy ||
+		code == http.StatusTemporaryRedirect ||
+		code == http.StatusPermanentRedirect
+}
+
+func (c *SDKClient) readResponseBody(resp *http.Response) ([]byte, error) {
+	reader := io.Reader(resp.Body)
+	// If the server already decompressed (common with default transports),
+	// resp.Uncompressed is true and we still cap bytes read.
+	if !resp.Uncompressed && strings.EqualFold(resp.Header.Get("Content-Encoding"), "gzip") {
+		gr, err := gzip.NewReader(resp.Body)
+		if err != nil {
+			return nil, fmt.Errorf("gzip decode: %w", err)
+		}
+		defer gr.Close()
+		reader = gr
+	}
+
+	limit := c.maxResponseBytes
+	if limit == 0 {
+		limit = DefaultMaxRPCResponseBytes
+	}
+	if limit < 0 {
+		return io.ReadAll(reader)
+	}
+
+	limited := io.LimitReader(reader, limit+1)
+	body, err := io.ReadAll(limited)
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > limit {
+		return nil, fmt.Errorf("%w: limit %d bytes", ErrResponseTooLarge, limit)
+	}
+	return body, nil
+}
+
+type responseLimitTransport struct {
+	base http.RoundTripper
+	max  int64
+}
+
+func (t *responseLimitTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	resp, err := base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp == nil {
+		return nil, nil
+	}
+	if isRedirectStatus(resp.StatusCode) {
+		loc := strings.TrimSpace(resp.Header.Get("Location"))
+		if loc == "" {
+			loc = "(no Location header)"
+		}
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("rpc: unexpected redirect %d to %s (redirects are disabled)", resp.StatusCode, loc)
+	}
+	if resp.Body == nil {
+		return resp, nil
+	}
+	limit := t.max
+	if limit == 0 {
+		limit = DefaultMaxRPCResponseBytes
+	}
+	if limit < 0 {
+		return resp, nil
+	}
+	resp.Body = &limitedReadCloser{rc: resp.Body, r: io.LimitReader(resp.Body, limit+1), limit: limit}
+	return resp, nil
+}
+
+type limitedReadCloser struct {
+	rc    io.ReadCloser
+	r     io.Reader
+	limit int64
+	n     int64
+}
+
+func (l *limitedReadCloser) Read(p []byte) (int, error) {
+	n, err := l.r.Read(p)
+	l.n += int64(n)
+	if l.n > l.limit {
+		return n, fmt.Errorf("%w: limit %d bytes", ErrResponseTooLarge, l.limit)
+	}
+	return n, err
+}
+
+func (l *limitedReadCloser) Close() error { return l.rc.Close() }
 
 // GetLedgers implements Client.
 func (c *SDKClient) GetLedgers(ctx context.Context, req protocol.GetLedgersRequest) (protocol.GetLedgersResponse, error) {
@@ -444,6 +576,15 @@ func (c *SDKClient) Close() error {
 	return nil
 }
 
+// DefaultMaxRPCResponseBytes bounds how much data we will read from an RPC
+// response body. It prevents a buggy or malicious endpoint from exhausting
+// memory.
+const DefaultMaxRPCResponseBytes int64 = 64 << 20
+
+// ErrResponseTooLarge is returned when an RPC response exceeds the configured
+// maximum size.
+var ErrResponseTooLarge = errors.New("rpc: response exceeds maximum size")
+
 // NewClientOption configures optional behaviour of the SDK-backed client.
 type NewClientOption struct {
 	// ProxyURL, when set, routes RPC traffic through an HTTP, HTTPS or SOCKS5
@@ -455,12 +596,18 @@ type NewClientOption struct {
 
 	// Transport, when set, overrides the base HTTP round tripper.
 	Transport http.RoundTripper
+
+	// MaxResponseBytes caps the response body size read from RPC endpoints.
+	// Zero uses DefaultMaxRPCResponseBytes. Negative disables the cap.
+	MaxResponseBytes int64
 }
 
 // newClientOptions collects options for SDK client creation.
 type newClientOptions struct {
-	transport http.RoundTripper
-	headers   http.Header
+	transport        http.RoundTripper
+	headers          http.Header
+	maxResponseBytes int64
+	maxResponseSet   bool
 }
 
 // applyNewClientOptions resolves opts into the concrete transport settings
@@ -485,6 +632,10 @@ func applyNewClientOptions(opts ...NewClientOption) (newClientOptions, error) {
 				applied.headers = make(http.Header, len(opt.Headers))
 			}
 			mergeHeaders(applied.headers, opt.Headers)
+		}
+		if opt.MaxResponseBytes != 0 {
+			applied.maxResponseBytes = opt.MaxResponseBytes
+			applied.maxResponseSet = true
 		}
 	}
 	return applied, nil
@@ -572,13 +723,25 @@ func (t *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if cloned.Header == nil {
 		cloned.Header = make(http.Header, len(t.headers))
 	}
-	mergeHeaders(cloned.Header, t.headers)
+	// Never attach custom/auth headers to cross-host or https->http redirects.
+	if req.Response != nil && !sameOrigin(req.Response.Request.URL, req.URL) {
+		// leave headers untouched
+	} else {
+		mergeHeaders(cloned.Header, t.headers)
+	}
 
 	base := t.base
 	if base == nil {
 		base = http.DefaultTransport
 	}
 	return base.RoundTrip(cloned)
+}
+
+func sameOrigin(a, b *url.URL) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
 }
 
 func mergeHeaders(dst, src http.Header) {

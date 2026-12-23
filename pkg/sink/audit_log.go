@@ -229,9 +229,14 @@ func NewAuditSink(opts AuditOptions) (*AuditSink, error) {
 
 	a := &AuditSink{opts: opts, key: key, public: public, now: now}
 
-	file, err := os.OpenFile(opts.Path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o644)
+	file, err := os.OpenFile(opts.Path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("audit: opening %s: %w", opts.Path, err)
+	}
+	// Tighten permissions on pre-existing logs.
+	if err := file.Chmod(0o600); err != nil {
+		_ = file.Close()
+		return nil, fmt.Errorf("audit: securing %s: %w", opts.Path, err)
 	}
 	a.file = file
 	a.writer = bufio.NewWriter(file)

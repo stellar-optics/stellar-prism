@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -556,5 +557,154 @@ func TestK8sLeaseBackendRequiresAPIServer(t *testing.T) {
 	t.Setenv("KUBERNETES_SERVICE_PORT", "")
 	if _, err := stream.NewK8sLeaseBackend(stream.K8sLeaseConfig{}); err == nil {
 		t.Fatal("expected error when APIServer and in-cluster env vars are unset")
+	}
+}
+
+func TestK8sLeaseBackendReloadsTokenOn401(t *testing.T) {
+	clock := newManualClock()
+
+	// Lease state (minimal, single lease).
+	type leaseState struct {
+		obj map[string]any
+		rv  int
+	}
+	var stMu sync.Mutex
+	st := leaseState{}
+
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenFile, []byte("token-old\n"), 0o600); err != nil {
+		t.Fatalf("write token: %v", err)
+	}
+
+	var mu sync.Mutex
+	currentToken := "token-old"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		want := currentToken
+		mu.Unlock()
+		if got := r.Header.Get("Authorization"); got != "Bearer "+want {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		stMu.Lock()
+		defer stMu.Unlock()
+
+		const prefix = "/apis/coordination.k8s.io/v1/namespaces/"
+		if !strings.HasPrefix(r.URL.Path, prefix) {
+			http.NotFound(w, r)
+			return
+		}
+		rest := strings.TrimPrefix(r.URL.Path, prefix)
+		parts := strings.Split(rest, "/")
+		if len(parts) < 2 || parts[1] != "leases" {
+			http.NotFound(w, r)
+			return
+		}
+		ns := parts[0]
+		name := ""
+		if len(parts) == 3 {
+			name = parts[2]
+		}
+		key := ns + "/" + name
+
+		switch r.Method {
+		case http.MethodGet:
+			if name == "" || st.obj == nil {
+				http.Error(w, "not found", http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(st.obj)
+		case http.MethodPost:
+			var obj map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&obj); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			if st.obj != nil {
+				http.Error(w, "conflict", http.StatusConflict)
+				return
+			}
+			st.rv++
+			obj["metadata"].(map[string]any)["resourceVersion"] = fmt.Sprintf("%d", st.rv)
+			st.obj = obj
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(obj)
+		case http.MethodPut:
+			if name == "" {
+				http.NotFound(w, r)
+				return
+			}
+			var obj map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&obj); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			if st.obj == nil {
+				http.Error(w, "not found", http.StatusNotFound)
+				return
+			}
+			curRV := st.obj["metadata"].(map[string]any)["resourceVersion"].(string)
+			if obj["metadata"].(map[string]any)["resourceVersion"] != curRV {
+				http.Error(w, "conflict", http.StatusConflict)
+				return
+			}
+			st.rv++
+			obj["metadata"].(map[string]any)["resourceVersion"] = fmt.Sprintf("%d", st.rv)
+			st.obj = obj
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(obj)
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+		_ = key
+	}))
+	defer srv.Close()
+
+	b, err := stream.NewK8sLeaseBackend(stream.K8sLeaseConfig{
+		Name:       "prism-leader",
+		Namespace:  "default",
+		APIServer:  srv.URL,
+		TokenFile:  tokenFile,
+		HTTPClient: srv.Client(),
+		Clock:      clock,
+	})
+	if err != nil {
+		t.Fatalf("NewK8sLeaseBackend() error = %v", err)
+	}
+
+	rec, ok, err := b.Acquire(context.Background(), "node-1", 30*time.Second)
+	if err != nil || !ok {
+		t.Fatalf("Acquire() = (%+v,%v,%v), want ok", rec, ok, err)
+	}
+
+	// Rotate token on disk and make server require the new token.
+	if err := os.WriteFile(tokenFile, []byte("token-new\n"), 0o600); err != nil {
+		t.Fatalf("rotate token: %v", err)
+	}
+	mu.Lock()
+	currentToken = "token-new"
+	mu.Unlock()
+
+	rec2, ok, err := b.Renew(context.Background(), "node-1", rec.Epoch, 30*time.Second)
+	if err != nil || !ok {
+		t.Fatalf("Renew() after token rotation = (%+v,%v,%v), want success after reload", rec2, ok, err)
+	}
+	if rec2.Epoch != rec.Epoch {
+		t.Fatalf("epoch changed on renew: got %d want %d", rec2.Epoch, rec.Epoch)
+	}
+
+	// Server now requires a newer token that is NOT on disk -> reload happens but
+	// request still unauthorized, so we get a clear error.
+	mu.Lock()
+	currentToken = "token-newer"
+	mu.Unlock()
+	_, _, err = b.Renew(context.Background(), "node-1", rec.Epoch, 30*time.Second)
+	if err == nil {
+		t.Fatal("expected error when rotated token is still invalid")
+	}
+	if !strings.Contains(strings.ToLower(err.Error()), "unauthorized") && !strings.Contains(err.Error(), "401") {
+		t.Fatalf("expected unauthorized/401 error, got: %v", err)
 	}
 }

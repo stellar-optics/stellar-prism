@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -87,9 +88,14 @@ type K8sLeaseBackend struct {
 	apiServer string
 	namespace string
 	name      string
+
+	client *http.Client
+	clock  Clock
+
+	mu        sync.Mutex
 	token     string
-	client    *http.Client
-	clock     Clock
+	tokenFile string
+	caFile    string
 }
 
 // NewK8sLeaseBackend builds a Kubernetes LeaseBackend from cfg.
@@ -122,8 +128,8 @@ func NewK8sLeaseBackend(cfg K8sLeaseConfig) (*K8sLeaseBackend, error) {
 	}
 
 	token := cfg.Token
+	tokenFile := cfg.TokenFile
 	if token == "" {
-		tokenFile := cfg.TokenFile
 		if tokenFile == "" && cfg.HTTPClient == nil {
 			tokenFile = defaultK8sTokenFile
 		}
@@ -137,8 +143,8 @@ func NewK8sLeaseBackend(cfg K8sLeaseConfig) (*K8sLeaseBackend, error) {
 	}
 
 	client := cfg.HTTPClient
+	caFile := cfg.CAFile
 	if client == nil {
-		caFile := cfg.CAFile
 		if caFile == "" {
 			caFile = defaultK8sCAFile
 		}
@@ -169,9 +175,11 @@ func NewK8sLeaseBackend(cfg K8sLeaseConfig) (*K8sLeaseBackend, error) {
 		apiServer: apiServer,
 		namespace: namespace,
 		name:      name,
-		token:     token,
 		client:    client,
 		clock:     clock,
+		token:     token,
+		tokenFile: tokenFile,
+		caFile:    caFile,
 	}, nil
 }
 
@@ -325,24 +333,12 @@ func (b *K8sLeaseBackend) buildLeaseObject(rv, holder string, epoch int32, acqui
 }
 
 func (b *K8sLeaseBackend) getLease(ctx context.Context) (k8sLeaseObject, bool, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.leaseURL(), nil)
-	if err != nil {
-		return k8sLeaseObject{}, false, err
-	}
-	b.setHeaders(req)
-
-	resp, err := b.client.Do(req)
+	resp, body, err := b.doRequest(ctx, http.MethodGet, b.leaseURL(), nil)
 	if err != nil {
 		return k8sLeaseObject{}, false, fmt.Errorf("kubernetes lease get: %w", err)
 	}
-	defer func() { _ = resp.Body.Close() }()
-
 	if resp.StatusCode == http.StatusNotFound {
 		return k8sLeaseObject{}, false, nil
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return k8sLeaseObject{}, false, fmt.Errorf("kubernetes lease get body: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return k8sLeaseObject{}, false, fmt.Errorf("kubernetes lease get: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
@@ -367,25 +363,12 @@ func (b *K8sLeaseBackend) mutateLease(ctx context.Context, method, url string, o
 	if err != nil {
 		return k8sLeaseObject{}, false, fmt.Errorf("kubernetes lease encode: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(payload))
-	if err != nil {
-		return k8sLeaseObject{}, false, err
-	}
-	b.setHeaders(req)
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := b.client.Do(req)
+	resp, body, err := b.doRequest(ctx, method, url, payload)
 	if err != nil {
 		return k8sLeaseObject{}, false, fmt.Errorf("kubernetes lease %s: %w", method, err)
 	}
-	defer func() { _ = resp.Body.Close() }()
-
 	if resp.StatusCode == http.StatusConflict {
 		return k8sLeaseObject{}, true, nil
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return k8sLeaseObject{}, false, fmt.Errorf("kubernetes lease %s body: %w", method, err)
 	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
 		return k8sLeaseObject{}, false, fmt.Errorf("kubernetes lease %s: HTTP %d: %s", method, resp.StatusCode, strings.TrimSpace(string(body)))
@@ -399,9 +382,102 @@ func (b *K8sLeaseBackend) mutateLease(ctx context.Context, method, url string, o
 
 func (b *K8sLeaseBackend) setHeaders(req *http.Request) {
 	req.Header.Set("Accept", "application/json")
-	if b.token != "" {
-		req.Header.Set("Authorization", "Bearer "+b.token)
+	if token := b.currentToken(); token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
+}
+
+func (b *K8sLeaseBackend) currentToken() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.token
+}
+
+func (b *K8sLeaseBackend) reloadAuth() (bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	changed := false
+	if b.tokenFile != "" {
+		raw, err := os.ReadFile(b.tokenFile)
+		if err != nil {
+			return false, fmt.Errorf("reading token %s: %w", b.tokenFile, err)
+		}
+		token := strings.TrimSpace(string(raw))
+		if token != b.token {
+			b.token = token
+			changed = true
+		}
+	}
+
+	// Best-effort CA reload: when the CA file is configured and this client
+	// uses a reloadable transport, refresh the root pool so rotated cluster CAs
+	// are picked up without a restart.
+	if b.caFile != "" {
+		if transport, ok := b.client.Transport.(*http.Transport); ok && transport.TLSClientConfig != nil {
+			if caBytes, err := os.ReadFile(b.caFile); err == nil {
+				pool := x509.NewCertPool()
+				if pool.AppendCertsFromPEM(caBytes) {
+					transport.TLSClientConfig.RootCAs = pool
+					changed = true
+				}
+			} else {
+				return changed, fmt.Errorf("reading CA %s: %w", b.caFile, err)
+			}
+		}
+	}
+	return changed, nil
+}
+
+func (b *K8sLeaseBackend) doRequest(ctx context.Context, method, url string, payload []byte) (*http.Response, []byte, error) {
+	resp, body, err := b.doRequestOnce(ctx, method, url, payload)
+	if err != nil {
+		return nil, nil, err
+	}
+	if resp.StatusCode != http.StatusUnauthorized {
+		return resp, body, nil
+	}
+
+	reloaded, reloadErr := b.reloadAuth()
+	if reloadErr != nil {
+		return resp, body, fmt.Errorf("unauthorized and reload failed: %w (original status: 401)", reloadErr)
+	}
+	if !reloaded {
+		return resp, body, nil
+	}
+
+	resp2, body2, err2 := b.doRequestOnce(ctx, method, url, payload)
+	if err2 != nil {
+		return nil, nil, err2
+	}
+	return resp2, body2, nil
+}
+
+func (b *K8sLeaseBackend) doRequestOnce(ctx context.Context, method, url string, payload []byte) (*http.Response, []byte, error) {
+	var bodyReader io.Reader
+	if payload != nil {
+		bodyReader = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, url, bodyReader)
+	if err != nil {
+		return nil, nil, err
+	}
+	b.setHeaders(req)
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	resp, err := b.client.Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, nil, fmt.Errorf("reading response body: %w", err)
+	}
+	return resp, body, nil
 }
 
 func ttlToSeconds(ttl time.Duration) int32 {
