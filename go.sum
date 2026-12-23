@@ -275,8 +275,8 @@ github.com/spiffe/go-spiffe/v2 v2.8.1 h1:eXZMLsu+3MLEPJyGJkolqtVrteZfQdUpOWj6LTi
 github.com/spiffe/go-spiffe/v2 v2.8.1/go.mod h1:47Q0Q9/AqGha8QLHp+kxpH4Wca7X7EnOtlIJy3mxZ3U=
 github.com/stellar-optics/stellar-xdr-lens v0.3.0 h1:PF9f/RlPe7F1WrE0j8bC7ZRWM8VPnAAB9OLsdh95w90=
 github.com/stellar-optics/stellar-xdr-lens v0.3.0/go.mod h1:AE9cBdpzWb7W+S2qnfeIZnbJSZLIY/iLHoPZJPRTxmQ=
-github.com/stellar/go-stellar-sdk v0.7.3 h1:r4kKiiTOuNdJrEjKYs5ykLSLWKpq9fp6HnIXUs4TiuI=
-github.com/stellar/go-stellar-sdk v0.7.3/go.mod h1:YTYl7/zFt7oIX5Y4WRgL+3d2upWQDLywlHunZ4fOxvc=
+github.com/stellar/go-stellar-sdk v0.9.0 h1:JXpumVf/S8jlS6G8SBW70fbP7VOCEeOEvdKVc/FcYec=
+github.com/stellar/go-stellar-sdk v0.9.0/go.mod h1:ezR/+q80fuHpdr6sRkiC8VcCY3mpAHfotTRYuFqRq4E=
 github.com/stellar/go-xdr v0.0.0-20260806060815-dc590f17552a h1:40YIhQusSioBKDW5Tr+YdjoXphcVeu7eXUS2ibMQBTs=
 github.com/stellar/go-xdr v0.0.0-20260806060815-dc590f17552a/go.mod h1:If+U9Z1W5xU97VrOgJandQT+2dN7/iOpkCrxBJEyF80=
 github.com/stretchr/objx v0.1.0/go.mod h1:HFkY916IF+rwdDfMAkV7OtwuqBVzrE8GR6GFx+wExME=
