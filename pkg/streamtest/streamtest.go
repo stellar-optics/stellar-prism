@@ -1,5 +1,6 @@
 // Package streamtest provides small, deterministic test doubles for programs
-// built on prism's public stream package.
+// built on prism's public stream package, and RunSinkConformance, the shared
+// suite that checks a stream.Sink honours the contract the tailer relies on.
 package streamtest
 
 import (

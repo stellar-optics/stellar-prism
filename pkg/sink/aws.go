@@ -33,6 +33,7 @@ type AwsSqsSink struct {
 	client       SQSAPI
 	queue        string
 	fifo, decode bool
+	lifecycle    closeOnce
 }
 
 // SQSSink is the original name of AwsSqsSink, kept for compatibility.
@@ -57,6 +58,9 @@ func (s *AwsSqsSink) Emit(r stream.Record) error { return s.EmitBatch([]stream.R
 
 // EmitBatch implements stream.BatchSink, splitting records into API-sized batches.
 func (s *AwsSqsSink) EmitBatch(rs []stream.Record) error {
+	if err := s.lifecycle.checkOpen("sqs"); err != nil {
+		return err
+	}
 	for len(rs) > 0 {
 		n := len(rs)
 		if n > AWSBatchLimit {
@@ -96,14 +100,19 @@ func (s *AwsSqsSink) EmitBatch(rs []stream.Record) error {
 // Flush implements stream.Sink. Messages are sent synchronously.
 func (*AwsSqsSink) Flush() error { return nil }
 
-// Close implements io.Closer. The SDK client is owned by the caller.
-func (*AwsSqsSink) Close() error { return nil }
+// Close implements io.Closer. The SDK client is owned by the caller, so
+// closing only stops the sink accepting records.
+func (s *AwsSqsSink) Close() error {
+	s.lifecycle.markClosed()
+	return nil
+}
 
 // AwsSnsSink publishes records to an SNS topic, at most AWSBatchLimit per call.
 type AwsSnsSink struct {
 	client       SNSAPI
 	topic        string
 	fifo, decode bool
+	lifecycle    closeOnce
 }
 
 // SNSSink is the original name of AwsSnsSink, kept for compatibility.
@@ -125,6 +134,9 @@ func NewSNSSink(client SNSAPI, topic string, decode bool) (*SNSSink, error) {
 
 // Emit implements stream.Sink by publishing one message immediately.
 func (s *AwsSnsSink) Emit(r stream.Record) error {
+	if err := s.lifecycle.checkOpen("sns"); err != nil {
+		return err
+	}
 	body, err := MarshalRecord(r, s.decode)
 	if err != nil {
 		return fmt.Errorf("sns: marshal record: %w", err)
@@ -142,6 +154,9 @@ func (s *AwsSnsSink) Emit(r stream.Record) error {
 
 // EmitBatch implements stream.BatchSink, splitting records into API-sized batches.
 func (s *AwsSnsSink) EmitBatch(rs []stream.Record) error {
+	if err := s.lifecycle.checkOpen("sns"); err != nil {
+		return err
+	}
 	for len(rs) > 0 {
 		n := len(rs)
 		if n > AWSBatchLimit {
@@ -181,8 +196,12 @@ func (s *AwsSnsSink) EmitBatch(rs []stream.Record) error {
 // Flush implements stream.Sink. Messages are sent synchronously.
 func (*AwsSnsSink) Flush() error { return nil }
 
-// Close implements io.Closer. The SDK client is owned by the caller.
-func (*AwsSnsSink) Close() error { return nil }
+// Close implements io.Closer. The SDK client is owned by the caller, so
+// closing only stops the sink accepting records.
+func (s *AwsSnsSink) Close() error {
+	s.lifecycle.markClosed()
+	return nil
+}
 
 // Each contract keeps its own FIFO order; other record kinds use their kind.
 func awsFIFOMessageGroup(r stream.Record) string {

@@ -53,6 +53,7 @@ type Prometheus struct {
 	namespace string
 	buckets   []float64
 	now       func() time.Time
+	lifecycle closeOnce
 
 	mu             sync.Mutex
 	records        map[string]uint64
@@ -146,6 +147,9 @@ func NewPrometheus(opts PrometheusOptions) (*Prometheus, error) {
 
 // Emit implements stream.Sink.
 func (p *Prometheus) Emit(r stream.Record) error {
+	if err := p.lifecycle.checkOpen("prometheus"); err != nil {
+		return err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -156,6 +160,9 @@ func (p *Prometheus) Emit(r stream.Record) error {
 
 // EmitBatch implements stream.BatchSink, taking the lock once per batch.
 func (p *Prometheus) EmitBatch(records []stream.Record) error {
+	if err := p.lifecycle.checkOpen("prometheus"); err != nil {
+		return err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -303,6 +310,9 @@ func (p *Prometheus) Addr() string {
 
 // Close stops the metrics server. It is safe to call more than once.
 func (p *Prometheus) Close() error {
+	if !p.lifecycle.markClosed() {
+		return nil
+	}
 	p.mu.Lock()
 	server := p.server
 	p.server = nil

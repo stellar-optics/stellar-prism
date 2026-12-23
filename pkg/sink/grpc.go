@@ -26,11 +26,12 @@ const grpcReplayCapacity = 1024
 type GRPCSink struct {
 	prismpb.UnimplementedPrismStreamServer
 	prismpb.UnimplementedEventStreamServiceServer
-	mu      sync.Mutex
-	next    uint64
-	events  map[uint64]chan stream.Record
-	ledgers map[uint64]chan stream.Record
-	history []stream.Record
+	lifecycle closeOnce
+	mu        sync.Mutex
+	next      uint64
+	events    map[uint64]chan stream.Record
+	ledgers   map[uint64]chan stream.Record
+	history   []stream.Record
 	// ledgerHistory is the bounded replay ring for StreamLedgers.
 	ledgerHistory []stream.Record
 }
@@ -39,6 +40,9 @@ func NewGRPCSink() *GRPCSink {
 	return &GRPCSink{events: map[uint64]chan stream.Record{}, ledgers: map[uint64]chan stream.Record{}}
 }
 func (s *GRPCSink) Emit(r stream.Record) error {
+	if err := s.lifecycle.checkOpen("grpc"); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var clients map[uint64]chan stream.Record
@@ -72,6 +76,9 @@ func (s *GRPCSink) Emit(r stream.Record) error {
 }
 func (*GRPCSink) Flush() error { return nil }
 func (s *GRPCSink) Close() error {
+	if !s.lifecycle.markClosed() {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, set := range []map[uint64]chan stream.Record{s.events, s.ledgers} {

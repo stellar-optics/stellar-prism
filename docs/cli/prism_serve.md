@@ -66,6 +66,7 @@ prism serve [flags]
       --contracts-file string                     alias for --watchlist
       --csv-fields string                         comma-separated CSV/TSV columns: timestamp,ledger,tx_hash,contract_id,topics,value
       --decode-spec                               resolve each contract's ABI through RPC and render events with their declared field names (falls back to the wire shape when no spec is published)
+      --dedup-persist int                         save this many of the most recent --dedup-window fingerprints with each --state-file checkpoint, so a restart or failover does not re-emit them (0 disables) (default 256)
       --dedup-window int                          drop re-polled duplicate events, remembering this many recent fingerprints (default 10000; 0 disables) (default 10000)
       --dlq-dir string                            write each malformed or undeliverable record to its own <timestamp>_<id>.json file in this directory, retrying transient failures with exponential backoff
       --dlq-file string                           append malformed or undeliverable records to this file as NDJSON instead of stopping the stream
@@ -163,6 +164,18 @@ prism serve [flags]
       --sink-es-password-file string              read the value of --sink-es-password from this file (keeps the secret off the command line)
       --sink-es-url string                        Elasticsearch or OpenSearch endpoint for bulk ingestion
       --sink-es-username string                   Elasticsearch basic-auth username
+      --sink-exec string                          also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md)
+      --sink-exec-ack                             wait for --sink-exec to write one line to its stdout per record before counting the record delivered
+      --sink-exec-arg stringArray                 argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order)
+      --sink-exec-backoff duration                wait before the first --sink-exec restart; doubles for each consecutive restart (default 200ms)
+      --sink-exec-dir string                      working directory for --sink-exec (default prism's)
+      --sink-exec-env stringArray                 KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable)
+      --sink-exec-inherit-env                     pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables)
+      --sink-exec-max-backoff duration            longest wait between --sink-exec restarts (default 30s)
+      --sink-exec-max-restarts int                consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) (default 5)
+      --sink-exec-restart string                  when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" (default "on-failure")
+      --sink-exec-shutdown-timeout duration       how long --sink-exec may take to exit after end of input before it is killed (default 10s)
+      --sink-exec-timeout duration                how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) (default 30s)
       --sink-failure-dlq string                   file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay
       --sink-failure-policy string                what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq (default "fail-fast")
       --sink-fanout-async                         give each extra sink its own buffered worker, so a slow destination cannot block the fast ones

@@ -208,6 +208,9 @@ type streamFlags struct {
 	// dedupWindow is the events-only re-poll de-duplicator window. Zero
 	// disables it.
 	dedupWindow int
+	// dedupPersist is how many of the window's most recent fingerprints
+	// each --state-file checkpoint stores. Zero disables persistence.
+	dedupPersist int
 
 	// sampleRate is the fraction of events to keep (0.0 to 1.0). Zero disables sampling.
 	sampleRate float64
@@ -517,6 +520,12 @@ func (s *streamFlags) validate(cmd *cobra.Command) error {
 	}
 	if s.dedupWindow < 0 {
 		return fmt.Errorf("--dedup-window must not be negative")
+	}
+	if s.dedupPersist < 0 {
+		return fmt.Errorf("--dedup-persist must not be negative")
+	}
+	if cmd.Flags().Changed("dedup-persist") && s.dedupPersist > s.dedupWindow {
+		return fmt.Errorf("--dedup-persist (%d) must not exceed --dedup-window (%d)", s.dedupPersist, s.dedupWindow)
 	}
 	if s.sampleRate < 0 || s.sampleRate > 1 {
 		return fmt.Errorf("--sample-rate must be between 0.0 and 1.0")
@@ -1372,6 +1381,8 @@ start the next run where the last one stopped.`,
 		"write each watched contract's events to its own NDJSON file in this directory, in addition to the main output")
 	cmd.Flags().IntVar(&sf.dedupWindow, "dedup-window", stream.DefaultDedupWindow,
 		"drop re-polled duplicate events, remembering this many recent fingerprints (default 10000; 0 disables)")
+	cmd.Flags().IntVar(&sf.dedupPersist, "dedup-persist", stream.DefaultDedupPersist,
+		"save this many of the most recent --dedup-window fingerprints with each --state-file checkpoint, so a restart or failover does not re-emit them (0 disables)")
 	cmd.Flags().Float64Var(&sf.sampleRate, "sample-rate", 0,
 		"fraction of matching events to emit deterministically (0.0 to 1.0; 0 disables)")
 	cmd.Flags().Float64Var(&sf.maxRate, "max-rate", 0,
@@ -2053,6 +2064,12 @@ func runStream(
 			}
 		}
 		opts.State = file
+		if dedupOut != nil && sf.dedupPersist > 0 {
+			// The window travels with the checkpoint, so the records a
+			// restart replays from just before it are still recognised.
+			opts.DedupWindow = dedupOut.Window()
+			opts.DedupPersist = min(sf.dedupPersist, sf.dedupWindow)
+		}
 	}
 
 	startFrom := from

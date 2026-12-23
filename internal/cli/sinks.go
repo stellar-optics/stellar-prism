@@ -113,9 +113,30 @@ type sinkFlags struct {
 	alertTelegramEndpoint    string
 	alertPagerDutyRoutingKey string
 	alertPagerDutyEndpoint   string
+	execCommand              string
+	execArgs                 []string
+	execEnv                  []string
+	execInheritEnv           bool
+	execDir                  string
+	execAck                  bool
+	execRestart              string
+	execMaxRestarts          int
+	execBackoff              time.Duration
+	execMaxBackoff           time.Duration
+	execTimeout              time.Duration
+	execShutdownTimeout      time.Duration
 	metrics                  *sink.Prometheus
 	otelMetrics              *sink.OTelMetrics
 	constructedSinks         []io.Closer
+}
+
+// execFlagNames are the --sink-exec-* options, which mean nothing without
+// --sink-exec.
+var execFlagNames = []string{
+	"sink-exec-arg", "sink-exec-env", "sink-exec-inherit-env", "sink-exec-dir",
+	"sink-exec-ack", "sink-exec-restart", "sink-exec-max-restarts",
+	"sink-exec-backoff", "sink-exec-max-backoff", "sink-exec-timeout",
+	"sink-exec-shutdown-timeout",
 }
 
 // newTimescaleSink is overridden in tests to inject a fake TimescaleDatabase
@@ -267,7 +288,34 @@ func (s *sinkFlags) register(cmd *cobra.Command) {
 	flags.StringVar(&s.alertPagerDutyEndpoint, "alert-pagerduty-endpoint", "",
 		"override PagerDuty Events API v2 endpoint URL (default https://events.pagerduty.com/v2/enqueue)")
 
+	flags.StringVar(&s.execCommand, "sink-exec", "",
+		"also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md)")
+	flags.StringArrayVar(&s.execArgs, "sink-exec-arg", nil,
+		"argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order)")
+	flags.StringArrayVar(&s.execEnv, "sink-exec-env", nil,
+		"KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable)")
+	flags.BoolVar(&s.execInheritEnv, "sink-exec-inherit-env", false,
+		"pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables)")
+	flags.StringVar(&s.execDir, "sink-exec-dir", "",
+		"working directory for --sink-exec (default prism's)")
+	flags.BoolVar(&s.execAck, "sink-exec-ack", false,
+		"wait for --sink-exec to write one line to its stdout per record before counting the record delivered")
+	flags.StringVar(&s.execRestart, "sink-exec-restart", string(sink.ExecRestartOnFailure),
+		`when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always"`)
+	flags.IntVar(&s.execMaxRestarts, "sink-exec-max-restarts", sink.DefaultExecMaxRestarts,
+		"consecutive --sink-exec restarts before the stream stops (-1 restarts without limit)")
+	flags.DurationVar(&s.execBackoff, "sink-exec-backoff", sink.DefaultExecInitialBackoff,
+		"wait before the first --sink-exec restart; doubles for each consecutive restart")
+	flags.DurationVar(&s.execMaxBackoff, "sink-exec-max-backoff", sink.DefaultExecMaxBackoff,
+		"longest wait between --sink-exec restarts")
+	flags.DurationVar(&s.execTimeout, "sink-exec-timeout", sink.DefaultExecWriteTimeout,
+		"how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely)")
+	flags.DurationVar(&s.execShutdownTimeout, "sink-exec-shutdown-timeout", sink.DefaultExecShutdownTimeout,
+		"how long --sink-exec may take to exit after end of input before it is killed")
+
 	registerSecretFlags(cmd)
+	registerFlagCompletion(cmd, "sink-exec-restart",
+		string(sink.ExecRestartNever), string(sink.ExecRestartOnFailure), string(sink.ExecRestartAlways))
 	registerFlagCompletion(cmd, "cloud-provider", "s3", "gcs")
 	registerFlagCompletion(cmd, "parquet-codec", "snappy", "zstd", "gzip", "uncompressed")
 	registerFlagCompletion(cmd, "pubsub-ordering", string(sink.PubSubOrderingContract), string(sink.PubSubOrderingNone))
@@ -463,7 +511,75 @@ func (s *sinkFlags) validate(cmd *cobra.Command) error {
 			return fmt.Errorf("--max-backups must not be negative")
 		}
 	}
+	if err := s.validateExec(cmd); err != nil {
+		return err
+	}
 	return s.validateAudit(cmd)
+}
+
+// validateExec checks the --sink-exec options, so a bad combination fails
+// before any command is started or RPC call made.
+func (s *sinkFlags) validateExec(cmd *cobra.Command) error {
+	if s.execCommand == "" {
+		for _, name := range execFlagNames {
+			if flagChanged(cmd, name) {
+				return fmt.Errorf("--%s requires --sink-exec", name)
+			}
+		}
+		return nil
+	}
+	if strings.TrimSpace(s.execCommand) == "" {
+		return fmt.Errorf("--sink-exec must not be blank")
+	}
+	switch sink.ExecRestartPolicy(s.execRestart) {
+	case "", sink.ExecRestartNever, sink.ExecRestartOnFailure, sink.ExecRestartAlways:
+	default:
+		return fmt.Errorf(`invalid --sink-exec-restart %q: want "never", "on-failure" or "always"`, s.execRestart)
+	}
+	if s.execMaxRestarts == 0 || s.execMaxRestarts < -1 {
+		return fmt.Errorf("--sink-exec-max-restarts must be -1 or at least 1; use --sink-exec-restart never to disable restarts")
+	}
+	if s.execBackoff <= 0 || s.execMaxBackoff <= 0 {
+		return fmt.Errorf("--sink-exec-backoff and --sink-exec-max-backoff must be greater than zero")
+	}
+	if s.execMaxBackoff < s.execBackoff {
+		return fmt.Errorf("--sink-exec-max-backoff must not be less than --sink-exec-backoff")
+	}
+	if s.execTimeout < 0 {
+		return fmt.Errorf("--sink-exec-timeout must not be negative")
+	}
+	if s.execShutdownTimeout <= 0 {
+		return fmt.Errorf("--sink-exec-shutdown-timeout must be greater than zero")
+	}
+	return nil
+}
+
+// execOptions translates the flags into sink.ExecOptions. On the command
+// line a zero --sink-exec-timeout means "wait indefinitely", which the
+// library spells as a negative timeout.
+func (s *sinkFlags) execOptions(decode bool) sink.ExecOptions {
+	timeout := s.execTimeout
+	if timeout == 0 {
+		timeout = -1
+	}
+	return sink.ExecOptions{
+		Command:         s.execCommand,
+		Args:            s.execArgs,
+		Env:             s.execEnv,
+		InheritEnv:      s.execInheritEnv,
+		Dir:             s.execDir,
+		Decode:          decode,
+		Ack:             s.execAck,
+		WriteTimeout:    timeout,
+		ShutdownTimeout: s.execShutdownTimeout,
+		Restart:         sink.ExecRestartPolicy(s.execRestart),
+		MaxRestarts:     s.execMaxRestarts,
+		InitialBackoff:  s.execBackoff,
+		MaxBackoff:      s.execMaxBackoff,
+		OnRestart: func(attempt int, cause error) {
+			fmt.Fprintf(os.Stderr, "prism: restarting --sink-exec (attempt %d): %v\n", attempt, cause)
+		},
+	}
 }
 
 // validateAudit checks the audit trail options.
@@ -784,6 +900,14 @@ func (s *sinkFlags) addTo(base stream.Sink, decode bool, onAsyncError func(error
 		}
 		s.constructedSinks = append(s.constructedSinks, client)
 		sinks = append(sinks, p)
+	}
+	if s.execCommand != "" {
+		execSink, execErr := sink.NewExecSink(s.execOptions(decode))
+		if execErr != nil {
+			return nil, execErr
+		}
+		s.constructedSinks = append(s.constructedSinks, execSink)
+		sinks = append(sinks, execSink)
 	}
 	if dsn := s.resolvedTimescaleDSN(); dsn != "" {
 		tsSink, tsErr := newTimescaleSink(context.Background(), dsn, sink.TimescaleConfig{

@@ -51,6 +51,8 @@ All backends share the same heartbeat, TTL, standby poll, and holder identity fl
 
 Every backend maintains a strictly monotonic epoch across handovers so a partitioned leader is fenced on its next renewal and stops emitting records.
 
+To see who holds the Kubernetes lease, or to release a wedged leader's lease so a standby takes over at once (the epoch is kept, so the old holder stays fenced), use `prism state inspect --k8s-lease prism-leader` and `prism state reset --k8s-lease prism-leader --yes`. See the [state recovery runbook](state_recovery.md#force-a-leader-handover).
+
 ### Examples
 
 Kubernetes Lease (in-cluster):

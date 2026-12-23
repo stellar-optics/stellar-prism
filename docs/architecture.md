@@ -544,6 +544,12 @@ sink seam, like pattern filtering, so the cursor still advances across a
 suppressed record and the tailer's delivery guarantee is unchanged. An
 intentional rewind clears the cache so replayed records can be delivered again.
 
+With `--state-file`, the newest `--dedup-persist` fingerprints (default 256)
+are saved with each checkpoint and reloaded at startup and on a leader
+handover. The window therefore survives a restart or failover instead of
+starting empty and letting records from just before the checkpoint through
+a second time.
+
 For key/hash computation details, `--dedup-window` memory sizing formulas,
 and window selection guidelines, see
 [docs/architecture/deduplication_internals.md](architecture/deduplication_internals.md).
@@ -1791,6 +1797,21 @@ The command exits 0 when the trail is intact and 1 when it was tampered with.
 `--public-key` pins the key the trail must be signed with, and
 `--print-public-key` prints the key the trail carries, so it can be pinned
 somewhere the trail cannot reach.
+
+#### External command (`--sink-exec`, `pkg/sink/exec.go`)
+
+Starts a program once and writes each record to its stdin as an NDJSON line.
+The program is executed directly, never through a shell, and every
+`--sink-exec-arg` is passed verbatim. The pipe is the only buffer, so a slow
+command slows the stream instead of growing memory, and
+`--sink-exec-timeout` bounds the wait. With `--sink-exec-ack` a record counts
+as delivered only once the command writes a line for it on stdout, which
+makes delivery at-least-once across crashes. A failed or stuck command is
+restarted with exponential backoff according to `--sink-exec-restart`, and
+the record it failed on is written again to the new process. By default the
+command gets a minimal environment, not prism's credentials. The full
+protocol and the security notes are in
+[docs/sinks/exec.md](sinks/exec.md).
 
 #### Configuration rules
 
