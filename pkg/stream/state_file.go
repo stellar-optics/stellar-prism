@@ -270,15 +270,22 @@ func (s *StateFile) withFileLock(fn func() error) (err error) {
 	if !s.partitioned() {
 		return fn()
 	}
-	f, err := os.OpenFile(s.lockPath(), os.O_CREATE|os.O_RDWR, 0o600)
+	return withStatePathLock(s.path, fn)
+}
+
+// withStatePathLock runs fn holding the exclusive cross-process lock on
+// <path>.lock that every writer of a shared state file takes.
+func withStatePathLock(path string, fn func() error) (err error) {
+	lockPath := path + ".lock"
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return fmt.Errorf("opening state lock %q: %w", s.lockPath(), err)
+		return fmt.Errorf("opening state lock %q: %w", lockPath, err)
 	}
 	defer func() {
 		err = errors.Join(err, unlockFile(f), f.Close())
 	}()
 	if err := lockFile(f, true, true); err != nil {
-		return fmt.Errorf("locking shared state file %q: %w", s.path, err)
+		return fmt.Errorf("locking shared state file %q: %w", path, err)
 	}
 	return fn()
 }

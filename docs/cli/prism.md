@@ -105,6 +105,7 @@ prism [flags]
 * [prism rewind](prism_rewind.md)	 - Rewind a state file so a stream can replay records
 * [prism serve](prism_serve.md)	 - Broadcast live contract events over SSE or WebSocket
 * [prism simulate](prism_simulate.md)	 - Continuously simulate a transaction template
+* [prism state](prism_state.md)	 - Inspect, verify, export, import, reset or rekey checkpoint state
 * [prism storage](prism_storage.md)	 - Stream contract storage changes
 * [prism trades](prism_trades.md)	 - Stream Stellar path payments and Soroban swap events
 * [prism transactions](prism_transactions.md)	 - Stream transactions, optionally filtered by status or envelope

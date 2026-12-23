@@ -274,9 +274,19 @@ refresh. A restart does need a fresh token.
   is still enabled. **Don't disable or destroy a version** that existing state
   files depend on.
 - The **data key** inside a file doesn't change when the CMK rotates. To
-  re-key a file, stop prism, note the last ledger (`prism state inspect`
-  if available, or your own logs), delete the file, and restart with
-  `--from <ledger>`.
+  re-key a file (a new data key, a new CMK, or a move between a passphrase
+  and KMS), stop prism and run `prism state rekey`. It decrypts every
+  checkpoint with the current key and seals it again under the new one,
+  replacing the file in one rename and keeping the old file as a backup:
+
+  ```bash
+  prism state rekey --state-file cursors.jsonl \
+    --state-kms-provider aws --state-kms-key-id "$OLD_KEY_ARN" \
+    --new-kms-provider aws --new-kms-key-id "$NEW_KEY_ARN" --yes
+  ```
+
+  The [state recovery runbook](../operations/state_recovery.md#rotate-the-state-encryption-key)
+  walks through it.
 
 ---
 

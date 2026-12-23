@@ -3652,6 +3652,476 @@ prism simulate --tx-envelope AAA... --follow
   prism simulate --envelope AAA... --json --limit 1
 ```
 
+### prism state
+
+Inspect and repair checkpoint state without reading backend files or
+Redis keys by hand.
+
+Pick one backend:
+
+  --state-file PATH       a state file (JSON), cursor journal (.jsonl), or
+                          encrypted cursor journal (with --state-passphrase-*
+                          or --state-kms-*)
+  --state-redis-key KEY   a cursor journal in Redis (with --state-redis-url)
+  --k8s-lease NAME        the Kubernetes Lease that holds leadership
+
+inspect, verify and export only read. import, reset and rekey change state:
+they print what they would do and need --yes to do it (--dry-run previews
+without --yes). A file is backed up to <file>.backup-<time> before it is
+rewritten. Stop the streams that write the state before changing it.
+
+The runbook is docs/operations/state_recovery.md.
+
+```text
+prism state [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+
+#### prism state export
+
+Write everything a backend holds as one JSON document that prism state import
+reads back, into the same backend or another of the same kind (a file
+journal into Redis, for instance).
+
+An encrypted journal is exported decrypted: protect the export as you would
+protect the key.
+
+```text
+prism state export [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--k8s-api-server` | string | — | Kubernetes API server URL (default the in-cluster service) |
+| `--k8s-ca-file` | string | — | CA bundle of the Kubernetes API (default the in-cluster service account CA) |
+| `--k8s-lease` | string | — | kubernetes backend: the name of the coordination.k8s.io Lease holding leadership |
+| `--k8s-namespace` | string | — | namespace of --k8s-lease (default $POD_NAMESPACE, else the service account's namespace) |
+| `--k8s-token-file` | string | — | bearer token file for the Kubernetes API (default the in-cluster service account token) |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--output` | string | — | write the export to this file (mode 0600) instead of stdout |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--state-file` | string | — | file backend: a state file, cursor journal or encrypted cursor journal |
+| `--state-kms-key-id` | string | — | key of the encrypted state file in the key management service (an ARN for AWS, a resource name for GCP) |
+| `--state-kms-provider` | string | — | key management service of the encrypted state file: "aws" or "gcp" |
+| `--state-kms-region` | string | — | region of the AWS key of the encrypted state file (default us-east-1, else $AWS_REGION) |
+| `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token for the GCP key of the encrypted state file |
+| `--state-passphrase-env` | string | — | environment variable holding the passphrase of the encrypted state file |
+| `--state-passphrase-file` | string | — | file holding the passphrase of the encrypted state file |
+| `--state-redis-key` | string | — | redis backend: the Redis key holding the cursor journal, e.g. prism:cursor:events |
+| `--state-redis-url` | string | — | Redis URL of the redis backend (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
+| `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+
+```console
+prism state export --state-file ./prism.state.json -o state-backup.json
+  prism state export --state-redis-key prism:cursor:events > cursors.json
+```
+
+#### prism state import
+
+Replace what a backend holds with a document written by prism state export
+("-" reads it from stdin). The export must be of the same kind as the
+backend: a state file export into a state file, a journal (file or Redis)
+into a journal. A Kubernetes lease cannot be imported: it is re-acquired by
+the next leader.
+
+A --state-file that does not exist yet is created in the export's format;
+with --state-passphrase-* or --state-kms-* a journal is created encrypted.
+
+```text
+prism state import FILE [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--k8s-api-server` | string | — | Kubernetes API server URL (default the in-cluster service) |
+| `--k8s-ca-file` | string | — | CA bundle of the Kubernetes API (default the in-cluster service account CA) |
+| `--k8s-lease` | string | — | kubernetes backend: the name of the coordination.k8s.io Lease holding leadership |
+| `--k8s-namespace` | string | — | namespace of --k8s-lease (default $POD_NAMESPACE, else the service account's namespace) |
+| `--k8s-token-file` | string | — | bearer token file for the Kubernetes API (default the in-cluster service account token) |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--no-backup` | bool | — | do not keep a <file>.backup-<time> copy of a file before rewriting it |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--state-file` | string | — | file backend: a state file, cursor journal or encrypted cursor journal |
+| `--state-kms-key-id` | string | — | key of the encrypted state file in the key management service (an ARN for AWS, a resource name for GCP) |
+| `--state-kms-provider` | string | — | key management service of the encrypted state file: "aws" or "gcp" |
+| `--state-kms-region` | string | — | region of the AWS key of the encrypted state file (default us-east-1, else $AWS_REGION) |
+| `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token for the GCP key of the encrypted state file |
+| `--state-passphrase-env` | string | — | environment variable holding the passphrase of the encrypted state file |
+| `--state-passphrase-file` | string | — | file holding the passphrase of the encrypted state file |
+| `--state-redis-key` | string | — | redis backend: the Redis key holding the cursor journal, e.g. prism:cursor:events |
+| `--state-redis-url` | string | — | Redis URL of the redis backend (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
+| `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+| `--yes` | bool | — | make the change (without it the plan is printed and nothing changes) |
+
+```console
+prism state import state-backup.json --state-file ./prism.state.json --dry-run
+  prism state import cursors.json --state-redis-key prism:cursor:events --yes
+```
+
+#### prism state inspect
+
+Show what a state backend holds
+
+```text
+prism state inspect [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--json` | bool | — | print the summary as JSON |
+| `--k8s-api-server` | string | — | Kubernetes API server URL (default the in-cluster service) |
+| `--k8s-ca-file` | string | — | CA bundle of the Kubernetes API (default the in-cluster service account CA) |
+| `--k8s-lease` | string | — | kubernetes backend: the name of the coordination.k8s.io Lease holding leadership |
+| `--k8s-namespace` | string | — | namespace of --k8s-lease (default $POD_NAMESPACE, else the service account's namespace) |
+| `--k8s-token-file` | string | — | bearer token file for the Kubernetes API (default the in-cluster service account token) |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--state-file` | string | — | file backend: a state file, cursor journal or encrypted cursor journal |
+| `--state-kms-key-id` | string | — | key of the encrypted state file in the key management service (an ARN for AWS, a resource name for GCP) |
+| `--state-kms-provider` | string | — | key management service of the encrypted state file: "aws" or "gcp" |
+| `--state-kms-region` | string | — | region of the AWS key of the encrypted state file (default us-east-1, else $AWS_REGION) |
+| `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token for the GCP key of the encrypted state file |
+| `--state-passphrase-env` | string | — | environment variable holding the passphrase of the encrypted state file |
+| `--state-passphrase-file` | string | — | file holding the passphrase of the encrypted state file |
+| `--state-redis-key` | string | — | redis backend: the Redis key holding the cursor journal, e.g. prism:cursor:events |
+| `--state-redis-url` | string | — | Redis URL of the redis backend (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
+| `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+
+```console
+prism state inspect --state-file ./prism.state.json
+  prism state inspect --state-redis-key prism:cursor:events --json
+  prism state inspect --k8s-lease prism-leader --k8s-namespace streaming
+```
+
+#### prism state rekey
+
+Decrypt every checkpoint of an encrypted cursor journal with the current key
+(--state-passphrase-*, --state-kms-*) and seal it again under a new one
+(--new-passphrase-*, --new-kms-*), replacing the file atomically. A plaintext
+journal is encrypted under the new key. The backup keeps the old encryption,
+so it needs the old key to be read.
+
+```text
+prism state rekey [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--k8s-api-server` | string | — | Kubernetes API server URL (default the in-cluster service) |
+| `--k8s-ca-file` | string | — | CA bundle of the Kubernetes API (default the in-cluster service account CA) |
+| `--k8s-lease` | string | — | kubernetes backend: the name of the coordination.k8s.io Lease holding leadership |
+| `--k8s-namespace` | string | — | namespace of --k8s-lease (default $POD_NAMESPACE, else the service account's namespace) |
+| `--k8s-token-file` | string | — | bearer token file for the Kubernetes API (default the in-cluster service account token) |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--new-kms-key-id` | string | — | key of the new key in the key management service (an ARN for AWS, a resource name for GCP) |
+| `--new-kms-provider` | string | — | key management service of the new key: "aws" or "gcp" |
+| `--new-kms-region` | string | — | region of the AWS key of the new key (default us-east-1, else $AWS_REGION) |
+| `--new-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token for the GCP key of the new key |
+| `--new-passphrase-env` | string | — | environment variable holding the passphrase of the new key |
+| `--new-passphrase-file` | string | — | file holding the passphrase of the new key |
+| `--no-backup` | bool | — | do not keep a <file>.backup-<time> copy of a file before rewriting it |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--state-file` | string | — | file backend: a state file, cursor journal or encrypted cursor journal |
+| `--state-kms-key-id` | string | — | key of the encrypted state file in the key management service (an ARN for AWS, a resource name for GCP) |
+| `--state-kms-provider` | string | — | key management service of the encrypted state file: "aws" or "gcp" |
+| `--state-kms-region` | string | — | region of the AWS key of the encrypted state file (default us-east-1, else $AWS_REGION) |
+| `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token for the GCP key of the encrypted state file |
+| `--state-passphrase-env` | string | — | environment variable holding the passphrase of the encrypted state file |
+| `--state-passphrase-file` | string | — | file holding the passphrase of the encrypted state file |
+| `--state-redis-key` | string | — | redis backend: the Redis key holding the cursor journal, e.g. prism:cursor:events |
+| `--state-redis-url` | string | — | Redis URL of the redis backend (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
+| `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+| `--yes` | bool | — | make the change (without it the plan is printed and nothing changes) |
+
+```console
+prism state rekey --state-file ./cursors.jsonl \
+    --state-passphrase-env OLD_PASSPHRASE --new-passphrase-env NEW_PASSPHRASE --yes
+```
+
+#### prism state reset
+
+Remove saved positions so the affected streams start again from their
+configured position (--from, or the network head):
+
+  state file   --stream-id ID (repeatable) removes those streams; --all removes
+               the file
+  journal      --key KEY (repeatable) removes that key's checkpoints; --all
+               empties the journal
+  lease        releases the Kubernetes Lease so a standby can take over at
+               once; the epoch is kept, so the old holder stays fenced
+
+```text
+prism state reset [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--all` | bool | — | reset every stream or key of the backend |
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--k8s-api-server` | string | — | Kubernetes API server URL (default the in-cluster service) |
+| `--k8s-ca-file` | string | — | CA bundle of the Kubernetes API (default the in-cluster service account CA) |
+| `--k8s-lease` | string | — | kubernetes backend: the name of the coordination.k8s.io Lease holding leadership |
+| `--k8s-namespace` | string | — | namespace of --k8s-lease (default $POD_NAMESPACE, else the service account's namespace) |
+| `--k8s-token-file` | string | — | bearer token file for the Kubernetes API (default the in-cluster service account token) |
+| `--key` | stringArray | — | journal key whose checkpoints to remove (repeatable) |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--no-backup` | bool | — | do not keep a <file>.backup-<time> copy of a file before rewriting it |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--state-file` | string | — | file backend: a state file, cursor journal or encrypted cursor journal |
+| `--state-kms-key-id` | string | — | key of the encrypted state file in the key management service (an ARN for AWS, a resource name for GCP) |
+| `--state-kms-provider` | string | — | key management service of the encrypted state file: "aws" or "gcp" |
+| `--state-kms-region` | string | — | region of the AWS key of the encrypted state file (default us-east-1, else $AWS_REGION) |
+| `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token for the GCP key of the encrypted state file |
+| `--state-passphrase-env` | string | — | environment variable holding the passphrase of the encrypted state file |
+| `--state-passphrase-file` | string | — | file holding the passphrase of the encrypted state file |
+| `--state-redis-key` | string | — | redis backend: the Redis key holding the cursor journal, e.g. prism:cursor:events |
+| `--state-redis-url` | string | — | Redis URL of the redis backend (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
+| `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
+| `--stream-id` | stringArray | — | stream of a state file to reset (repeatable) |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+| `--yes` | bool | — | make the change (without it the plan is printed and nothing changes) |
+
+```console
+prism state reset --state-file ./prism.state.json --stream-id events/3f9c2a7b1d4e6f08 --dry-run
+  prism state reset --state-redis-key prism:cursor:events --all --yes
+  prism state reset --k8s-lease prism-leader --yes
+```
+
+#### prism state verify
+
+Check that a state backend can be read and that what it holds is consistent.
+Errors (an unreadable or unauthenticated entry, a stream without a source,
+a cursor that went backwards) make the command exit 1; warnings (an expired
+lease, a journal line cut short by a crash) are reported but do not.
+
+```text
+prism state verify [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--json` | bool | — | print the findings as JSON |
+| `--k8s-api-server` | string | — | Kubernetes API server URL (default the in-cluster service) |
+| `--k8s-ca-file` | string | — | CA bundle of the Kubernetes API (default the in-cluster service account CA) |
+| `--k8s-lease` | string | — | kubernetes backend: the name of the coordination.k8s.io Lease holding leadership |
+| `--k8s-namespace` | string | — | namespace of --k8s-lease (default $POD_NAMESPACE, else the service account's namespace) |
+| `--k8s-token-file` | string | — | bearer token file for the Kubernetes API (default the in-cluster service account token) |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--state-file` | string | — | file backend: a state file, cursor journal or encrypted cursor journal |
+| `--state-kms-key-id` | string | — | key of the encrypted state file in the key management service (an ARN for AWS, a resource name for GCP) |
+| `--state-kms-provider` | string | — | key management service of the encrypted state file: "aws" or "gcp" |
+| `--state-kms-region` | string | — | region of the AWS key of the encrypted state file (default us-east-1, else $AWS_REGION) |
+| `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token for the GCP key of the encrypted state file |
+| `--state-passphrase-env` | string | — | environment variable holding the passphrase of the encrypted state file |
+| `--state-passphrase-file` | string | — | file holding the passphrase of the encrypted state file |
+| `--state-redis-key` | string | — | redis backend: the Redis key holding the cursor journal, e.g. prism:cursor:events |
+| `--state-redis-url` | string | — | Redis URL of the redis backend (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
+| `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+
+```console
+prism state verify --state-file ./prism.state.json
+  prism state verify --state-file ./cursors.jsonl --state-passphrase-env PRISM_STATE_PASSPHRASE
+```
+
 ### prism storage
 
 Stream contract data, contract code and TTL mutations extracted from

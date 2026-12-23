@@ -185,6 +185,7 @@ See [docs/roadmap.md](docs/roadmap.md) for the project-wide roadmap.
 - [Parquet and Cloud Object Storage Sinks](docs/sinks/parquet_and_cloud_storage.md)
 - [Exec Sink: Piping Records to an External Command](docs/sinks/exec.md)
 - [Dead Letter Queue Operations](docs/operations/dead_letter_queue.md)
+- [State Inspection and Recovery Runbook (`prism state`)](docs/operations/state_recovery.md)
 - [Kubernetes Deployment and High-Availability Leader Election](docs/operations/kubernetes_and_ha.md)
 - [Troubleshooting Streaming Gaps and RPC Lag](docs/troubleshooting/streaming_gaps_and_lag.md)
 - [Performance Tuning and Profiling](docs/performance/tuning_and_profiling.md)

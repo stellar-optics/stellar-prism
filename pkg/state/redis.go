@@ -448,6 +448,34 @@ func (s *RedisMetadataStore) Entries(ctx context.Context, key string) ([]stream.
 	return out, nil
 }
 
+// All returns every stored checkpoint, for every key, oldest first. It
+// implements stream.JournalStore.
+func (s *RedisMetadataStore) All(ctx context.Context) ([]stream.CursorMetadata, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.loadEntries(ctx)
+}
+
+// Replace replaces the whole stored list with entries in one SET, so a
+// reader sees either the old list or the new one. It implements
+// stream.JournalStore.
+func (s *RedisMetadataStore) Replace(ctx context.Context, entries []stream.CursorMetadata) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if entries == nil {
+		entries = []stream.CursorMetadata{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.saveEntries(ctx, entries)
+}
+
+var _ stream.JournalStore = (*RedisMetadataStore)(nil)
+
 // Prune removes checkpoints that fall outside policy, compacting the stored list.
 func (s *RedisMetadataStore) Prune(ctx context.Context, policy stream.PrunePolicy) (stream.PruneStats, error) {
 	if ctx == nil {
