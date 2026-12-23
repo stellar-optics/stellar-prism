@@ -101,6 +101,14 @@ type State struct {
 	// mode saves a position that resumes after the last flushed record.
 	// A file written before modes existed loads as "page".
 	CheckpointMode string `json:"checkpoint_mode,omitempty"`
+	// DedupWindow holds the most recent de-duplication fingerprints (see
+	// EventKey), oldest first, as they stood when this position was saved.
+	// The tailer reloads them into Options.DedupWindow at startup and when
+	// it takes over leadership, so records replayed from just before the
+	// checkpoint are still recognised after a restart or failover. Its
+	// length is bounded by the persisting run's Options.DedupPersist; it is
+	// empty when no window was configured.
+	DedupWindow []string `json:"dedup_window,omitempty"`
 	// History is the checkpoint journal, oldest first. StateFile.Save
 	// maintains it: a caller that leaves it nil keeps the persisted history
 	// and has a checkpoint appended at most once per checkpoint interval.
@@ -694,6 +702,9 @@ func (s *StateFile) Rewind(target uint32) (string, error) {
 			return fmt.Errorf("writing state backup: %w", err)
 		}
 		current.Ledger, current.PagingToken, current.Cursor, current.LastID = target, "", "", ""
+		// The persisted window would suppress exactly the records the
+		// rewind asks to see again.
+		current.DedupWindow = nil
 		current.UpdatedAt = time.Now().UTC()
 		current.Version = StateVersion
 		if current.History == nil {

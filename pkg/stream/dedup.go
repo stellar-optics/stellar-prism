@@ -16,6 +16,16 @@ import (
 // the whole replay inside memory while staying fixed and small.
 const DefaultDedupWindow = 10_000
 
+// DefaultDedupPersist is how many of the most recent de-duplication
+// fingerprints are saved with each state checkpoint when no other limit is
+// configured.
+//
+// A restart or failover resumes from the checkpoint, and the replay that
+// produces is at most the last page (200 records). Persisting a little more
+// than a page covers that replay while adding only a few kilobytes to each
+// checkpoint, however large the in-memory window is.
+const DefaultDedupPersist = 256
+
 // Dedup is a fixed-capacity, memory-bounded deduplicator: a ring buffer of
 // recently seen keys backed by a set for O(1) lookups.
 //
@@ -137,6 +147,46 @@ func (d *Dedup) Contains(key string) bool {
 	return ok
 }
 
+// Snapshot returns up to limit of the most recently recorded keys, oldest
+// first, so that Restore replays them in their original order. A limit of
+// zero or less returns every retained key. A disabled or empty Dedup returns nil.
+//
+// The returned slice is a copy: the caller may keep or modify it.
+func (d *Dedup) Snapshot(limit int) []string {
+	if d == nil || d.capacity == 0 || d.filled == 0 {
+		return nil
+	}
+	n := d.filled
+	if limit > 0 && limit < n {
+		n = limit
+	}
+	out := make([]string, n)
+	// The newest key sits just before next; walk back n slots from there.
+	start := d.next - n
+	if start < 0 {
+		start += d.capacity
+	}
+	for i := range n {
+		out[i] = d.ring[(start+i)%d.capacity]
+	}
+	return out
+}
+
+// Restore records keys, oldest first, as if each had passed through Allow,
+// without counting any of them as dropped. It is how a window saved by
+// Snapshot is reloaded after a restart: keys already retained keep their
+// position, and when keys outnumber the capacity only the newest are kept.
+func (d *Dedup) Restore(keys []string) {
+	if d == nil || d.capacity == 0 {
+		return
+	}
+	dropped := d.dropped
+	for _, key := range keys {
+		d.Allow(key)
+	}
+	d.dropped = dropped
+}
+
 // Reset forgets every retained key while keeping the configured capacity.
 func (d *Dedup) Reset() {
 	if d == nil {
@@ -222,35 +272,84 @@ func NewDedupSink(inner Sink, capacity int) *DedupSink {
 }
 
 // Emit implements Sink.
+//
+// A fingerprint is recorded only once the inner sink has accepted the
+// record. A record the inner sink refused was not delivered, so remembering
+// it would make a retry — or, once the window is persisted, the next run —
+// drop it as a duplicate of something nobody received.
 func (s *DedupSink) Emit(r Record) error {
-	if key := EventKey(r); key != "" && !s.dedup.Allow(key) {
+	key := EventKey(r)
+	if key != "" && s.dedup.Contains(key) {
+		s.dedup.dropped++
 		return nil
 	}
-	return s.inner.Emit(r)
+	if err := s.inner.Emit(r); err != nil {
+		return err
+	}
+	if key != "" {
+		s.dedup.Allow(key)
+	}
+	return nil
 }
 
 // EmitBatch implements BatchSink, preserving per-record de-duplication and
-// forwarding the survivors in order.
+// forwarding the survivors in order. As with Emit, the survivors'
+// fingerprints are recorded only after the inner sink accepted them.
 func (s *DedupSink) EmitBatch(records []Record) error {
 	survivors := make([]Record, 0, len(records))
+	keys := make([]string, 0, len(records))
+	var inBatch map[string]struct{}
 	for _, r := range records {
-		if key := EventKey(r); key == "" || s.dedup.Allow(key) {
-			survivors = append(survivors, r)
+		key := EventKey(r)
+		if key != "" {
+			if s.dedup.Contains(key) {
+				s.dedup.dropped++
+				continue
+			}
+			if _, dup := inBatch[key]; dup {
+				s.dedup.dropped++
+				continue
+			}
+			if inBatch == nil {
+				inBatch = make(map[string]struct{}, len(records))
+			}
+			inBatch[key] = struct{}{}
 		}
+		survivors = append(survivors, r)
+		keys = append(keys, key)
 	}
 	if len(survivors) == 0 {
 		return nil
 	}
 	if batch, ok := s.inner.(BatchSink); ok {
-		return batch.EmitBatch(survivors)
+		if err := batch.EmitBatch(survivors); err != nil {
+			return err
+		}
+		s.remember(keys)
+		return nil
 	}
-	for _, r := range survivors {
+	for i, r := range survivors {
 		if err := s.inner.Emit(r); err != nil {
 			return err
 		}
+		s.remember(keys[i : i+1])
 	}
 	return nil
 }
+
+// remember records delivered fingerprints, skipping records without one.
+func (s *DedupSink) remember(keys []string) {
+	for _, key := range keys {
+		if key != "" {
+			s.dedup.Allow(key)
+		}
+	}
+}
+
+// Window returns the de-duplication window the sink filters through, so the
+// tailer can persist it with each checkpoint (Options.DedupWindow) and
+// restore it after a restart.
+func (s *DedupSink) Window() *Dedup { return s.dedup }
 
 // Flush implements Sink.
 func (s *DedupSink) Flush() error { return s.inner.Flush() }

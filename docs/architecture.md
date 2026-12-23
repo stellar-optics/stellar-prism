@@ -544,6 +544,12 @@ sink seam, like pattern filtering, so the cursor still advances across a
 suppressed record and the tailer's delivery guarantee is unchanged. An
 intentional rewind clears the cache so replayed records can be delivered again.
 
+With `--state-file`, the newest `--dedup-persist` fingerprints (default 256)
+are saved with each checkpoint and reloaded at startup and on a leader
+handover. The window therefore survives a restart or failover instead of
+starting empty and letting records from just before the checkpoint through
+a second time.
+
 For key/hash computation details, `--dedup-window` memory sizing formulas,
 and window selection guidelines, see
 [docs/architecture/deduplication_internals.md](architecture/deduplication_internals.md).

@@ -1699,6 +1699,7 @@ prism events [flags]
 | `--contracts-file` | string | — | alias for --watchlist |
 | `--csv-fields` | string | — | comma-separated CSV/TSV columns: timestamp,ledger,tx_hash,contract_id,topics,value |
 | `--decode-spec` | bool | — | resolve each contract's ABI through RPC and render events with their declared field names (falls back to the wire shape when no spec is published) |
+| `--dedup-persist` | int | `256` | save this many of the most recent --dedup-window fingerprints with each --state-file checkpoint, so a restart or failover does not re-emit them (0 disables) |
 | `--dedup-window` | int | `10000` | drop re-polled duplicate events, remembering this many recent fingerprints (default 10000; 0 disables) |
 | `--dlq-dir` | string | — | write each malformed or undeliverable record to its own <timestamp>_<id>.json file in this directory, retrying transient failures with exponential backoff |
 | `--dlq-file` | string | — | append malformed or undeliverable records to this file as NDJSON instead of stopping the stream |
@@ -3078,6 +3079,7 @@ prism serve [flags]
 | `--contracts-file` | string | — | alias for --watchlist |
 | `--csv-fields` | string | — | comma-separated CSV/TSV columns: timestamp,ledger,tx_hash,contract_id,topics,value |
 | `--decode-spec` | bool | — | resolve each contract's ABI through RPC and render events with their declared field names (falls back to the wire shape when no spec is published) |
+| `--dedup-persist` | int | `256` | save this many of the most recent --dedup-window fingerprints with each --state-file checkpoint, so a restart or failover does not re-emit them (0 disables) |
 | `--dedup-window` | int | `10000` | drop re-polled duplicate events, remembering this many recent fingerprints (default 10000; 0 disables) |
 | `--dlq-dir` | string | — | write each malformed or undeliverable record to its own <timestamp>_<id>.json file in this directory, retrying transient failures with exponential backoff |
 | `--dlq-file` | string | — | append malformed or undeliverable records to this file as NDJSON instead of stopping the stream |

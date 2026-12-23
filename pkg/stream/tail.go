@@ -217,6 +217,20 @@ type Options struct {
 	// re-emitting from its original start. Nil (the default) keeps the
 	// position in memory only. *StateFile is the file-backed implementation.
 	State StateStore
+	// DedupWindow, when set together with State, is saved with every state
+	// checkpoint and reloaded when Run starts and whenever this instance
+	// takes over leadership. It is the window a DedupSink filters through
+	// (DedupSink.Window): without it the window starts empty after a restart
+	// or failover, and records replayed from just before the checkpoint are
+	// emitted a second time.
+	//
+	// The window is persisted after the sink has flushed, together with the
+	// position, so it never names a record that was not delivered.
+	DedupWindow *Dedup
+	// DedupPersist bounds how many of DedupWindow's most recent keys each
+	// checkpoint stores, which bounds the storage the window adds to the
+	// state. Zero persists nothing; DefaultDedupPersist is the CLI default.
+	DedupPersist int
 	// Rewind coordinates stepping back to replay records.
 	//
 	// The tailer applies a pending request before its next fetch: the source
@@ -518,6 +532,9 @@ func (o Options) Validate() error {
 	}
 	if o.CheckpointBatch < 0 {
 		return fmt.Errorf("checkpoint batch must not be negative: %s", o.CheckpointBatch)
+	}
+	if o.DedupPersist < 0 {
+		return fmt.Errorf("dedup persist must not be negative: %d", o.DedupPersist)
 	}
 	return nil
 }
@@ -860,6 +877,18 @@ func (t *Tailer) leadership(ctx context.Context) (bool, error) {
 	// The pages queued before the handover describe work the previous
 	// leader did, so they are dropped rather than committed.
 	t.pages = nil
+	// The previous leader saved the fingerprints it delivered with its
+	// last checkpoint; loading them stops this term from re-emitting the
+	// records it replays from just before that checkpoint.
+	if t.opts.State != nil && t.opts.DedupWindow != nil {
+		st, err := t.opts.State.Load()
+		if err != nil {
+			return false, fmt.Errorf("loading the de-duplication window: %w", err)
+		}
+		if st.Source == t.src.Name() {
+			t.restoreDedupWindow(st)
+		}
+	}
 	if t.opts.LeaderResume == nil {
 		return true, nil
 	}
@@ -1812,8 +1841,20 @@ func (t *Tailer) restoreState() error {
 		t.cursor = st.PagingToken
 	}
 	t.lastID = st.LastID
+	t.restoreDedupWindow(st)
 	t.lastCheckpoint = t.opts.Clock.Now()
 	return nil
+}
+
+// restoreDedupWindow reloads the de-duplication fingerprints saved with st
+// into the configured window. Keys already in memory are kept: they name
+// records this process delivered, which are no less delivered for being
+// absent from the checkpoint.
+func (t *Tailer) restoreDedupWindow(st State) {
+	if t.opts.DedupWindow == nil || len(st.DedupWindow) == 0 {
+		return
+	}
+	t.opts.DedupWindow.Restore(st.DedupWindow)
 }
 
 // persistState saves the current position, recording pagingToken as the resume
@@ -1838,6 +1879,9 @@ func (t *Tailer) persistState(pagingToken string, ledger uint32) error {
 		LastID:         t.lastID,
 		UpdatedAt:      t.opts.Clock.Now(),
 		CheckpointMode: t.checkpointMode,
+	}
+	if t.opts.DedupPersist > 0 {
+		st.DedupWindow = t.opts.DedupWindow.Snapshot(t.opts.DedupPersist)
 	}
 	if err := t.opts.State.Save(st); err != nil {
 		return fmt.Errorf("persisting stream position: %w", err)
