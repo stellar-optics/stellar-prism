@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/health"
+	"google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/status"
 
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
@@ -39,11 +41,11 @@ type GRPCSinkOptions struct {
 
 // grpcSubscriber tracks per-subscriber state.
 type grpcSubscriber struct {
-	ch          chan stream.Record
-	dropped     atomic.Uint64
-	disconnect  atomic.Bool
+	ch            chan stream.Record
+	dropped       atomic.Uint64
+	disconnect    atomic.Bool
 	disconnectErr error
-	mu          sync.Mutex
+	mu            sync.Mutex
 }
 
 // GRPCSink is both a stream sink and the generated PrismStream service. Each
@@ -64,10 +66,43 @@ type GRPCSink struct {
 	history   []stream.Record
 	// ledgerHistory is the bounded replay ring for StreamLedgers.
 	ledgerHistory []stream.Record
+	queueSize     int
+	policy        GRPCSlowClientPolicy
+	droppedTotal  atomic.Uint64
+	auth          *Authenticator
+	health        *health.Server
+}
 
-	queueSize  int
-	policy     GRPCSlowClientPolicy
-	droppedTotal atomic.Uint64
+var grpcHealthServices = []string{
+	"",
+	"prism.v1.PrismStream",
+}
+
+// SetHealthServer attaches a gRPC health server whose serving status tracks
+// the sink's lifecycle.
+func (s *GRPCSink) SetHealthServer(h *health.Server) {
+	s.mu.Lock()
+	s.health = h
+	s.mu.Unlock()
+	s.SetServing(true)
+}
+
+// SetServing updates the attached gRPC health server status for all prism
+// services.
+func (s *GRPCSink) SetServing(serving bool) {
+	s.mu.Lock()
+	h := s.health
+	s.mu.Unlock()
+	if h == nil {
+		return
+	}
+	st := grpc_health_v1.HealthCheckResponse_NOT_SERVING
+	if serving {
+		st = grpc_health_v1.HealthCheckResponse_SERVING
+	}
+	for _, svc := range grpcHealthServices {
+		h.SetServingStatus(svc, st)
+	}
 }
 
 func NewGRPCSink() *GRPCSink {
@@ -89,6 +124,13 @@ func NewGRPCSinkWithOptions(opts GRPCSinkOptions) *GRPCSink {
 		queueSize: queueSize,
 		policy:    policy,
 	}
+}
+
+// SetAuthenticator configures optional scope enforcement and metrics.
+func (s *GRPCSink) SetAuthenticator(auth *Authenticator) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.auth = auth
 }
 
 // SetQueueSize sets the per-subscriber buffer size. Must be called before
@@ -192,13 +234,19 @@ func (s *GRPCSink) Close() error {
 		return nil
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	h := s.health
 	for _, set := range []map[uint64]*grpcSubscriber{s.events, s.ledgers} {
 		for id, sub := range set {
 			if !sub.disconnect.Load() {
 				close(sub.ch)
 			}
 			delete(set, id)
+		}
+	}
+	s.mu.Unlock()
+	if h != nil {
+		for _, svc := range grpcHealthServices {
+			h.SetServingStatus(svc, grpc_health_v1.HealthCheckResponse_NOT_SERVING)
 		}
 	}
 	return nil
@@ -352,9 +400,24 @@ func (f *grpcEventFilter) match(r stream.Record) (bool, error) {
 }
 
 func (s *GRPCSink) StreamEvents(req *prismpb.EventRequest, out prismpb.PrismStream_StreamEventsServer) error {
+	principal := PrincipalFromContext(out.Context())
 	filter, err := compileEventFilter(req)
 	if err != nil {
 		return status.Error(codes.InvalidArgument, err.Error())
+	}
+	if principal != nil {
+		for contract := range filter.contracts {
+			if !principal.AllowContract(contract) {
+				s.recordForbidden(principal.ClientID)
+				return status.Error(codes.PermissionDenied, "contract outside token scope")
+			}
+		}
+		for _, topic := range req.GetTopicPatterns() {
+			if !principal.AllowTopic(strings.TrimSpace(topic)) {
+				s.recordForbidden(principal.ClientID)
+				return status.Error(codes.PermissionDenied, "topic outside token scope")
+			}
+		}
 	}
 	id, ch, replay, err := s.subscribeEventsWithReplay(req.GetAfterId(), req.GetFromLedger())
 	if err != nil {
@@ -366,6 +429,9 @@ func (s *GRPCSink) StreamEvents(req *prismpb.EventRequest, out prismpb.PrismStre
 	s.mu.Unlock()
 	defer s.remove(s.events, id)
 	send := func(r stream.Record) error {
+		if principal != nil && !principal.AllowRecord(r) {
+			return nil
+		}
 		matched, err := filter.match(r)
 		if err != nil {
 			return status.Error(codes.Internal, err.Error())
@@ -441,7 +507,20 @@ func (s *GRPCSink) subscribeLedgersWithReplay(fromLedger uint32) (uint64, <-chan
 	return id, ch, append([]stream.Record(nil), s.ledgerHistory[start:]...), nil
 }
 
+func (s *GRPCSink) recordForbidden(clientID string) {
+	s.mu.Lock()
+	auth := s.auth
+	s.mu.Unlock()
+	if auth != nil {
+		auth.RecordForbidden(clientID, "grpc")
+	}
+}
+
 func (s *GRPCSink) StreamLedgers(req *prismpb.LedgerRequest, out prismpb.PrismStream_StreamLedgersServer) error {
+	if principal := PrincipalFromContext(out.Context()); principal != nil && (len(principal.AllowedContracts) > 0 || len(principal.AllowedTopics) > 0) {
+		s.recordForbidden(principal.ClientID)
+		return status.Error(codes.PermissionDenied, "scoped token cannot stream all ledgers")
+	}
 	id, ch, replay, err := s.subscribeLedgersWithReplay(req.GetFromLedger())
 	if err != nil {
 		return err
