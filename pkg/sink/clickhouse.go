@@ -3,11 +3,15 @@ package sink
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net"
+	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -63,9 +67,40 @@ type ClickHouseConfig struct {
 	// OnDrop observes a record whose kind has no table in this sink. It is
 	// optional; the sink logs and counts every dropped record either way.
 	OnDrop func(stream.Kind)
+	// TLS enables TLS for the native TCP connection. An Addr prefixed with
+	// tls:// or clickhouses:// enables it too and the scheme is stripped.
+	TLS bool
+	// TLSCAFile is an optional PEM CA bundle used to verify the server.
+	TLSCAFile string
+	// TLSCertFile and TLSKeyFile enable optional mTLS client authentication.
+	TLSCertFile string
+	TLSKeyFile  string
+	// TLSServerName overrides the SNI/verification host name (defaults to the
+	// host in Addr).
+	TLSServerName string
+	// TLSInsecureSkipVerify disables certificate verification. Intended for
+	// local testing only.
+	TLSInsecureSkipVerify bool
+}
+
+var clickHouseIdentifierPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// quoteClickHouseIdentifier validates name and quotes it with backticks so a
+// typo or hostile value cannot alter a DDL/DML statement.
+func quoteClickHouseIdentifier(name string) (string, error) {
+	if !clickHouseIdentifierPattern.MatchString(name) {
+		return "", fmt.Errorf("clickhouse: invalid identifier %q (want letters, digits and underscores, starting with a letter or underscore)", name)
+	}
+	return "`" + strings.ReplaceAll(name, "`", "``") + "`", nil
 }
 
 func (c ClickHouseConfig) withDefaults() ClickHouseConfig {
+	for _, scheme := range []string{"tls://", "clickhouses://"} {
+		if strings.HasPrefix(c.Addr, scheme) {
+			c.Addr = strings.TrimPrefix(c.Addr, scheme)
+			c.TLS = true
+		}
+	}
 	if c.Database == "" {
 		c.Database = DefaultClickHouseDatabase
 	}
@@ -90,6 +125,12 @@ func (c ClickHouseConfig) validate() error {
 	}
 	if c.BatchSize < 0 {
 		return fmt.Errorf("clickhouse: batch size must not be negative, got %d", c.BatchSize)
+	}
+	if _, err := quoteClickHouseIdentifier(c.Database); err != nil {
+		return err
+	}
+	if (c.TLSCertFile == "") != (c.TLSKeyFile == "") {
+		return fmt.Errorf("clickhouse: both TLS client certificate and key files must be provided for mTLS")
 	}
 	return nil
 }
@@ -165,11 +206,14 @@ func newClickHouseWithClient(ctx context.Context, client ClickHouseClient, cfg C
 // ensureClickHouseSchema automatically creates the tables the sink stores:
 // stellar_events, stellar_transactions, stellar_ledgers and stellar_operations.
 func ensureClickHouseSchema(ctx context.Context, client ClickHouseClient, db string) error {
+	if _, err := quoteClickHouseIdentifier(db); err != nil {
+		return err
+	}
 	stmts := []struct {
 		name string
 		sql  string
 	}{
-		{"stellar_events", `CREATE TABLE IF NOT EXISTS %s.stellar_events (
+		{"stellar_events", `CREATE TABLE IF NOT EXISTS %s (
 	id String,
 	timestamp DateTime64(3, 'UTC'),
 	ledger UInt32,
@@ -181,7 +225,7 @@ func ensureClickHouseSchema(ctx context.Context, client ClickHouseClient, db str
 	data String
 ) ENGINE = ReplacingMergeTree()
 ORDER BY (ledger, contract_id, timestamp)`},
-		{"stellar_transactions", `CREATE TABLE IF NOT EXISTS %s.stellar_transactions (
+		{"stellar_transactions", `CREATE TABLE IF NOT EXISTS %s (
 	timestamp DateTime64(3, 'UTC'),
 	ledger UInt32,
 	tx_hash String,
@@ -193,14 +237,14 @@ ORDER BY (ledger, contract_id, timestamp)`},
 	source_account String
 ) ENGINE = MergeTree()
 ORDER BY (ledger, tx_hash, timestamp)`},
-		{"stellar_ledgers", `CREATE TABLE IF NOT EXISTS %s.stellar_ledgers (
+		{"stellar_ledgers", `CREATE TABLE IF NOT EXISTS %s (
 	timestamp DateTime64(3, 'UTC'),
 	ledger UInt32,
 	hash String,
 	header_xdr String
 ) ENGINE = ReplacingMergeTree()
 ORDER BY (ledger, timestamp)`},
-		{"stellar_operations", `CREATE TABLE IF NOT EXISTS %s.stellar_operations (
+		{"stellar_operations", `CREATE TABLE IF NOT EXISTS %s (
 	timestamp DateTime64(3, 'UTC'),
 	ledger UInt32,
 	tx_hash String,
@@ -214,7 +258,11 @@ ORDER BY (ledger, timestamp)`},
 ORDER BY (ledger, tx_hash, op_index, timestamp)`},
 	}
 	for _, stmt := range stmts {
-		if err := client.Exec(ctx, fmt.Sprintf(stmt.sql, db)); err != nil {
+		table, err := clickHouseTableName(db, stmt.name)
+		if err != nil {
+			return err
+		}
+		if err := client.Exec(ctx, fmt.Sprintf(stmt.sql, table)); err != nil {
 			return fmt.Errorf("creating %s table: %w", stmt.name, err)
 		}
 	}
@@ -451,7 +499,11 @@ func (s *ClickHouseSink) flushLocked(ctx context.Context) error {
 		if len(*buf) == 0 {
 			return
 		}
-		table := fmt.Sprintf("%s.%s", s.cfg.Database, name)
+		table, err := clickHouseTableName(s.cfg.Database, name)
+		if err != nil {
+			errs = append(errs, err)
+			return
+		}
 		if err := s.client.Insert(ctx, table, cols, *buf); err != nil {
 			errs = append(errs, fmt.Errorf("bulk insert %s (%d rows): %w", name, len(*buf), err))
 			return
@@ -500,9 +552,86 @@ type nativeTCPClient struct {
 	mu   sync.Mutex
 }
 
+// clickHouseTableName returns the quoted database.table name used by the sink.
+func clickHouseTableName(db, table string) (string, error) {
+	qdb, err := quoteClickHouseIdentifier(db)
+	if err != nil {
+		return "", err
+	}
+	qtable, err := quoteClickHouseIdentifier(table)
+	if err != nil {
+		return "", err
+	}
+	return qdb + "." + qtable, nil
+}
+
+// buildTLSConfig builds the client TLS configuration from the ClickHouse config.
+func buildTLSConfig(cfg ClickHouseConfig, host string) (*tls.Config, error) {
+	tlsCfg := &tls.Config{
+		MinVersion:         tls.VersionTLS12,
+		ServerName:         cfg.TLSServerName,
+		InsecureSkipVerify: cfg.TLSInsecureSkipVerify, //nolint:gosec // explicit local-testing option
+	}
+	if tlsCfg.ServerName == "" {
+		tlsCfg.ServerName = host
+	}
+	if cfg.TLSCAFile != "" {
+		pemBytes, err := os.ReadFile(cfg.TLSCAFile)
+		if err != nil {
+			return nil, fmt.Errorf("clickhouse: read TLS CA file %s: %w", cfg.TLSCAFile, err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pemBytes) {
+			return nil, fmt.Errorf("clickhouse: TLS CA file %s contains no valid certificates", cfg.TLSCAFile)
+		}
+		tlsCfg.RootCAs = pool
+	}
+	if cfg.TLSCertFile != "" {
+		cert, err := tls.LoadX509KeyPair(cfg.TLSCertFile, cfg.TLSKeyFile)
+		if err != nil {
+			return nil, fmt.Errorf("clickhouse: load TLS client cert/key: %w", err)
+		}
+		tlsCfg.Certificates = []tls.Certificate{cert}
+	}
+	return tlsCfg, nil
+}
+
 func dialNativeTCP(ctx context.Context, cfg ClickHouseConfig) (*nativeTCPClient, error) {
 	d := net.Dialer{Timeout: 10 * time.Second}
 	addr := cfg.Addr
+	if cfg.TLS {
+		// tls.DialWithDialer needs host:port; the native default port is 9000,
+		// Cloud's TLS port is usually 9440, so pass it explicitly as required.
+		if _, _, err := net.SplitHostPort(addr); err != nil {
+			addr = net.JoinHostPort(addr, DefaultClickHousePort)
+		}
+		host, _, _ := net.SplitHostPort(addr)
+		tlsCfg, err := buildTLSConfig(cfg, host)
+		if err != nil {
+			return nil, err
+		}
+		rawConn, err := d.DialContext(ctx, "tcp", addr)
+		if err != nil {
+			return nil, err
+		}
+		conn := tls.Client(rawConn, tlsCfg)
+		handshakeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		if err := conn.HandshakeContext(handshakeCtx); err != nil {
+			_ = rawConn.Close()
+			return nil, fmt.Errorf("TLS handshake: %w", err)
+		}
+		client := &nativeTCPClient{
+			conn: conn,
+			rw:   bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn)),
+			cfg:  cfg,
+		}
+		if err := client.handshake(ctx); err != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("handshake failed: %w", err)
+		}
+		return client, nil
+	}
 	if !strings.Contains(addr, ":") {
 		addr = net.JoinHostPort(addr, DefaultClickHousePort)
 	}

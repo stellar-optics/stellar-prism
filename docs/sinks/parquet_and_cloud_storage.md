@@ -332,6 +332,9 @@ their own external-table definitions.
 `prism` can also bulk-insert events and transactions into ClickHouse over the
 native TCP protocol (`--clickhouse-addr`, `--clickhouse-db`,
 `--clickhouse-user`, `--clickhouse-password`, `--clickhouse-batch-size`).
+TLS is enabled with `--clickhouse-tls` (or a `tls://`/`clickhouses://` address);
+use `--clickhouse-tls-ca`, `--clickhouse-tls-cert`, `--clickhouse-tls-key`,
+`--clickhouse-tls-server-name` and `--clickhouse-tls-insecure-skip-verify` as needed.
 
 ### Table schemas
 

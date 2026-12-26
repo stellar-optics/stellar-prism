@@ -89,6 +89,9 @@ func redisClientOptions(sf *streamFlags) redisstate.RedisOptions {
 		SentinelAddrs:      sf.stateRedisSentinels,
 		SentinelMasterName: sf.stateRedisSentinelMaster,
 		Cluster:            sf.stateRedisCluster,
+		Timeout:            sf.stateRedisTimeout,
+		PoolSize:           sf.stateRedisPoolSize,
+		IdleTimeout:        sf.stateRedisIdleTimeout,
 	}
 }
 
