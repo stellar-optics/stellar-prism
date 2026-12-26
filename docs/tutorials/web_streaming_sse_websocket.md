@@ -299,9 +299,16 @@ The original shape is still accepted:
 { "subscribe": "topic", "id": "AAAAAQAAAAA=" }
 ```
 
-- `action` is `subscribe`, `unsubscribe`, `reset`/`clear`, or `list`. A message
-  with only `contract`, `topic`, `contracts`, or `topics` is treated as a
-  subscribe request.
+- `action` is `subscribe`, `unsubscribe`, `reset`/`clear`, `list`, or
+  `resume`. A message with only `contract`, `topic`, `contracts`, or `topics` is
+  treated as a subscribe request; a message with only `resume_from` is treated
+  as a `resume` request.
+- `resume_from` can be included in `{"action": "resume", "resume_from": "<id>"}`
+  or combined with `subscribe` (`{"action": "subscribe", "contract": "CABC...", "resume_from": "<id>"}`),
+  or passed on the handshake via `?resume_from=<id>` or `Last-Event-ID`.
+  The server retains a 1,024-record in-memory replay ring; if the ID has aged
+  out, in-band resume returns `{"error":"...","code":"replay_expired"}` without
+  closing the socket, and handshake resume returns `409 Conflict`.
 - An accepted subscription is acknowledged with `action`, `added`, and the
   active filter lists, for example
   `{"action":"subscribe","added":1,"subscribed":"contract","contract":"CABC...","activeContracts":["CABC..."],"activeTopics":[]}`.
@@ -310,10 +317,13 @@ The original shape is still accepted:
 - Up to 128 active subscriptions per connection. A request that would exceed
   the limit is rejected without partially applying.
 - Contract IDs are matched exactly. Topics match an exact base64 ScVal segment
-  or the decoded symbol/string text, in any topic position.
+  or its decoded value (symbol, string, `G...`/`C...` address, number, or
+  boolean), in any topic position.
 - Subscriptions within a category are ORed; contract and topic categories are
   ANDed. Once any subscription exists, non-event records are not delivered.
   `reset` returns the connection to receiving every record.
+- `permessage-deflate` compression (RFC 7692) is negotiated automatically when
+  requested by the client.
 
 Each delivered event is a WebSocket text message containing the same compact
 NDJSON object as SSE, without the `id:` / `data:` wrapper:
@@ -323,9 +333,9 @@ NDJSON object as SSE, without the `id:` / `data:` wrapper:
 ```
 
 > [!NOTE]
-> WebSocket replay is not available: the sink keeps no history, so
-> `Last-Event-ID` and reconnect replay apply only to SSE. The server sends a
-> ping every 15 seconds and expects a pong within 45 seconds.
+> WebSocket replay uses the same 1,024-record in-memory ring as SSE (it does not
+> survive process restarts). The server sends a ping every 15 seconds and
+> expects a pong within 45 seconds.
 
 ### Plain JavaScript
 
@@ -392,7 +402,7 @@ export function WebSocketFeed({
 |---|---|---|
 | Browser API | `EventSource` | `WebSocket` |
 | Reconnect | Automatic in `EventSource` | Implement in the client |
-| Missed events | Up to 1,024 replayed via `Last-Event-ID` | None |
+| Missed events | Up to 1,024 replayed via `Last-Event-ID` | Up to 1,024 replayed via `resume_from` or `Last-Event-ID` |
 | Filtering | CLI flags, `?contract=`/`?topic=`, or client code | Dynamic `subscribe`/`unsubscribe` messages |
 | Same-origin | Browser allows cross-origin `EventSource` | Same-origin required by the default upgrader |
 

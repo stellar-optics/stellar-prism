@@ -2,6 +2,7 @@ package sink
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sort"
 	"strings"
@@ -41,14 +42,21 @@ type WebSocketServerSink struct {
 	authToken      string
 	onAuthReject   func()
 	allowedOrigins []string
+	auth           *Authenticator
 }
 
 // WebSocket is kept as an alias for the original exported name.
 type WebSocket = WebSocketServerSink
 
-// NewWebSocketServerSink constructs a bounded, concurrent WebSocket sink.
+const wsReplayCapacity = 1024
+
+// NewWebSocketServerSink constructs a bounded, concurrent WebSocket sink with
+// a 1,024-record in-memory replay ring and permessage-deflate negotiation.
 func NewWebSocketServerSink() *WebSocketServerSink {
-	return &WebSocketServerSink{hub: newBroadcastHub(0), connections: make(map[*websocket.Conn]struct{})}
+	return &WebSocketServerSink{
+		hub:         newBroadcastHub(wsReplayCapacity),
+		connections: make(map[*websocket.Conn]struct{}),
+	}
 }
 
 // NewWebSocket is kept for callers of the original constructor.
@@ -76,6 +84,11 @@ func (s *WebSocketServerSink) SetAuth(token string, onReject func()) {
 // When empty, gorilla/websocket's default same-origin check is enforced.
 func (s *WebSocketServerSink) SetAllowedOrigins(origins []string) {
 	s.allowedOrigins = append([]string(nil), origins...)
+}
+
+// SetAuthenticator configures multi-token, scoped, and JWT authentication.
+func (s *WebSocketServerSink) SetAuthenticator(auth *Authenticator) {
+	s.auth = auth
 }
 
 // Emit implements stream.Sink.
@@ -149,6 +162,12 @@ type wsSubscriptionRequest struct {
 	Contracts   []string `json:"contracts"`
 	Topics      []string `json:"topics"`
 	All         bool     `json:"all"`
+	ResumeFrom  string   `json:"resume_from"`
+}
+
+type wsReply struct {
+	data       []byte
+	nextClient *broadcastClient
 }
 
 func (s *subscriptions) snapshot() (contracts, topics []string) {
@@ -202,6 +221,9 @@ func (s *subscriptions) apply(req wsSubscriptionRequest) map[string]any {
 		}
 		if action == "" && (req.Contract != "" || req.Topic != "" || len(req.Contracts) > 0 || len(req.Topics) > 0) {
 			action = "subscribe"
+		}
+		if action == "" && strings.TrimSpace(req.ResumeFrom) != "" {
+			action = "resume"
 		}
 		if action == "" {
 			action = "list"
@@ -323,8 +345,15 @@ func (s *subscriptions) apply(req wsSubscriptionRequest) map[string]any {
 		reply := map[string]any{"action": "list"}
 		s.decorate(reply)
 		return reply
+	case "resume":
+		if strings.TrimSpace(req.ResumeFrom) == "" {
+			return map[string]any{"error": "resume needs resume_from"}
+		}
+		reply := map[string]any{"action": "resume", "resume_from": strings.TrimSpace(req.ResumeFrom)}
+		s.decorate(reply)
+		return reply
 	default:
-		return map[string]any{"error": "expected action=subscribe|unsubscribe|reset and a contract or topic"}
+		return map[string]any{"error": "expected action=subscribe|unsubscribe|reset|resume and a contract or topic"}
 	}
 }
 
@@ -332,6 +361,43 @@ func (s *subscriptions) decorate(reply map[string]any) {
 	contracts, topics := s.snapshot()
 	reply["activeContracts"] = contracts
 	reply["activeTopics"] = topics
+}
+
+func principalAllowsWSRequest(p *AuthPrincipal, req wsSubscriptionRequest) bool {
+	if p == nil {
+		return true
+	}
+	action := strings.ToLower(strings.TrimSpace(req.Action))
+	if action == "unsubscribe" || action == "reset" || action == "clear" || action == "unsubscribe_all" || action == "unsubscribe-all" || action == "list" || action == "subscriptions" || action == "resume" {
+		return true
+	}
+	for _, c := range req.Contracts {
+		if c = strings.TrimSpace(c); c != "" && !p.AllowContract(c) {
+			return false
+		}
+	}
+	if c := strings.TrimSpace(req.Contract); c != "" && !p.AllowContract(c) {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(req.Subscribe), "contract") && strings.TrimSpace(req.ID) != "" {
+		if !p.AllowContract(strings.TrimSpace(req.ID)) {
+			return false
+		}
+	}
+	for _, t := range req.Topics {
+		if t = strings.TrimSpace(t); t != "" && !p.AllowTopic(t) {
+			return false
+		}
+	}
+	if t := strings.TrimSpace(req.Topic); t != "" && !p.AllowTopic(t) {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(req.Subscribe), "topic") && strings.TrimSpace(req.ID) != "" {
+		if !p.AllowTopic(strings.TrimSpace(req.ID)) {
+			return false
+		}
+	}
+	return true
 }
 
 func compactStrings(values []string) []string {
@@ -374,43 +440,69 @@ func (s *WebSocketServerSink) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	ok, subprotocol := authorizedWS(r, s.authToken, time.Now())
+	principal, ok := authenticateHTTP(w, r, s.authToken, s.onAuthReject, s.auth, "ws")
 	if !ok {
-		rejectHTTP(w, s.onAuthReject)
 		return
 	}
-	u := websocket.Upgrader{HandshakeTimeout: 5 * time.Second}
+	subs := &subscriptions{contracts: map[string]bool{}, topics: map[string]bool{}}
+	match := subs.match
+	if principal != nil {
+		match = func(rec stream.Record) bool {
+			return principal.AllowRecord(rec) && subs.match(rec)
+		}
+	}
+	lastID := strings.TrimSpace(r.Header.Get("Last-Event-ID"))
+	if lastID == "" {
+		lastID = strings.TrimSpace(r.URL.Query().Get("resume_from"))
+	}
+	c, err := s.hub.subscribe(lastID, match)
+	if err != nil {
+		if errors.Is(err, errReplayExpired) {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+
+	u := websocket.Upgrader{
+		HandshakeTimeout:  5 * time.Second,
+		EnableCompression: true,
+	}
 	if len(s.allowedOrigins) > 0 {
 		allowed := s.allowedOrigins
 		u.CheckOrigin = func(r *http.Request) bool {
 			return OriginAllowed(r.Header.Get("Origin"), allowed)
 		}
 	}
-	var respHeader http.Header
-	if subprotocol != "" {
-		respHeader = http.Header{"Sec-WebSocket-Protocol": []string{subprotocol}}
-	}
-	conn, err := u.Upgrade(w, r, respHeader)
+	conn, err := u.Upgrade(w, r, nil)
 	if err != nil {
+		s.hub.remove(c)
 		return
 	}
 	defer func() { _ = conn.Close() }()
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
+		s.hub.remove(c)
 		return
 	}
 	s.connections[conn] = struct{}{}
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); delete(s.connections, conn); s.mu.Unlock() }()
-	subs := &subscriptions{contracts: map[string]bool{}, topics: map[string]bool{}}
-	c, err := s.hub.subscribe("", subs.match)
-	if err != nil {
-		return
-	}
-	defer s.hub.remove(c)
+
+	var clientMu sync.Mutex
+	activeClient := c
+	defer func() {
+		clientMu.Lock()
+		s.hub.remove(activeClient)
+		clientMu.Unlock()
+	}()
+
 	done := make(chan struct{})
-	replies := make(chan []byte, 16)
+	closed := make(chan struct{})
+	defer close(closed)
+	replies := make(chan wsReply, 16)
 	conn.SetReadLimit(64 << 10)
 	if err := conn.SetReadDeadline(time.Now().Add(45 * time.Second)); err != nil {
 		return
@@ -423,13 +515,45 @@ func (s *WebSocketServerSink) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 			if err := conn.ReadJSON(&req); err != nil {
 				return
 			}
-			data, err := json.Marshal(subs.apply(req))
+			var replyMap map[string]any
+			if principal != nil && !principalAllowsWSRequest(principal, req) {
+				if s.auth != nil {
+					s.auth.RecordForbidden(principal.ClientID, "ws")
+				}
+				replyMap = map[string]any{"error": ErrForbidden.Error(), "code": "forbidden"}
+			} else {
+				replyMap = subs.apply(req)
+			}
+			var nextClient *broadcastClient
+			if resumeFrom := strings.TrimSpace(req.ResumeFrom); resumeFrom != "" && replyMap["error"] == nil {
+				clientMu.Lock()
+				replayedClient, replayed, err := s.hub.resubscribe(activeClient, resumeFrom, match)
+				if err != nil {
+					clientMu.Unlock()
+					code := "resume_failed"
+					if errors.Is(err, errReplayExpired) {
+						code = "replay_expired"
+					}
+					replyMap = map[string]any{"error": err.Error(), "code": code}
+				} else {
+					activeClient = replayedClient
+					clientMu.Unlock()
+					nextClient = replayedClient
+					replyMap["resume_from"] = resumeFrom
+					replyMap["replayed"] = replayed
+				}
+			}
+			data, err := json.Marshal(replyMap)
 			if err != nil {
 				return
 			}
+			// Apply backpressure by blocking on replies rather than dropping
+			// acknowledgements or closing the connection on bursty requests.
 			select {
-			case replies <- data:
+			case replies <- wsReply{data: data, nextClient: nextClient}:
 			case <-r.Context().Done():
+				return
+			case <-closed:
 				return
 			}
 		}
@@ -448,15 +572,18 @@ func (s *WebSocketServerSink) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 			return
 		case <-done:
 			return
-		case data := <-replies:
-			if err := write(data); err != nil {
+		case reply := <-replies:
+			if err := write(reply.data); err != nil {
 				return
+			}
+			if reply.nextClient != nil {
+				c = reply.nextClient
 			}
 		case m, ok := <-c.queue:
 			if !ok {
 				return
 			}
-			if subs.match(m.record) {
+			if match(m.record) {
 				if err := write(m.data); err != nil {
 					return
 				}

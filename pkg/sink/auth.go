@@ -190,3 +190,23 @@ func rejectForbidden(w http.ResponseWriter, onReject func()) {
 	}
 	http.Error(w, "forbidden origin", http.StatusForbidden)
 }
+
+func authenticateHTTP(w http.ResponseWriter, r *http.Request, legacyToken string, onReject func(), auth *Authenticator, transport string) (*AuthPrincipal, bool) {
+	if auth != nil && auth.Enabled() {
+		p, err := auth.Authenticate(r.Context(), bearerToken(r.Header.Get("Authorization")), transport, r.RemoteAddr)
+		if err != nil {
+			if errors.Is(err, ErrRateLimited) {
+				rejectHTTPWithStatus(w, http.StatusTooManyRequests, "rate limit exceeded", nil)
+				return nil, false
+			}
+			rejectHTTP(w, onReject)
+			return nil, false
+		}
+		return p, true
+	}
+	if !authorizedHTTP(r, legacyToken) {
+		rejectHTTP(w, onReject)
+		return nil, false
+	}
+	return nil, true
+}

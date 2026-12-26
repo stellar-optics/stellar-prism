@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/stellar/go-stellar-sdk/xdr"
-
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
 )
 
@@ -98,18 +96,7 @@ func (f *sseFilter) match(r stream.Record) bool {
 }
 
 func topicSegmentMatches(segment, topic string) bool {
-	var val xdr.ScVal
-	if err := xdr.SafeUnmarshalBase64(segment, &val); err != nil {
-		return false
-	}
-	switch val.Type {
-	case xdr.ScValTypeScvSymbol:
-		return val.Sym != nil && string(*val.Sym) == topic
-	case xdr.ScValTypeScvString:
-		return val.Str != nil && string(*val.Str) == topic
-	default:
-		return false
-	}
+	return stream.TopicSegmentMatches(segment, topic)
 }
 
 // SseServerSink broadcasts NDJSON records at /events. Replay retains the latest
@@ -133,6 +120,7 @@ type SseServerSink struct {
 	authToken      string
 	onAuthReject   func()
 	allowedOrigins []string
+	auth           *Authenticator
 }
 
 // SSE is kept as an alias for the original exported name.
@@ -167,6 +155,11 @@ func (s *SseServerSink) SetAuth(token string, onReject func()) {
 // SetAllowedOrigins configures the CORS Origin allowlist for browser clients.
 func (s *SseServerSink) SetAllowedOrigins(origins []string) {
 	s.allowedOrigins = append([]string(nil), origins...)
+}
+
+// SetAuthenticator configures multi-token, scoped, and JWT authentication.
+func (s *SseServerSink) SetAuthenticator(auth *Authenticator) {
+	s.auth = auth
 }
 
 // Emit implements stream.Sink.
@@ -223,8 +216,8 @@ func (s *SseServerSink) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !authorizedSSE(r, s.authToken, time.Now()) {
-		rejectHTTP(w, s.onAuthReject)
+	principal, ok := authenticateHTTP(w, r, s.authToken, s.onAuthReject, s.auth, "sse")
+	if !ok {
 		return
 	}
 	if _, ok := w.(http.Flusher); !ok {
@@ -232,8 +225,31 @@ func (s *SseServerSink) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	filter := newSSEFilter(r.URL.Query())
+	if principal != nil && filter != nil {
+		for contract := range filter.contracts {
+			if !principal.AllowContract(contract) {
+				s.auth.RecordForbidden(principal.ClientID, "sse")
+				http.Error(w, "forbidden: contract outside token scope", http.StatusForbidden)
+				return
+			}
+		}
+		for _, topic := range filter.topics {
+			if !principal.AllowTopic(topic) {
+				s.auth.RecordForbidden(principal.ClientID, "sse")
+				http.Error(w, "forbidden: topic outside token scope", http.StatusForbidden)
+				return
+			}
+		}
+	}
 	var match func(stream.Record) bool
-	if filter != nil {
+	switch {
+	case principal != nil && filter != nil:
+		match = func(rec stream.Record) bool {
+			return principal.AllowRecord(rec) && filter.match(rec)
+		}
+	case principal != nil:
+		match = principal.AllowRecord
+	case filter != nil:
 		match = filter.match
 	}
 	c, err := s.hub.subscribe(r.Header.Get("Last-Event-ID"), match)
