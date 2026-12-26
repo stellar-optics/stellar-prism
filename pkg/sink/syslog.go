@@ -114,8 +114,9 @@ func ParseSyslogFacility(name string) (SyslogFacility, error) {
 
 // SyslogOptions configures a Syslog sink.
 type SyslogOptions struct {
-	// Writer receives each message. Required. A net.Conn from DialSyslog works
-	// for a real syslog or journald socket; a buffer works in tests.
+	// Writer receives each message. Required. A *SyslogWriter from
+	// DialSyslogWriter reconnects to a real syslog or journald socket; a
+	// net.Conn from DialSyslog or a buffer also works.
 	Writer io.Writer
 	// Format selects RFC 5424 or journald framing. Empty means RFC 5424.
 	Format SyslogFormat
@@ -441,41 +442,25 @@ func validSyslogToken(value string) bool {
 //	unixgram:///run/systemd/journal/socket   journald native or /dev/log
 //	unix:///dev/log                          SOCK_STREAM syslog
 //	udp://host:514                           classic UDP syslog
-//	tcp://host:601                           framed TCP syslog
+//	tcp://host:601                           newline-framed TCP syslog
+//	tcp+tls://host:6514                      syslog over TLS (RFC 5425)
 //	/path/to/socket                          shorthand for unixgram
+//
+// It dials with DefaultSyslogDialTimeout and TCP keepalives. The returned
+// connection is never redialled: after a collector restart every write
+// fails. Prefer DialSyslogWriter, which sets a write deadline per message,
+// reconnects, and frames TLS messages by octet counting (#540).
 //
 // The returned connection can be passed to SyslogOptions.Writer and closed by
 // the sink's Close.
 func DialSyslog(address string) (net.Conn, error) {
-	address = strings.TrimSpace(address)
-	if address == "" {
-		return nil, fmt.Errorf("syslog: address is required")
-	}
-
-	network := "unixgram"
-	target := address
-
-	if before, after, ok := strings.Cut(address, "://"); ok {
-		switch strings.ToLower(before) {
-		case "unixgram", "unix":
-			network = strings.ToLower(before)
-		case "udp", "tcp":
-			network = strings.ToLower(before)
-		default:
-			return nil, fmt.Errorf("syslog: unsupported scheme %q", before)
-		}
-		target = after
-	} else if !strings.HasPrefix(address, "/") {
-		return nil, fmt.Errorf("syslog: %q needs a scheme such as udp:// or unixgram://", address)
-	}
-
-	if target == "" {
-		return nil, fmt.Errorf("syslog: address %q has no path or host", address)
-	}
-
-	conn, err := net.Dial(network, target)
+	ep, err := parseSyslogAddress(address)
 	if err != nil {
-		return nil, fmt.Errorf("syslog: connecting to %s: %w", address, err)
+		return nil, err
+	}
+	conn, err := dialSyslogEndpoint(ep, SyslogDialOptions{}.withDefaults())
+	if err != nil {
+		return nil, fmt.Errorf("syslog: connecting to %s: %w", ep.address, err)
 	}
 	return conn, nil
 }

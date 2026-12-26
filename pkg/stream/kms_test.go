@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/credentials"
+
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
 )
 
@@ -17,8 +19,56 @@ func TestNewAWSKMSClientValidation(t *testing.T) {
 	if _, err := stream.NewAWSKMSClient(stream.AWSKMSOptions{}); err == nil {
 		t.Fatal("expected error when KeyID is empty")
 	}
-	if _, err := stream.NewAWSKMSClient(stream.AWSKMSOptions{KeyID: "arn:aws:kms:us-east-1:123:key/abc"}); err == nil {
-		t.Fatal("expected error when credentials are empty")
+	if _, err := stream.NewAWSKMSClient(stream.AWSKMSOptions{
+		KeyID:     "arn:aws:kms:us-east-1:123:key/abc",
+		AccessKey: "only-access",
+	}); err == nil {
+		t.Fatal("expected error when SecretKey is empty")
+	}
+	if _, err := stream.NewAWSKMSClient(stream.AWSKMSOptions{
+		KeyID:     "arn:aws:kms:us-east-1:123:key/abc",
+		SecretKey: "only-secret",
+	}); err == nil {
+		t.Fatal("expected error when AccessKey is empty")
+	}
+	if _, err := stream.NewAWSKMSClient(stream.AWSKMSOptions{
+		KeyID:       "arn:aws:kms:us-east-1:123:key/abc",
+		Credentials: credentials.NewStaticCredentialsProvider("ASIA", "secret", "tok"),
+	}); err != nil {
+		t.Fatalf("unexpected error with Credentials provider: %v", err)
+	}
+}
+
+func TestAWSKMSClientWithCredentialsProvider(t *testing.T) {
+	var gotAuth, gotToken string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotToken = r.Header.Get("X-Amz-Security-Token")
+		w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"Plaintext":      base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")),
+			"CiphertextBlob": base64.StdEncoding.EncodeToString([]byte("wrapped")),
+		})
+	}))
+	defer srv.Close()
+
+	client, err := stream.NewAWSKMSClient(stream.AWSKMSOptions{
+		KeyID:       "arn:aws:kms:us-east-1:123456789012:key/test",
+		Endpoint:    srv.URL,
+		Client:      srv.Client(),
+		Credentials: credentials.NewStaticCredentialsProvider("ASIAIRSA", "secret", "irsa-token"),
+	})
+	if err != nil {
+		t.Fatalf("NewAWSKMSClient() error = %v", err)
+	}
+	if _, _, err := client.GenerateDataKey(context.Background()); err != nil {
+		t.Fatalf("GenerateDataKey() error = %v", err)
+	}
+	if !strings.Contains(gotAuth, "Credential=ASIAIRSA/") {
+		t.Errorf("Authorization = %q, want Credential=ASIAIRSA/", gotAuth)
+	}
+	if gotToken != "irsa-token" {
+		t.Errorf("X-Amz-Security-Token = %q, want irsa-token", gotToken)
 	}
 }
 

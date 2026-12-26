@@ -18,7 +18,8 @@ import (
 // output. A failure in any sink is returned: silently dropping a delivery is
 // worse than stopping a stream that has an operator watching it.
 type Fanout struct {
-	sinks []stream.Sink
+	sinks     []stream.Sink
+	lifecycle closeOnce
 }
 
 // NewFanout returns a sink that forwards to sinks in order.
@@ -34,6 +35,9 @@ func (f *Fanout) Emit(r stream.Record) error {
 // EmitContext implements stream.ContextSink, so each destination's sink_write
 // span becomes a child of the stream's poll_page span.
 func (f *Fanout) EmitContext(ctx context.Context, r stream.Record) error {
+	if err := f.lifecycle.checkOpen("fanout"); err != nil {
+		return err
+	}
 	for i, s := range f.sinks {
 		if err := emitOneSink(ctx, s, i, r); err != nil {
 			return fmt.Errorf("fanout: sink %d: %w", i, err)
@@ -57,6 +61,9 @@ func emitOneSink(ctx context.Context, s stream.Sink, index int, r stream.Record)
 // EmitBatch implements stream.BatchSink, forwarding the whole batch to sinks
 // that can consume one and falling back to per-record emission otherwise.
 func (f *Fanout) EmitBatch(records []stream.Record) error {
+	if err := f.lifecycle.checkOpen("fanout"); err != nil {
+		return err
+	}
 	for i, s := range f.sinks {
 		if batch, ok := s.(stream.BatchSink); ok {
 			// A batch has no single record identity, so one span covers the
@@ -92,9 +99,12 @@ func (f *Fanout) Flush() error {
 	return errors.Join(errs...)
 }
 
-// Close flushes and closes every sink that owns a resource. It is safe to call
-// more than once only if the children are; the sinks in this package are.
+// Close closes every sink that owns a resource. A second Close is a no-op,
+// so a child is never closed twice through the fanout.
 func (f *Fanout) Close() error {
+	if !f.lifecycle.markClosed() {
+		return nil
+	}
 	errs := make([]error, 0, len(f.sinks))
 	for i, s := range f.sinks {
 		closer, ok := s.(io.Closer)

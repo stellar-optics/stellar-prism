@@ -8,8 +8,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
 
 	"github.com/stellar-optics/stellar-prism/pkg/sink"
 )
@@ -202,5 +205,69 @@ func TestS3StoreValidation(t *testing.T) {
 
 	if _, err := sink.NewS3Store(valid); err != nil {
 		t.Fatalf("NewS3Store(valid) error = %v", err)
+	}
+}
+
+type rotatingCredsProvider struct {
+	calls atomic.Int32
+}
+
+func (p *rotatingCredsProvider) Retrieve(_ context.Context) (aws.Credentials, error) {
+	n := p.calls.Add(1)
+	if n == 1 {
+		return aws.Credentials{
+			AccessKeyID:     "ASIAFIRST",
+			SecretAccessKey: "secret-1",
+			SessionToken:    "token-1",
+		}, nil
+	}
+	return aws.Credentials{
+		AccessKeyID:     "ASIASECOND",
+		SecretAccessKey: "secret-2",
+		SessionToken:    "token-2",
+	}, nil
+}
+
+func TestS3StoreCredentialsProviderRefresh(t *testing.T) {
+	t.Parallel()
+
+	var authHeaders []string
+	var tokenHeaders []string
+	client := &http.Client{Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		authHeaders = append(authHeaders, req.Header.Get("Authorization"))
+		tokenHeaders = append(tokenHeaders, req.Header.Get("X-Amz-Security-Token"))
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader("")),
+			Header:     make(http.Header),
+		}, nil
+	})}
+
+	store, err := sink.NewS3Store(sink.S3Options{
+		Endpoint:    "https://s3.us-east-1.amazonaws.com",
+		Bucket:      "irsa-bucket",
+		Credentials: &rotatingCredsProvider{},
+		Client:      client,
+		Now:         func() time.Time { return time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC) },
+	})
+	if err != nil {
+		t.Fatalf("NewS3Store() error = %v", err)
+	}
+
+	if err := store.PutObject(context.Background(), "a.json", []byte("{}"), "application/json"); err != nil {
+		t.Fatalf("PutObject(1) error = %v", err)
+	}
+	if err := store.PutObject(context.Background(), "b.json", []byte("{}"), "application/json"); err != nil {
+		t.Fatalf("PutObject(2) error = %v", err)
+	}
+
+	if len(authHeaders) != 2 {
+		t.Fatalf("requests = %d, want 2", len(authHeaders))
+	}
+	if !strings.Contains(authHeaders[0], "Credential=ASIAFIRST/") || tokenHeaders[0] != "token-1" {
+		t.Errorf("first request = (%q, %q), want ASIAFIRST and token-1", authHeaders[0], tokenHeaders[0])
+	}
+	if !strings.Contains(authHeaders[1], "Credential=ASIASECOND/") || tokenHeaders[1] != "token-2" {
+		t.Errorf("second request = (%q, %q), want ASIASECOND and token-2", authHeaders[1], tokenHeaders[1])
 	}
 }

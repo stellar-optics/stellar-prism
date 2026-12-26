@@ -191,6 +191,12 @@ Before opening one:
 Include the linked issue, what changed and why, and **evidence it works** —
 actual command output, not a claim that you ran it.
 
+Write `Closes #N` only when the pull request implements that issue in full.
+GitHub closes the issue as completed on merge, and a closed issue is read as a
+record of what exists. For partial work write `Refs #N` and say what remains.
+Maintainers re-check closed issues before each release
+([release checklist](docs/contributing/releasing.md)).
+
 Please open an issue before starting anything large.
 
 ## Branch protection

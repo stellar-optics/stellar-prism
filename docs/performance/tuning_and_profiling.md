@@ -199,7 +199,7 @@ Pass the binary for symbols if your build is stripped:
 | `runtime.mallocgc` / `gcBgMarkWorker` > 15% CPU | high allocation rate | see section 3; drop per-record features you don't need |
 | `crypto/tls` high | many short RPC connections | keep one long-lived process; use `--rpc-url` failover rather than restarts |
 | heap grows with `DedupSink` frames | `--dedup-window` too large | size to 1–2 pages |
-| goroutine count rising | client connections not closing | check `--sse`/`--ws` clients; `--health-port` `/metrics` |
+| goroutine count rising | client connections not closing | check `--sse`/`--ws` clients; `go_goroutines` on the consolidated `/metrics` |
 | CPU idle, stream lagging | RPC latency-bound, not CPU-bound | `--page-size` up to the RPC limit; `--backfill-workers` for catch-up; `--adaptive` polling |
 
 ### Profiling the benchmarks offline
@@ -222,8 +222,8 @@ All three diagnostic endpoints bind **`127.0.0.1` by default**:
 | Flag | Default bind | Notes |
 |---|---|---|
 | `--pprof-port` | `127.0.0.1:PORT` | port only; cannot be exposed by accident |
-| `--health-port` | `127.0.0.1:PORT` | `/healthz`, `/readyz`, `/metrics` |
-| `--metrics-port` | `127.0.0.1:PORT` | Prometheus metrics sink `/metrics` |
+| `--health-port` | `127.0.0.1:PORT` | `/healthz`, `/readyz` probes (and a health-only `/metrics`) |
+| `--metrics-port` | `127.0.0.1:PORT` | consolidated Prometheus `/metrics` (below) |
 
 The metrics and health endpoints have no authentication and can reveal
 contract IDs, error stages and RPC latency. To expose them to another host,
@@ -233,6 +233,20 @@ use the explicit address flag instead of a port:
 prism events --follow --metrics-addr 0.0.0.0:9090
 prism events --follow --metrics-addr :9090
 ```
+
+One scrape of the consolidated `/metrics` (`--metrics-addr` /
+`--metrics-port`) returns everything: sink counters and histograms
+(`prism_records_total`, `prism_ledger_latency_seconds`,
+`prism_rpc_latency_seconds`, `prism_queue_depth`), health gauges
+(`prism_health_alive`, `prism_health_ready`, `prism_stream_lag`),
+identity gauges (`prism_build_info{version,commit,goversion}`,
+`prism_rpc_info{endpoint,protocol_version}`), and Go runtime/process
+metrics (`go_goroutines`, `go_memstats_heap_inuse_bytes`,
+`process_resident_memory_bytes`, `process_open_fds`). Metric names are
+unchanged from the two exporters this replaced; the health port's
+`/metrics` remains for compatibility but the consolidated endpoint is
+the one to scrape. A sample Grafana dashboard is in
+[`grafana-dashboard.json`](grafana-dashboard.json).
 
 `--metrics-addr` takes precedence over `--metrics-port`. **Kubernetes users**
 who scrape pods over the pod IP must pass `--metrics-addr 0.0.0.0:9090` (or

@@ -512,7 +512,9 @@ func (a *AuditSink) EmitBatch(records []stream.Record) error {
 			return err
 		}
 	}
-	return a.Flush()
+	// The lock is already held, so the batch is flushed through the
+	// locked helper: calling Flush here would wait on a.mu forever.
+	return a.flushLocked()
 }
 
 // emitLocked writes one record and, when due, the checkpoint that follows it.
@@ -612,6 +614,11 @@ func (a *AuditSink) Flush() error {
 	if a.closed {
 		return nil
 	}
+	return a.flushLocked()
+}
+
+// flushLocked flushes the buffer and syncs the file. The caller holds a.mu.
+func (a *AuditSink) flushLocked() error {
 	if err := a.writer.Flush(); err != nil {
 		return fmt.Errorf("audit: flushing %s: %w", a.opts.Path, err)
 	}

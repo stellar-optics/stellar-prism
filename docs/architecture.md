@@ -222,6 +222,21 @@ legitimately (an operator re-pointing a key) from a bug, and silently refusing
 to move would hide the operator's intent. Run one tailer per key and the
 question does not arise.
 
+**Transactional cursor (opt-in).** For a stream whose delivery target is the
+TimescaleDB/PostgreSQL sink, `--timescale-transactional-cursor` removes that
+crash window: the tailer implements `stream.TransactionalSink` page by page
+(`BeginBatch` → `tx.Emit` → `CommitWithCursor`), and the sink writes the page's
+rows and the cursor row in one PostgreSQL transaction. On startup the tailer
+asks the transactional sink's `LoadCursor` first and falls back to a separately
+configured cursor store only when no transactional row exists yet. With HA
+enabled, the tailer checks leadership and epoch before commit and, for the
+PostgreSQL HA backend, the sink re-checks the lease row (`holder`, `epoch`,
+expiry) inside the same commit transaction so a stale leader cannot advance the
+cursor. Other HA backends only get the pre-commit check. This guarantee covers
+the database sink itself: other outputs in a `MultiSink` remain at-least-once.
+See [docs/sinks/timescale_transactional.md](sinks/timescale_transactional.md)
+for the schema, failure table and exact limits.
+
 ### Gap detection
 
 Records can be lost exactly one way: falling behind the RPC's retention window
@@ -393,10 +408,10 @@ the last records reach disk before the process exits and no goroutine outlives
 the run. `Flush` remains what the tailer calls; `Close` is the stronger command
 that also stops the timer and releases the driver.
 
-### TimescaleDB (Go library sink)
+### TimescaleDB (`--timescale-dsn`, `pkg/sink/timescale.go`)
 
-The TimescaleDB sink is available in `pkg/sink`; the CLI does not register a
-TimescaleDB sink flag yet. Rows land in one wide table, `prism_records`, with the neutral `Record` fields
+The TimescaleDB sink is available in both the CLI (`--timescale-dsn`) and
+`pkg/sink`. Rows land in one wide table, `prism_records`, with the neutral `Record` fields
 plus kind-specific columns left `NULL` where they do not apply, so a query can
 tell "no transaction here" from "a transaction that failed":
 
@@ -424,6 +439,31 @@ matters for the delivery contract: a restart re-emits the last record or two by
 design, and the primary key would otherwise turn a legitimate replay into a
 fatal duplicate-key error. A failed batch therefore inserts nothing and stays
 buffered for retry, while a replayed batch is a no-op.
+
+`--timescale-transactional-cursor` opts in to committing each page's rows and
+its cursor row in the same transaction (see above and
+[docs/sinks/timescale_transactional.md](sinks/timescale_transactional.md)).
+Without it, delivery relies on idempotent primary-key upserts and separate
+cursor state, which is at-least-once, not exactly-once.
+
+### SQLite (`--sink-sqlite`, `pkg/sink/sqlite.go`)
+
+An embedded pure-Go SQLite sink (`modernc.org/sqlite`, no CGO) for local
+analytics and development. It migrates a `prism_records` table behind
+`prism_schema_migrations`, enables WAL, upserts by record ID, runs optional
+age/row-count retention, and exposes `SchemaVersion`, `Written`, `Flushes` and
+`Pruned`. See [docs/sinks/sqlite.md](sinks/sqlite.md) for flags, schema and
+analytics SQL examples.
+
+### Azure Event Hubs and Service Bus (`--sink-azure-*`, `pkg/sink/azure.go`)
+
+Native sinks using `azeventhubs/v2` and `azservicebus`. They support SAS
+connection strings, service principals, managed identity and the default Azure
+credential chain, batch records, set record metadata as message
+properties/MessageID, and retry transient Azure/network failures with
+exponential backoff while failing fast on authentication and other permanent
+4xx errors. Delivery is at-least-once; failures propagate so the cursor does not
+advance past undelivered records. See [docs/sinks/azure.md](sinks/azure.md).
 
 ### Parquet (`--parquet-dir`)
 
@@ -543,6 +583,12 @@ content hash over the event locator and payload. De-duplication lives at the
 sink seam, like pattern filtering, so the cursor still advances across a
 suppressed record and the tailer's delivery guarantee is unchanged. An
 intentional rewind clears the cache so replayed records can be delivered again.
+
+With `--state-file`, the newest `--dedup-persist` fingerprints (default 256)
+are saved with each checkpoint and reloaded at startup and on a leader
+handover. The window therefore survives a restart or failover instead of
+starting empty and letting records from just before the checkpoint through
+a second time.
 
 For key/hash computation details, `--dedup-window` memory sizing formulas,
 and window selection guidelines, see
@@ -1617,10 +1663,21 @@ key), `X-Prism-Timestamp` (Unix seconds) and, when a secret is configured,
 trusting a payload. The secret comes from `--webhook-secret` or
 `PRISM_WEBHOOK_SECRET`.
 
+The exported helpers `SignWebhook`, `VerifyWebhookSignature` (constant-time
+`hmac.Equal`) and `VerifyWebhookRequest` reproduce and verify the canonical
+format; an empty secret, missing/malformed headers or a modified body fail
+verification. Without a secret, requests remain unsigned for backwards
+compatibility. Receivers should enforce a timestamp skew window and keep a
+short cache of seen signatures/`X-Prism-Delivery` values to prevent replay; see
+[docs/guides/webhook_signing.md](guides/webhook_signing.md).
+
 Batching flushes at `--webhook-batch-size` records or `--webhook-batch-timeout`
 after the first buffered record, and on exit. Failures retry with exponential
-backoff from 100ms to 5s, ±20% jitter, honouring `Retry-After`; a 4xx other
-than 408/425/429 is treated as permanent. A failed batch stays buffered, so a
+backoff from 100ms to 5s, ±20% jitter (configurable with
+`--webhook-initial-backoff` and `--webhook-max-backoff`), honouring
+`Retry-After`; a 4xx other than 408/425/429 is treated as permanent.
+`--webhook-request-timeout` bounds each HTTP request. Each attempt is signed
+with the exact body and timestamp it sends. A failed batch stays buffered, so a
 later flush or close retries it: delivery is at-least-once, not exactly-once.
 
 #### Object storage (`--cloud-*`, `pkg/sink/cloud_storage.go`)
@@ -1791,6 +1848,21 @@ The command exits 0 when the trail is intact and 1 when it was tampered with.
 `--public-key` pins the key the trail must be signed with, and
 `--print-public-key` prints the key the trail carries, so it can be pinned
 somewhere the trail cannot reach.
+
+#### External command (`--sink-exec`, `pkg/sink/exec.go`)
+
+Starts a program once and writes each record to its stdin as an NDJSON line.
+The program is executed directly, never through a shell, and every
+`--sink-exec-arg` is passed verbatim. The pipe is the only buffer, so a slow
+command slows the stream instead of growing memory, and
+`--sink-exec-timeout` bounds the wait. With `--sink-exec-ack` a record counts
+as delivered only once the command writes a line for it on stdout, which
+makes delivery at-least-once across crashes. A failed or stuck command is
+restarted with exponential backoff according to `--sink-exec-restart`, and
+the record it failed on is written again to the new process. By default the
+command gets a minimal environment, not prism's credentials. The full
+protocol and the security notes are in
+[docs/sinks/exec.md](sinks/exec.md).
 
 #### Configuration rules
 

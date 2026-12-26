@@ -83,6 +83,7 @@ type AMQP struct {
 	// instead of a fixed key. It is used whenever an exchange is configured
 	// without an explicit routing key.
 	dynamicKey bool
+	lifecycle  closeOnce
 }
 
 // AMQP never buffers, so it satisfies both sink interfaces.
@@ -155,6 +156,9 @@ func (a *AMQP) Emit(r stream.Record) error {
 // acknowledgement. AMQP has no atomic multi-message publish, so a batch is
 // only as durable as the confirmations it has already received.
 func (a *AMQP) EmitBatch(records []stream.Record) error {
+	if err := a.lifecycle.checkOpen("amqp"); err != nil {
+		return err
+	}
 	for _, r := range records {
 		if err := a.publish(r); err != nil {
 			return err
@@ -202,6 +206,9 @@ func (a *AMQP) Flush() error { return nil }
 // stream ends, including on cancellation, so no connection or channel
 // outlives the process.
 func (a *AMQP) Close() error {
+	if !a.lifecycle.markClosed() {
+		return nil
+	}
 	if err := a.publisher.Close(); err != nil {
 		return fmt.Errorf("amqp: closing publisher: %w", err)
 	}

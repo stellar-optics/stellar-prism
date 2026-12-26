@@ -66,14 +66,23 @@ type streamFlags struct {
 
 	// Broker output. When configured, records are published to the broker
 	// instead of written to stdout.
-	kafkaBrokers     []string
-	kafkaTopic       string
-	kafkaPartitionBy string
-	kafkaHeaders     bool
-	amqpURL          string
-	amqpQueue        string
-	amqpExchange     string
-	amqpRoutingKey   string
+	kafkaBrokers             []string
+	kafkaTopic               string
+	kafkaPartitionBy         string
+	kafkaHeaders             bool
+	kafkaFormat              string
+	kafkaSchemaRegistryURL   string
+	kafkaSchemaRegistryUser  string
+	kafkaSchemaRegistryPass  string
+	kafkaSchemaRegistryToken string
+	kafkaSchemaRegistryCA    string
+	kafkaSchemaRegistryCert  string
+	kafkaSchemaRegistryKey   string
+	kafkaSchemaRegistryInsec bool
+	amqpURL                  string
+	amqpQueue                string
+	amqpExchange             string
+	amqpRoutingKey           string
 
 	// decodeSpec resolves each contract's ABI and renders event topics and
 	// payloads with their declared field names.
@@ -130,11 +139,19 @@ type streamFlags struct {
 	kmsKeyID      string
 	// stateKMSRegion is the region of the AWS key.
 	stateKMSRegion string
+	// stateKMSEndpoint overrides the KMS service URL.
+	stateKMSEndpoint string
 
 	// stateRedisURL is the Redis instance backing cursor metadata.
 	stateRedisURL string
 	// stateRedisKey is the Redis key holding cursor metadata.
-	stateRedisKey string
+	stateRedisKey            string
+	stateRedisCA             string
+	stateRedisCert           string
+	stateRedisKeyFile        string
+	stateRedisSentinels      []string
+	stateRedisSentinelMaster string
+	stateRedisCluster        bool
 	// stateKMSTokenEnv names the environment variable holding the token
 	// used to reach the GCP key service.
 	stateKMSTokenEnv string
@@ -208,6 +225,9 @@ type streamFlags struct {
 	// dedupWindow is the events-only re-poll de-duplicator window. Zero
 	// disables it.
 	dedupWindow int
+	// dedupPersist is how many of the window's most recent fingerprints
+	// each --state-file checkpoint stores. Zero disables persistence.
+	dedupPersist int
 
 	// sampleRate is the fraction of events to keep (0.0 to 1.0). Zero disables sampling.
 	sampleRate float64
@@ -340,13 +360,29 @@ func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
 	cmd.Flags().StringVar(&s.kmsKeyID, "kms-key-id", "",
 		"alias for --state-kms-key-id: the key to use in the key management service")
 	cmd.Flags().StringVar(&s.stateKMSRegion, "state-kms-region", "",
-		"region of the AWS key (default us-east-1, else $AWS_REGION)")
+		"region of the AWS key (default from AWS SDK config or us-east-1)")
+	cmd.Flags().StringVar(&s.stateKMSEndpoint, "state-kms-endpoint", "",
+		"override the KMS endpoint URL")
 	cmd.Flags().StringVar(&s.stateKMSTokenEnv, "state-kms-token-env", gcsTokenEnvVar,
 		"environment variable holding the OAuth token used to reach the GCP key service")
 	cmd.Flags().StringVar(&s.stateRedisURL, "state-redis-url", "",
 		"Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file)")
 	cmd.Flags().StringVar(&s.stateRedisKey, "state-redis-key", "",
 		"Redis key for durable cursor metadata (default prism:cursor:<stream_name>)")
+	cmd.Flags().StringVar(&s.stateRedisCA, "state-redis-ca", "",
+		"path to PEM CA bundle for verifying Redis TLS certificates")
+	cmd.Flags().StringVar(&s.stateRedisCert, "state-redis-cert", "",
+		"path to PEM client certificate for Redis mTLS")
+	cmd.Flags().StringVar(&s.stateRedisKeyFile, "state-redis-key-file", "",
+		"path to PEM client private key for Redis mTLS (also --state-redis-cert-key)")
+	cmd.Flags().StringVar(&s.stateRedisKeyFile, "state-redis-cert-key", "",
+		"alias for --state-redis-key-file")
+	cmd.Flags().StringSliceVar(&s.stateRedisSentinels, "state-redis-sentinel", nil,
+		"Redis Sentinel address(es) (host:port) for master discovery")
+	cmd.Flags().StringVar(&s.stateRedisSentinelMaster, "state-redis-sentinel-master", "",
+		"Redis Sentinel master name")
+	cmd.Flags().BoolVar(&s.stateRedisCluster, "state-redis-cluster", false,
+		"enable Redis Cluster MOVED/ASK redirect handling")
 	cmd.Flags().StringVar(&s.haBackend, "ha-backend", "",
 		`leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set)`)
 	cmd.Flags().StringVar(&s.haLeaseFile, "ha-lease-file", "",
@@ -392,6 +428,25 @@ func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
 		`Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID`)
 	cmd.Flags().BoolVar(&s.kafkaHeaders, "kafka-headers", true,
 		"attach prism-* metadata headers to Kafka messages")
+	cmd.Flags().StringVar(&s.kafkaFormat, "sink-kafka-format", string(sink.KafkaFormatJSON),
+		`Kafka message value encoding: "json", "avro", or "protobuf"`)
+	cmd.Flags().StringVar(&s.kafkaSchemaRegistryURL, "kafka-schema-registry-url", "",
+		"Confluent-compatible Schema Registry URL (required for avro and protobuf)")
+	cmd.Flags().StringVar(&s.kafkaSchemaRegistryUser, "kafka-schema-registry-user", "",
+		"Schema Registry HTTP Basic auth username")
+	cmd.Flags().StringVar(&s.kafkaSchemaRegistryPass, "kafka-schema-registry-password", "",
+		"Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD)")
+	cmd.Flags().StringVar(&s.kafkaSchemaRegistryToken, "kafka-schema-registry-token", "",
+		"Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN)")
+	cmd.Flags().StringVar(&s.kafkaSchemaRegistryCA, "kafka-schema-registry-ca", "",
+		"CA certificate PEM file for Schema Registry TLS")
+	cmd.Flags().StringVar(&s.kafkaSchemaRegistryCert, "kafka-schema-registry-cert", "",
+		"client certificate PEM file for Schema Registry mTLS")
+	cmd.Flags().StringVar(&s.kafkaSchemaRegistryKey, "kafka-schema-registry-key", "",
+		"client private key PEM file for Schema Registry mTLS")
+	cmd.Flags().BoolVar(&s.kafkaSchemaRegistryInsec, "kafka-schema-registry-insecure", false,
+		"skip TLS certificate verification for Schema Registry")
+	registerFlagCompletion(cmd, "sink-kafka-format", string(sink.KafkaFormatJSON), string(sink.KafkaFormatAvro), string(sink.KafkaFormatProtobuf))
 	cmd.Flags().StringVar(&s.amqpURL, "amqp-url", "",
 		"AMQP 0-9-1 broker URL, e.g. amqp://guest:guest@localhost:5672/; requires --amqp-queue (default $PRISM_AMQP_URL; credentials can come from @/path/to/file or --amqp-url-file)")
 	cmd.Flags().StringVar(&s.amqpQueue, "amqp-queue", "",
@@ -518,6 +573,12 @@ func (s *streamFlags) validate(cmd *cobra.Command) error {
 	if s.dedupWindow < 0 {
 		return fmt.Errorf("--dedup-window must not be negative")
 	}
+	if s.dedupPersist < 0 {
+		return fmt.Errorf("--dedup-persist must not be negative")
+	}
+	if cmd.Flags().Changed("dedup-persist") && s.dedupPersist > s.dedupWindow {
+		return fmt.Errorf("--dedup-persist (%d) must not exceed --dedup-window (%d)", s.dedupPersist, s.dedupWindow)
+	}
 	if s.sampleRate < 0 || s.sampleRate > 1 {
 		return fmt.Errorf("--sample-rate must be between 0.0 and 1.0")
 	}
@@ -588,8 +649,8 @@ func (s *streamFlags) validateRuntime() error {
 			return fmt.Errorf("--ha-backend postgres requires --ha-pg-dsn, --pg-dsn, or $%s", envPGDSN)
 		}
 	case "redis":
-		if s.haRedisURL == "" && s.stateRedisURL == "" && os.Getenv("PRISM_STATE_REDIS_URL") == "" {
-			return fmt.Errorf("--ha-backend redis requires --ha-redis-url, --state-redis-url, or $PRISM_STATE_REDIS_URL")
+		if s.haRedisURL == "" && s.stateRedisURL == "" && os.Getenv("PRISM_STATE_REDIS_URL") == "" && len(s.stateRedisSentinels) == 0 {
+			return fmt.Errorf("--ha-backend redis requires --ha-redis-url, --state-redis-url, --state-redis-sentinel, or $PRISM_STATE_REDIS_URL")
 		}
 	case "kubernetes":
 	default:
@@ -715,6 +776,9 @@ func (s *streamFlags) validateStateEncryption(cmd *cobra.Command) error {
 	if s.stateKMSRegion != "" && s.stateKMSProvider == "" {
 		return fmt.Errorf("--state-kms-region requires --state-kms-provider")
 	}
+	if s.stateKMSEndpoint != "" && s.stateKMSProvider == "" {
+		return fmt.Errorf("--state-kms-endpoint requires --state-kms-provider")
+	}
 	if s.stateKMSTokenEnv != "" && cmd.Flags().Changed("state-kms-token-env") && s.stateKMSProvider == "" {
 		return fmt.Errorf("--state-kms-token-env requires --state-kms-provider")
 	}
@@ -728,6 +792,7 @@ func (s *streamFlags) validateStateEncryption(cmd *cobra.Command) error {
 		"state-kms-provider",
 		"state-kms-key-id",
 		"state-kms-region",
+		"state-kms-endpoint",
 		"state-kms-token-env",
 	} {
 		if cmd.Flags().Changed(name) {
@@ -1372,6 +1437,8 @@ start the next run where the last one stopped.`,
 		"write each watched contract's events to its own NDJSON file in this directory, in addition to the main output")
 	cmd.Flags().IntVar(&sf.dedupWindow, "dedup-window", stream.DefaultDedupWindow,
 		"drop re-polled duplicate events, remembering this many recent fingerprints (default 10000; 0 disables)")
+	cmd.Flags().IntVar(&sf.dedupPersist, "dedup-persist", stream.DefaultDedupPersist,
+		"save this many of the most recent --dedup-window fingerprints with each --state-file checkpoint, so a restart or failover does not re-emit them (0 disables)")
 	cmd.Flags().Float64Var(&sf.sampleRate, "sample-rate", 0,
 		"fraction of matching events to emit deterministically (0.0 to 1.0; 0 disables)")
 	cmd.Flags().Float64Var(&sf.maxRate, "max-rate", 0,
@@ -1532,6 +1599,28 @@ func runStream(
 ) (err error) {
 	if err := sf.validate(cmd); err != nil {
 		return err
+	}
+	streamKey := sf.derivedKey
+	if sf.pgCursorKey != "" {
+		streamKey = sf.pgCursorKey
+	}
+	if sf.sinks.timescaleCursorKey == "" {
+		// The transactional cursor row is keyed like the other durable state
+		// so two streams sharing a database never overwrite each other.
+		sf.sinks.timescaleCursorKey = streamKey
+	}
+	if sf.sinks.timescaleTransactional && sf.resolvedHABackend() == "postgres" {
+		// Fence the commit inside the same PostgreSQL transaction when the HA
+		// lease lives in PostgreSQL. Other HA backends still get the
+		// pre-commit leadership check, but cannot share the transaction.
+		sf.sinks.timescaleLeaseTable = sf.haPGTable
+		if sf.sinks.timescaleLeaseTable == "" {
+			sf.sinks.timescaleLeaseTable = stream.DefaultPGLeaseTable
+		}
+		sf.sinks.timescaleLeaseName = sf.haLeaseName
+		if sf.sinks.timescaleLeaseName == "" {
+			sf.sinks.timescaleLeaseName = stream.DefaultPGLeaseName
+		}
 	}
 	ctx := cmd.Context()
 	if ctx == nil {
@@ -1730,6 +1819,11 @@ func runStream(
 			sf.sinks.metrics.RecordAuthRejection()
 		}
 	}
+	g.onAuthClient = func(clientID, transport, outcome string) {
+		if sf.sinks.metrics != nil {
+			sf.sinks.metrics.RecordAuthClient(clientID, transport, outcome)
+		}
+	}
 	// The output is closed exactly once, whether the run ends normally, is
 	// interrupted or fails: the drain closes it, and the deferred teardown
 	// closes it when the drain never ran. A second close would report a
@@ -1882,6 +1976,14 @@ func runStream(
 	otelMetrics := g.otelMetricsSink
 	if metrics != nil {
 		metrics.SetBuildInfo(currentBuildInfo())
+		if health != nil {
+			// One scrape returns sink, health, runtime and process
+			// metrics; the health port keeps the probes.
+			metrics.SetHealthMonitor(health)
+		}
+		if urls := rpc.ResolveURLs(g.rpcURLs); len(urls) > 0 {
+			metrics.SetRPCEndpoint(RedactURL(urls[0]))
+		}
 	}
 	onProgress := opts.OnProgress
 	opts.OnProgress = func(progress stream.Progress) {
@@ -1943,6 +2045,13 @@ func runStream(
 		if rpcInfo != nil {
 			metrics.SetRPCInfo(rpcInfo.RPCVersion, rpcInfo.CaptiveCoreVersion, rpcInfo.ProtocolVersion)
 		}
+		onRateLimitWait := opts.OnRateLimitWait
+		opts.OnRateLimitWait = func(d time.Duration) {
+			metrics.RecordRateLimitWait(d)
+			if onRateLimitWait != nil {
+				onRateLimitWait(d)
+			}
+		}
 	}
 
 	// The lease makes this instance the leader or a standby. Only the leader
@@ -1987,10 +2096,7 @@ func runStream(
 
 	// Durable persistence is opt-in: only a DSN (flag or environment) opens
 	// anything, and without one no connection is ever attempted.
-	key := sf.derivedKey
-	if sf.pgCursorKey != "" {
-		key = sf.pgCursorKey
-	}
+	key := streamKey
 	dsn := sf.pgDSN
 	if dsn == "" {
 		dsn = sf.statePG
@@ -2053,6 +2159,12 @@ func runStream(
 			}
 		}
 		opts.State = file
+		if dedupOut != nil && sf.dedupPersist > 0 {
+			// The window travels with the checkpoint, so the records a
+			// restart replays from just before it are still recognised.
+			opts.DedupWindow = dedupOut.Window()
+			opts.DedupPersist = min(sf.dedupPersist, sf.dedupWindow)
+		}
 	}
 
 	startFrom := from

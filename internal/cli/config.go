@@ -265,6 +265,8 @@ var secretFlagSpecs = []secretFlagSpec{
 	{Name: "amqp-url"},
 	{Name: "clickhouse-password"},
 	{Name: "timescale-dsn"},
+	{Name: "sink-azure-connection-string", LegacyEnv: []string{azureConnStringEnvVar}},
+	{Name: "sink-azure-client-secret", LegacyEnv: []string{azureClientSecretEnvVar}},
 	{Name: "alert-telegram-token"},
 	{Name: "alert-pagerduty-routing-key"},
 }
@@ -351,9 +353,10 @@ func applySecretFlags(
 	lookupEnv func(string) (string, bool),
 	cliChanged map[string]string,
 	warn io.Writer,
-) error {
+) (map[string]string, error) {
 	var errs []error
 	var literalCLI []string
+	sources := make(map[string]string)
 
 	for _, spec := range secretFlagSpecs {
 		var present []string
@@ -368,6 +371,11 @@ func applySecretFlags(
 		target := present[0]
 		resolved := ""
 		have := false
+		source := "default"
+		for _, name := range present {
+			sources[name] = "default"
+			sources[name+"-file"] = "default"
+		}
 
 		// 1. Explicit CLI flag, including @/path/to/file.
 		for _, name := range present {
@@ -376,6 +384,7 @@ func applySecretFlags(
 				continue
 			}
 			have = true
+			source = "flag"
 			if !strings.HasPrefix(raw, "@") && raw != "" {
 				literalCLI = append(literalCLI, name)
 			}
@@ -397,6 +406,7 @@ func applySecretFlags(
 					continue
 				}
 				have = true
+				source = "flag"
 				val, err := readSecretFile(fileFlag, raw)
 				if err != nil {
 					errs = append(errs, err)
@@ -416,6 +426,7 @@ func applySecretFlags(
 					continue
 				}
 				have = true
+				source = "env:" + envName
 				val, err := readSecretValue(name, strings.TrimSpace(raw))
 				if err != nil {
 					errs = append(errs, fmt.Errorf("$%s: %w", envName, err))
@@ -433,6 +444,7 @@ func applySecretFlags(
 					continue
 				}
 				have = true
+				source = "env:" + envName
 				val, err := readSecretFile(name+"-file", raw)
 				if err != nil {
 					errs = append(errs, fmt.Errorf("$%s: %w", envName, err))
@@ -463,6 +475,7 @@ func applySecretFlags(
 					continue
 				}
 				have = true
+				source = "file:" + name
 				val, err := readSecretValue(name, values[0])
 				if err != nil {
 					errs = append(errs, fmt.Errorf("config key %q: %w", key, err))
@@ -489,6 +502,7 @@ func applySecretFlags(
 					continue
 				}
 				have = true
+				source = "file:" + fileFlag
 				val, err := readSecretFile(fileFlag, values[0])
 				if err != nil {
 					errs = append(errs, fmt.Errorf("config key %q: %w", key, err))
@@ -508,6 +522,7 @@ func applySecretFlags(
 					continue
 				}
 				have = true
+				source = "env:" + envName
 				val, err := readSecretValue(spec.Name, strings.TrimSpace(raw))
 				if err != nil {
 					errs = append(errs, fmt.Errorf("$%s: %w", envName, err))
@@ -518,6 +533,7 @@ func applySecretFlags(
 			}
 		}
 
+		sources[target] = source
 		if have {
 			if err := flags.Set(target, resolved); err != nil {
 				errs = append(errs, fmt.Errorf("invalid value for --%s: %w", target, err))
@@ -530,7 +546,7 @@ func applySecretFlags(
 			"prism: warning: secret passed on the command line (%s) is visible in process listings and shell history; use a PRISM_* environment variable or --<flag>-file (or @/path/to/file) instead\n",
 			strings.Join(literalCLI, ", "))
 	}
-	return errors.Join(errs...)
+	return sources, errors.Join(errs...)
 }
 
 var (
@@ -671,6 +687,8 @@ func (s *streamFlags) secretValues() []string {
 	add(s.sinks.natsURL)
 	add(s.sinks.clickhousePassword)
 	add(s.sinks.resolvedTimescaleDSN())
+	add(s.sinks.resolvedAzureConnectionString())
+	add(s.sinks.resolvedAzureClientSecret())
 	add(s.sinks.resolvedTelegramToken())
 	add(s.sinks.resolvedPagerDutyKey())
 	add(s.pgDSN)

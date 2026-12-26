@@ -191,3 +191,30 @@ go tool pprof -top -sample_index=alloc_space mem.out
 
 For profiling a live node, see
 [Live profiling with pprof](performance/tuning_and_profiling.md#2-live-profiling-with-pprof).
+
+## Continuous tracking
+
+Pull requests touching `pkg/stream` run the full suite with
+`-count=10` on the merge base and the PR head, back to back on the
+same runner (`.github/workflows/bench.yml`). The job summary carries a
+`benchstat` comparison; the gate is **allocs/op**, which is
+deterministic on shared runners — a benchmark whose allocations grow
+by more than 2% fails the job. `ns/op` is reported for information
+only. To reproduce locally:
+
+```sh
+make bench-ci > head.txt        # on your branch
+git stash && make bench-ci > base.txt && git stash pop
+make bench-compare BASE=base.txt HEAD=head.txt
+```
+
+A scheduled weekly run on `main` regenerates the recorded baseline
+below and opens a PR when it moves, so the numbers here keep their
+provenance.
+
+<!-- bench-baseline:begin -->
+
+_No scheduled run has landed yet; the first weekly run on `main`
+populates this table._
+
+<!-- bench-baseline:end -->

@@ -2,10 +2,12 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"cloud.google.com/go/pubsub/v2"
@@ -30,92 +32,164 @@ const (
 	awsAccessKeyEnvVar       = "AWS_ACCESS_KEY_ID"
 	awsSecretKeyEnvVar       = "AWS_SECRET_ACCESS_KEY"
 	awsSessionEnvVar         = "AWS_SESSION_TOKEN"
+	azureConnStringEnvVar    = "PRISM_AZURE_CONNECTION_STRING"
+	azureClientSecretEnvVar  = "PRISM_AZURE_CLIENT_SECRET"
 )
 
 // sinkFlags are the optional non-stdout destinations shared by streaming
 // commands. Every one is off unless its flag is set, so default behaviour is
 // unchanged and no network is touched.
 type sinkFlags struct {
-	webhookURL               string
-	webhookSecret            string
-	webhookBatch             int
-	webhookTimeout           time.Duration
-	webhookConcurrency       int
-	webhookMaxRetry          int
-	cloudURL                 string
-	cloudProvider            string
-	cloudBucket              string
-	cloudPrefix              string
-	cloudRegion              string
-	cloudRecords             int
-	cloudBytes               int
-	cloudTimeout             time.Duration
-	cloudCompress            bool
-	metricsAddr              string
-	fileRotatePath           string
-	fileRotateMaxMB          int64
-	fileRotateBackups        int
-	fileRotateCompress       bool
-	syslogAddress            string
-	syslogFormat             string
-	syslogFacility           string
-	syslogAppName            string
-	esURL                    string
-	esIndex                  string
-	esUsername               string
-	esPassword               string
-	esAPIKey                 string
-	esBatchSize              int
-	esFlushInterval          time.Duration
-	natsURL                  string
-	natsSubject              string
-	natsJetStream            bool
-	zmqPubEndpoint           string
-	zmqEndpoint              string
-	zmqTopic                 string
-	auditFile                string
-	auditKeyFile             string
-	auditCheckpoint          int
-	parquetDir               string
-	parquetCodec             string
-	parquetRowGroupSize      int64
-	parquetMaxSizeMB         int64
-	amqpURL                  string
-	amqpQueue                string
-	amqpExchange             string
-	fanoutAsync              bool
-	fanoutBuffer             int
-	fanoutOverflow           string
-	fanoutDLQPath            string
-	failurePolicy            string
-	failureDLQPath           string
-	breakerThreshold         int
-	breakerCooldown          time.Duration
-	clickhouseAddr           string
-	clickhouseDB             string
-	clickhouseUser           string
-	clickhousePassword       string
-	clickhouseBatchSize      int
-	sqsQueue                 string
-	snsTopic                 string
-	awsRegion                string
-	awsBatchSize             int
-	awsFlushInterval         time.Duration
-	pubsubTopic              string
-	pubsubOrdering           string
-	timescaleDSN             string
-	timescaleTable           string
-	timescaleBatchSize       int
-	timescaleFlushInterval   time.Duration
-	alertRules               []string
-	alertTelegramToken       string
-	alertTelegramChatID      string
-	alertTelegramEndpoint    string
-	alertPagerDutyRoutingKey string
-	alertPagerDutyEndpoint   string
-	metrics                  *sink.Prometheus
-	otelMetrics              *sink.OTelMetrics
-	constructedSinks         []io.Closer
+	webhookURL                string
+	webhookSecret             string
+	webhookBatch              int
+	webhookTimeout            time.Duration
+	webhookConcurrency        int
+	webhookMaxRetry           int
+	webhookRequestTimeout     time.Duration
+	webhookInitialBackoff     time.Duration
+	webhookMaxBackoff         time.Duration
+	cloudURL                  string
+	cloudProvider             string
+	cloudBucket               string
+	cloudPrefix               string
+	cloudRegion               string
+	cloudPathStyle            bool
+	cloudRecords              int
+	cloudBytes                int
+	cloudTimeout              time.Duration
+	cloudCompress             bool
+	metricsAddr               string
+	fileRotatePath            string
+	fileRotateMaxMB           int64
+	fileRotateBackups         int
+	fileRotateCompress        bool
+	syslogAddress             string
+	syslogFormat              string
+	syslogFacility            string
+	syslogAppName             string
+	esURL                     string
+	esIndex                   string
+	esUsername                string
+	esPassword                string
+	esAPIKey                  string
+	esBatchSize               int
+	esFlushInterval           time.Duration
+	natsURL                   string
+	natsSubject               string
+	natsJetStream             bool
+	zmqPubEndpoint            string
+	zmqEndpoint               string
+	zmqTopic                  string
+	auditFile                 string
+	auditKeyFile              string
+	auditCheckpoint           int
+	parquetDir                string
+	parquetCodec              string
+	parquetRowGroupSize       int64
+	parquetMaxSizeMB          int64
+	amqpURL                   string
+	amqpQueue                 string
+	amqpExchange              string
+	fanoutAsync               bool
+	fanoutBuffer              int
+	fanoutOverflow            string
+	fanoutDLQPath             string
+	failurePolicy             string
+	failureDLQPath            string
+	breakerThreshold          int
+	breakerCooldown           time.Duration
+	clickhouseAddr            string
+	clickhouseDB              string
+	clickhouseUser            string
+	clickhousePassword        string
+	clickhouseBatchSize       int
+	sqsQueue                  string
+	snsTopic                  string
+	awsRegion                 string
+	awsBatchSize              int
+	awsFlushInterval          time.Duration
+	kinesisStream             string
+	kinesisPartitionBy        string
+	kinesisEndpoint           string
+	kinesisBatchSize          int
+	kinesisFlushInterval      time.Duration
+	kinesisMaxRetries         int
+	redisURL                  string
+	redisStream               string
+	redisMaxLen               int64
+	redisAutoID               bool
+	redisBatchSize            int
+	redisFlushInterval        time.Duration
+	pubsubTopic               string
+	pubsubOrdering            string
+	timescaleDSN              string
+	timescaleTable            string
+	timescaleBatchSize        int
+	timescaleFlushInterval    time.Duration
+	timescaleTransactional    bool
+	timescaleCursorKey        string
+	timescaleCursorTable      string
+	timescaleLeaseTable       string
+	timescaleLeaseName        string
+	sqlitePath                string
+	sqliteTable               string
+	sqliteBatchSize           int
+	sqliteFlushInterval       time.Duration
+	sqliteFlushTimeout        time.Duration
+	sqliteRetentionMaxAge     time.Duration
+	sqliteRetentionRecords    int64
+	azureNamespace            string
+	azureConnectionString     string
+	azureTenantID             string
+	azureClientID             string
+	azureClientSecret         string
+	azureManagedIdentity      bool
+	azureManagedIdentityID    string
+	azureEventHubName         string
+	azureEventHubBatchSize    int
+	azureEventHubTimeout      time.Duration
+	azureEventHubMaxRetries   int
+	azureEventHubBackoff      time.Duration
+	azureEventHubMaxBackoff   time.Duration
+	azureServiceBusQueue      string
+	azureServiceBusTopic      string
+	azureServiceBusBatchSize  int
+	azureServiceBusTimeout    time.Duration
+	azureServiceBusRetries    int
+	azureServiceBusBackoff    time.Duration
+	azureServiceBusMaxBackoff time.Duration
+	azureFlushInterval        time.Duration
+	alertRules                []string
+	alertTelegramToken        string
+	alertTelegramChatID       string
+	alertTelegramEndpoint     string
+	alertPagerDutyRoutingKey  string
+	alertPagerDutyEndpoint    string
+	execCommand               string
+	execArgs                  []string
+	execEnv                   []string
+	execInheritEnv            bool
+	execDir                   string
+	execAck                   bool
+	execRestart               string
+	execMaxRestarts           int
+	execBackoff               time.Duration
+	execMaxBackoff            time.Duration
+	execTimeout               time.Duration
+	execShutdownTimeout       time.Duration
+	metrics                   *sink.Prometheus
+	otelMetrics               *sink.OTelMetrics
+	constructedSinks          []io.Closer
+}
+
+// execFlagNames are the --sink-exec-* options, which mean nothing without
+// --sink-exec.
+var execFlagNames = []string{
+	"sink-exec-arg", "sink-exec-env", "sink-exec-inherit-env", "sink-exec-dir",
+	"sink-exec-ack", "sink-exec-restart", "sink-exec-max-restarts",
+	"sink-exec-backoff", "sink-exec-max-backoff", "sink-exec-timeout",
+	"sink-exec-shutdown-timeout",
 }
 
 // newTimescaleSink is overridden in tests to inject a fake TimescaleDatabase
@@ -144,6 +218,12 @@ func (s *sinkFlags) register(cmd *cobra.Command) {
 	}
 	flags.IntVar(&s.webhookMaxRetry, "webhook-max-retries", 3,
 		"retry a failed webhook delivery this many times (-1 disables retries)")
+	flags.DurationVar(&s.webhookRequestTimeout, "webhook-request-timeout", 10*time.Second,
+		"timeout for a single webhook HTTP request")
+	flags.DurationVar(&s.webhookInitialBackoff, "webhook-initial-backoff", 100*time.Millisecond,
+		"initial webhook retry backoff (doubles per attempt)")
+	flags.DurationVar(&s.webhookMaxBackoff, "webhook-max-backoff", 5*time.Second,
+		"maximum webhook retry backoff")
 
 	flags.StringVar(&s.cloudURL, "cloud-url", "",
 		"object store endpoint for archival uploads (default GCS: "+defaultGCSEndpoint+")")
@@ -154,7 +234,9 @@ func (s *sinkFlags) register(cmd *cobra.Command) {
 	flags.StringVar(&s.cloudPrefix, "cloud-prefix", "prism",
 		"key prefix for archived objects")
 	flags.StringVar(&s.cloudRegion, "cloud-region", "",
-		"S3 signing region (default us-east-1)")
+		"S3 signing region (default from AWS SDK config or us-east-1)")
+	flags.BoolVar(&s.cloudPathStyle, "cloud-path-style", true,
+		"use path-style S3 addressing instead of virtual-hosted style")
 	flags.IntVar(&s.cloudRecords, "cloud-batch-records", 1000,
 		"archive a chunk after this many records")
 	flags.IntVar(&s.cloudBytes, "cloud-batch-bytes", 8<<20,
@@ -177,7 +259,7 @@ func (s *sinkFlags) register(cmd *cobra.Command) {
 		"gzip rotated --sink-file-rotate archives in the background")
 
 	flags.StringVar(&s.syslogAddress, "syslog-address", "",
-		"send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514")
+		"send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors)")
 	flags.StringVar(&s.syslogAddress, "sink-syslog", "",
 		"alias for --syslog-address")
 	flags.StringVar(&s.syslogFormat, "syslog-format", string(sink.SyslogRFC5424),
@@ -244,6 +326,18 @@ func (s *sinkFlags) register(cmd *cobra.Command) {
 	flags.StringVar(&s.awsRegion, "sink-region", "", "AWS region (uses SDK defaults when empty)")
 	flags.IntVar(&s.awsBatchSize, "sink-aws-batch-size", sink.AWSBatchLimit, "records per SNS/SQS batch API call (1-10)")
 	flags.DurationVar(&s.awsFlushInterval, "sink-aws-flush-interval", 250*time.Millisecond, "flush a partial SNS/SQS batch after this interval (0 disables the timer)")
+	flags.StringVar(&s.kinesisStream, "sink-kinesis-stream", "", "Amazon Kinesis Data Stream name or ARN")
+	flags.StringVar(&s.kinesisPartitionBy, "sink-kinesis-partition-by", string(sink.PartitionContract), `Kinesis PartitionKey strategy: "contract", "tx", or "record"`)
+	flags.StringVar(&s.kinesisEndpoint, "sink-kinesis-endpoint", "", "override Amazon Kinesis endpoint URL")
+	flags.IntVar(&s.kinesisBatchSize, "sink-kinesis-batch-size", sink.KinesisBatchLimit, "records per Kinesis PutRecords API call (1-500)")
+	flags.DurationVar(&s.kinesisFlushInterval, "sink-kinesis-flush-interval", 250*time.Millisecond, "flush a partial Kinesis batch after this interval (0 disables the timer)")
+	flags.IntVar(&s.kinesisMaxRetries, "sink-kinesis-max-retries", 3, "max retries for per-record Kinesis PutRecords partial failures")
+	flags.StringVar(&s.redisURL, "sink-redis-url", "", "Redis URL for Redis Streams output (redis:// or rediss://)")
+	flags.StringVar(&s.redisStream, "sink-redis-stream", "", "Redis Stream key for XADD output (requires --sink-redis-url)")
+	flags.Int64Var(&s.redisMaxLen, "sink-redis-maxlen", 0, "approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming)")
+	flags.BoolVar(&s.redisAutoID, "sink-redis-auto-id", false, "let Redis assign * stream IDs instead of idempotent IDs derived from record ID")
+	flags.IntVar(&s.redisBatchSize, "sink-redis-batch-size", 100, "records per pipelined Redis XADD batch")
+	flags.DurationVar(&s.redisFlushInterval, "sink-redis-flush-interval", 250*time.Millisecond, "flush a partial Redis Streams batch after this interval (0 disables the timer)")
 	flags.StringVar(&s.pubsubTopic, "sink-pubsub-topic", "", "Google Pub/Sub topic as projects/PROJECT/topics/TOPIC")
 	flags.StringVar(&s.pubsubOrdering, "pubsub-ordering", string(sink.PubSubOrderingContract), "Pub/Sub message ordering key mode: contract or none")
 	flags.StringVar(&s.timescaleDSN, "timescale-dsn", "",
@@ -254,6 +348,66 @@ func (s *sinkFlags) register(cmd *cobra.Command) {
 		"rows per TimescaleDB COPY transaction")
 	flags.DurationVar(&s.timescaleFlushInterval, "timescale-flush-interval", sink.DefaultTimescaleFlushInterval,
 		"flush a partial TimescaleDB batch after this interval")
+	flags.BoolVar(&s.timescaleTransactional, "timescale-transactional-cursor", false,
+		"commit each TimescaleDB page and its stream cursor in one transaction (opt-in)")
+	flags.StringVar(&s.timescaleCursorTable, "timescale-cursor-table", stream.DefaultPGCursorTable,
+		"table holding transactional TimescaleDB cursor rows")
+	flags.StringVar(&s.timescaleCursorKey, "timescale-cursor-key", "",
+		"cursor key for transactional TimescaleDB state (default the stream state key)")
+	flags.StringVar(&s.sqlitePath, "sink-sqlite", "",
+		"also write records to this embedded SQLite database (pure Go, no CGO)")
+	flags.StringVar(&s.sqliteTable, "sink-sqlite-table", sink.DefaultSQLiteTable,
+		"SQLite destination table")
+	flags.IntVar(&s.sqliteBatchSize, "sink-sqlite-batch-size", sink.DefaultSQLiteBatchSize,
+		"records per SQLite write transaction")
+	flags.DurationVar(&s.sqliteFlushInterval, "sink-sqlite-flush-interval", sink.DefaultSQLiteFlushInterval,
+		"flush a partial SQLite batch after this interval")
+	flags.DurationVar(&s.sqliteFlushTimeout, "sink-sqlite-flush-timeout", sink.DefaultSQLiteFlushTimeout,
+		"timeout for one SQLite write transaction")
+	flags.DurationVar(&s.sqliteRetentionMaxAge, "sink-sqlite-retention-max-age", 0,
+		"delete SQLite records older than this duration (0 keeps all)")
+	flags.Int64Var(&s.sqliteRetentionRecords, "sink-sqlite-retention-max-records", 0,
+		"keep at most this many newest SQLite records (0 keeps all)")
+	flags.StringVar(&s.azureEventHubName, "sink-azure-event-hub", "",
+		"Azure Event Hub name to publish records to")
+	flags.StringVar(&s.azureNamespace, "sink-azure-namespace", "",
+		"Azure Service Bus/Event Hubs namespace, e.g. myns.servicebus.windows.net")
+	flags.StringVar(&s.azureConnectionString, "sink-azure-connection-string", "",
+		"Azure SAS connection string (default $"+azureConnStringEnvVar+"; prefer --sink-azure-connection-string-file, @/path or env)")
+	flags.StringVar(&s.azureTenantID, "sink-azure-tenant-id", "", "Entra ID tenant ID for service principal authentication")
+	flags.StringVar(&s.azureClientID, "sink-azure-client-id", "", "Entra ID client ID for service principal authentication")
+	flags.StringVar(&s.azureClientSecret, "sink-azure-client-secret", "",
+		"Entra ID client secret (default $"+azureClientSecretEnvVar+"; prefer a file/env secret)")
+	flags.BoolVar(&s.azureManagedIdentity, "sink-azure-managed-identity", false,
+		"authenticate with an Azure managed identity instead of the default credential chain")
+	flags.StringVar(&s.azureManagedIdentityID, "sink-azure-managed-identity-client-id", "",
+		"client ID of a user-assigned Azure managed identity")
+	flags.IntVar(&s.azureEventHubBatchSize, "sink-azure-event-hub-batch-size", sink.DefaultAzureBatchSize,
+		"maximum records per Azure Event Hubs batch")
+	flags.DurationVar(&s.azureEventHubTimeout, "sink-azure-event-hub-timeout", sink.DefaultAzureTimeout,
+		"timeout for one Azure Event Hubs send attempt")
+	flags.IntVar(&s.azureEventHubMaxRetries, "sink-azure-event-hub-max-retries", sink.DefaultAzureMaxRetries,
+		"retries for transient Azure Event Hubs failures")
+	flags.DurationVar(&s.azureEventHubBackoff, "sink-azure-event-hub-initial-backoff", sink.DefaultAzureInitialBackoff,
+		"initial Azure Event Hubs retry backoff")
+	flags.DurationVar(&s.azureEventHubMaxBackoff, "sink-azure-event-hub-max-backoff", sink.DefaultAzureMaxBackoff,
+		"maximum Azure Event Hubs retry backoff")
+	flags.StringVar(&s.azureServiceBusQueue, "sink-azure-servicebus-queue", "",
+		"Azure Service Bus queue name to publish records to")
+	flags.StringVar(&s.azureServiceBusTopic, "sink-azure-servicebus-topic", "",
+		"Azure Service Bus topic name to publish records to")
+	flags.IntVar(&s.azureServiceBusBatchSize, "sink-azure-servicebus-batch-size", sink.DefaultAzureBatchSize,
+		"maximum records per Azure Service Bus batch")
+	flags.DurationVar(&s.azureServiceBusTimeout, "sink-azure-servicebus-timeout", sink.DefaultAzureTimeout,
+		"timeout for one Azure Service Bus send attempt")
+	flags.IntVar(&s.azureServiceBusRetries, "sink-azure-servicebus-max-retries", sink.DefaultAzureMaxRetries,
+		"retries for transient Azure Service Bus failures")
+	flags.DurationVar(&s.azureServiceBusBackoff, "sink-azure-servicebus-initial-backoff", sink.DefaultAzureInitialBackoff,
+		"initial Azure Service Bus retry backoff")
+	flags.DurationVar(&s.azureServiceBusMaxBackoff, "sink-azure-servicebus-max-backoff", sink.DefaultAzureMaxBackoff,
+		"maximum Azure Service Bus retry backoff")
+	flags.DurationVar(&s.azureFlushInterval, "sink-azure-flush-interval", 250*time.Millisecond,
+		"flush a partial Azure Event Hubs/Service Bus batch after this interval (0 disables the timer)")
 	flags.StringArrayVar(&s.alertRules, "alert-rule", nil,
 		"alert rule as 'name=...,severity=...,expr=...' (repeatable; optional description=...)")
 	flags.StringVar(&s.alertTelegramToken, "alert-telegram-token", "",
@@ -267,10 +421,38 @@ func (s *sinkFlags) register(cmd *cobra.Command) {
 	flags.StringVar(&s.alertPagerDutyEndpoint, "alert-pagerduty-endpoint", "",
 		"override PagerDuty Events API v2 endpoint URL (default https://events.pagerduty.com/v2/enqueue)")
 
+	flags.StringVar(&s.execCommand, "sink-exec", "",
+		"also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md)")
+	flags.StringArrayVar(&s.execArgs, "sink-exec-arg", nil,
+		"argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order)")
+	flags.StringArrayVar(&s.execEnv, "sink-exec-env", nil,
+		"KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable)")
+	flags.BoolVar(&s.execInheritEnv, "sink-exec-inherit-env", false,
+		"pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables)")
+	flags.StringVar(&s.execDir, "sink-exec-dir", "",
+		"working directory for --sink-exec (default prism's)")
+	flags.BoolVar(&s.execAck, "sink-exec-ack", false,
+		"wait for --sink-exec to write one line to its stdout per record before counting the record delivered")
+	flags.StringVar(&s.execRestart, "sink-exec-restart", string(sink.ExecRestartOnFailure),
+		`when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always"`)
+	flags.IntVar(&s.execMaxRestarts, "sink-exec-max-restarts", sink.DefaultExecMaxRestarts,
+		"consecutive --sink-exec restarts before the stream stops (-1 restarts without limit)")
+	flags.DurationVar(&s.execBackoff, "sink-exec-backoff", sink.DefaultExecInitialBackoff,
+		"wait before the first --sink-exec restart; doubles for each consecutive restart")
+	flags.DurationVar(&s.execMaxBackoff, "sink-exec-max-backoff", sink.DefaultExecMaxBackoff,
+		"longest wait between --sink-exec restarts")
+	flags.DurationVar(&s.execTimeout, "sink-exec-timeout", sink.DefaultExecWriteTimeout,
+		"how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely)")
+	flags.DurationVar(&s.execShutdownTimeout, "sink-exec-shutdown-timeout", sink.DefaultExecShutdownTimeout,
+		"how long --sink-exec may take to exit after end of input before it is killed")
+
 	registerSecretFlags(cmd)
+	registerFlagCompletion(cmd, "sink-exec-restart",
+		string(sink.ExecRestartNever), string(sink.ExecRestartOnFailure), string(sink.ExecRestartAlways))
 	registerFlagCompletion(cmd, "cloud-provider", "s3", "gcs")
 	registerFlagCompletion(cmd, "parquet-codec", "snappy", "zstd", "gzip", "uncompressed")
 	registerFlagCompletion(cmd, "pubsub-ordering", string(sink.PubSubOrderingContract), string(sink.PubSubOrderingNone))
+	registerFlagCompletion(cmd, "sink-kinesis-partition-by", string(sink.PartitionContract), string(sink.PartitionTx), string(sink.PartitionRecord))
 	registerFlagCompletion(cmd, "syslog-format", string(sink.SyslogRFC5424), string(sink.SyslogJournald))
 	registerFlagCompletion(cmd, "syslog-facility",
 		"local0", "local1", "local2", "local3", "local4", "local5", "local6", "local7",
@@ -296,6 +478,18 @@ func (s *sinkFlags) validate(cmd *cobra.Command) error {
 	}
 	if s.webhookMaxRetry < -1 {
 		return fmt.Errorf("--webhook-max-retries must be -1 or greater")
+	}
+	if s.webhookRequestTimeout < 0 {
+		return fmt.Errorf("--webhook-request-timeout must not be negative")
+	}
+	if s.webhookInitialBackoff < 0 {
+		return fmt.Errorf("--webhook-initial-backoff must not be negative")
+	}
+	if s.webhookMaxBackoff < 0 {
+		return fmt.Errorf("--webhook-max-backoff must not be negative")
+	}
+	if s.webhookMaxBackoff > 0 && s.webhookInitialBackoff > s.webhookMaxBackoff {
+		return fmt.Errorf("--webhook-initial-backoff must not exceed --webhook-max-backoff")
 	}
 
 	cloudEnabled := s.cloudURL != "" || s.cloudBucket != ""
@@ -359,6 +553,38 @@ func (s *sinkFlags) validate(cmd *cobra.Command) error {
 	}
 	if s.awsFlushInterval < 0 {
 		return fmt.Errorf("--sink-aws-flush-interval must not be negative")
+	}
+	if s.kinesisStream != "" {
+		if _, err := sink.ParseKafkaPartition(s.kinesisPartitionBy); err != nil {
+			return fmt.Errorf("--sink-kinesis-partition-by: %w", err)
+		}
+	}
+	if (s.kinesisBatchSize != 0 && (s.kinesisBatchSize < 1 || s.kinesisBatchSize > sink.KinesisBatchLimit)) ||
+		(cmd != nil && cmd.Flags().Changed("sink-kinesis-batch-size") && (s.kinesisBatchSize < 1 || s.kinesisBatchSize > sink.KinesisBatchLimit)) {
+		return fmt.Errorf("--sink-kinesis-batch-size must be between 1 and %d", sink.KinesisBatchLimit)
+	}
+	if s.kinesisFlushInterval < 0 {
+		return fmt.Errorf("--sink-kinesis-flush-interval must not be negative")
+	}
+	if s.kinesisMaxRetries < 0 {
+		return fmt.Errorf("--sink-kinesis-max-retries must not be negative")
+	}
+	if s.redisURL != "" || s.redisStream != "" {
+		if strings.TrimSpace(s.redisURL) == "" {
+			return fmt.Errorf("--sink-redis-stream requires --sink-redis-url")
+		}
+		if strings.TrimSpace(s.redisStream) == "" {
+			return fmt.Errorf("--sink-redis-url requires --sink-redis-stream")
+		}
+	}
+	if s.redisMaxLen < 0 {
+		return fmt.Errorf("--sink-redis-maxlen must not be negative")
+	}
+	if s.redisBatchSize < 1 && (s.redisURL != "" || (cmd != nil && cmd.Flags().Changed("sink-redis-batch-size"))) {
+		return fmt.Errorf("--sink-redis-batch-size must be greater than zero")
+	}
+	if s.redisFlushInterval < 0 {
+		return fmt.Errorf("--sink-redis-flush-interval must not be negative")
 	}
 	if s.parquetDir != "" && strings.TrimSpace(s.parquetDir) == "" {
 		return fmt.Errorf("--sink-parquet-dir must not be blank")
@@ -434,6 +660,20 @@ func (s *sinkFlags) validate(cmd *cobra.Command) error {
 	if s.timescaleFlushInterval < 0 {
 		return fmt.Errorf("--timescale-flush-interval must not be negative")
 	}
+	if s.timescaleTransactional && s.resolvedTimescaleDSN() == "" {
+		return fmt.Errorf("--timescale-transactional-cursor requires --timescale-dsn")
+	}
+	if s.timescaleTransactional && s.fanoutAsync {
+		return fmt.Errorf("--timescale-transactional-cursor cannot be combined with --sink-fanout-async")
+	}
+	if !s.timescaleTransactional && cmd != nil {
+		if cmd.Flags().Changed("timescale-cursor-table") {
+			return fmt.Errorf("--timescale-cursor-table requires --timescale-transactional-cursor")
+		}
+		if cmd.Flags().Changed("timescale-cursor-key") {
+			return fmt.Errorf("--timescale-cursor-key requires --timescale-transactional-cursor")
+		}
+	}
 	if s.resolvedTimescaleDSN() == "" && cmd != nil {
 		if cmd.Flags().Changed("timescale-table") {
 			return fmt.Errorf("--timescale-table requires --timescale-dsn")
@@ -444,6 +684,51 @@ func (s *sinkFlags) validate(cmd *cobra.Command) error {
 		if cmd.Flags().Changed("timescale-flush-interval") {
 			return fmt.Errorf("--timescale-flush-interval requires --timescale-dsn")
 		}
+	}
+	if s.sqlitePath != "" && strings.TrimSpace(s.sqlitePath) == "" {
+		return fmt.Errorf("--sink-sqlite must not be blank")
+	}
+	if s.sqliteBatchSize < 0 {
+		return fmt.Errorf("--sink-sqlite-batch-size must not be negative")
+	}
+	if s.sqliteFlushInterval < 0 {
+		return fmt.Errorf("--sink-sqlite-flush-interval must not be negative")
+	}
+	if s.sqliteFlushTimeout < 0 {
+		return fmt.Errorf("--sink-sqlite-flush-timeout must not be negative")
+	}
+	if s.sqliteRetentionMaxAge < 0 {
+		return fmt.Errorf("--sink-sqlite-retention-max-age must not be negative")
+	}
+	if s.sqliteRetentionRecords < 0 {
+		return fmt.Errorf("--sink-sqlite-retention-max-records must not be negative")
+	}
+	if s.azureFlushInterval < 0 {
+		return fmt.Errorf("--sink-azure-flush-interval must not be negative")
+	}
+	if s.azureEventHubBatchSize < 0 || s.azureServiceBusBatchSize < 0 {
+		return fmt.Errorf("--sink-azure-event-hub-batch-size and --sink-azure-servicebus-batch-size must not be negative")
+	}
+	if s.azureEventHubTimeout < 0 || s.azureServiceBusTimeout < 0 {
+		return fmt.Errorf("--sink-azure-event-hub-timeout and --sink-azure-servicebus-timeout must not be negative")
+	}
+	if s.azureEventHubMaxRetries < 0 || s.azureServiceBusRetries < 0 {
+		return fmt.Errorf("--sink-azure-event-hub-max-retries and --sink-azure-servicebus-max-retries must not be negative")
+	}
+	if s.azureEventHubBackoff < 0 || s.azureEventHubMaxBackoff < 0 || s.azureServiceBusBackoff < 0 || s.azureServiceBusMaxBackoff < 0 {
+		return fmt.Errorf("--sink-azure-*-backoff values must not be negative")
+	}
+	if s.azureManagedIdentityID != "" && !s.azureManagedIdentity {
+		return fmt.Errorf("--sink-azure-managed-identity-client-id requires --sink-azure-managed-identity")
+	}
+	azureDest := s.azureEventHubName != "" || s.azureServiceBusQueue != "" || s.azureServiceBusTopic != ""
+	azureAuth := s.resolvedAzureConnectionString() != "" || s.azureNamespace != "" || s.azureTenantID != "" ||
+		s.azureClientID != "" || s.resolvedAzureClientSecret() != "" || s.azureManagedIdentity
+	if azureAuth && !azureDest {
+		return fmt.Errorf("Azure authentication options require --sink-azure-event-hub, --sink-azure-servicebus-queue or --sink-azure-servicebus-topic")
+	}
+	if azureDest && s.resolvedAzureConnectionString() == "" && strings.TrimSpace(s.azureNamespace) == "" {
+		return fmt.Errorf("Azure sinks need --sink-azure-namespace or --sink-azure-connection-string")
 	}
 	if err := s.validateAlerts(); err != nil {
 		return err
@@ -463,7 +748,75 @@ func (s *sinkFlags) validate(cmd *cobra.Command) error {
 			return fmt.Errorf("--max-backups must not be negative")
 		}
 	}
+	if err := s.validateExec(cmd); err != nil {
+		return err
+	}
 	return s.validateAudit(cmd)
+}
+
+// validateExec checks the --sink-exec options, so a bad combination fails
+// before any command is started or RPC call made.
+func (s *sinkFlags) validateExec(cmd *cobra.Command) error {
+	if s.execCommand == "" {
+		for _, name := range execFlagNames {
+			if flagChanged(cmd, name) {
+				return fmt.Errorf("--%s requires --sink-exec", name)
+			}
+		}
+		return nil
+	}
+	if strings.TrimSpace(s.execCommand) == "" {
+		return fmt.Errorf("--sink-exec must not be blank")
+	}
+	switch sink.ExecRestartPolicy(s.execRestart) {
+	case "", sink.ExecRestartNever, sink.ExecRestartOnFailure, sink.ExecRestartAlways:
+	default:
+		return fmt.Errorf(`invalid --sink-exec-restart %q: want "never", "on-failure" or "always"`, s.execRestart)
+	}
+	if s.execMaxRestarts == 0 || s.execMaxRestarts < -1 {
+		return fmt.Errorf("--sink-exec-max-restarts must be -1 or at least 1; use --sink-exec-restart never to disable restarts")
+	}
+	if s.execBackoff <= 0 || s.execMaxBackoff <= 0 {
+		return fmt.Errorf("--sink-exec-backoff and --sink-exec-max-backoff must be greater than zero")
+	}
+	if s.execMaxBackoff < s.execBackoff {
+		return fmt.Errorf("--sink-exec-max-backoff must not be less than --sink-exec-backoff")
+	}
+	if s.execTimeout < 0 {
+		return fmt.Errorf("--sink-exec-timeout must not be negative")
+	}
+	if s.execShutdownTimeout <= 0 {
+		return fmt.Errorf("--sink-exec-shutdown-timeout must be greater than zero")
+	}
+	return nil
+}
+
+// execOptions translates the flags into sink.ExecOptions. On the command
+// line a zero --sink-exec-timeout means "wait indefinitely", which the
+// library spells as a negative timeout.
+func (s *sinkFlags) execOptions(decode bool) sink.ExecOptions {
+	timeout := s.execTimeout
+	if timeout == 0 {
+		timeout = -1
+	}
+	return sink.ExecOptions{
+		Command:         s.execCommand,
+		Args:            s.execArgs,
+		Env:             s.execEnv,
+		InheritEnv:      s.execInheritEnv,
+		Dir:             s.execDir,
+		Decode:          decode,
+		Ack:             s.execAck,
+		WriteTimeout:    timeout,
+		ShutdownTimeout: s.execShutdownTimeout,
+		Restart:         sink.ExecRestartPolicy(s.execRestart),
+		MaxRestarts:     s.execMaxRestarts,
+		InitialBackoff:  s.execBackoff,
+		MaxBackoff:      s.execMaxBackoff,
+		OnRestart: func(attempt int, cause error) {
+			fmt.Fprintf(os.Stderr, "prism: restarting --sink-exec (attempt %d): %v\n", attempt, cause)
+		},
+	}
 }
 
 // validateAudit checks the audit trail options.
@@ -571,14 +924,17 @@ func (s *sinkFlags) addTo(base stream.Sink, decode bool, onAsyncError func(error
 			secret = os.Getenv(webhookSecretEnvVar)
 		}
 		hook, hookErr := sink.NewWebhookBatch(sink.WebhookBatchOptions{
-			URL:          s.webhookURL,
-			Secret:       []byte(secret),
-			BatchSize:    s.webhookBatch,
-			BatchTimeout: s.webhookTimeout,
-			Concurrency:  s.webhookConcurrency,
-			MaxRetries:   s.webhookMaxRetry,
-			Decode:       decode,
-			OnError:      observeError,
+			URL:            s.webhookURL,
+			Secret:         []byte(secret),
+			BatchSize:      s.webhookBatch,
+			BatchTimeout:   s.webhookTimeout,
+			Concurrency:    s.webhookConcurrency,
+			MaxRetries:     s.webhookMaxRetry,
+			Timeout:        s.webhookRequestTimeout,
+			InitialBackoff: s.webhookInitialBackoff,
+			MaxBackoff:     s.webhookMaxBackoff,
+			Decode:         decode,
+			OnError:        observeError,
 		})
 		if hookErr != nil {
 			return nil, hookErr
@@ -611,7 +967,10 @@ func (s *sinkFlags) addTo(base stream.Sink, decode bool, onAsyncError func(error
 	}
 
 	if s.syslogAddress != "" {
-		conn, dialErr := sink.DialSyslog(s.syslogAddress)
+		// The writer redials after a collector restart and bounds every write
+		// with a deadline (#540), so a dead or stalled collector cannot wedge
+		// the stream.
+		conn, dialErr := sink.DialSyslogWriter(s.syslogAddress, sink.SyslogDialOptions{})
 		if dialErr != nil {
 			return nil, dialErr
 		}
@@ -753,6 +1112,62 @@ func (s *sinkFlags) addTo(base stream.Sink, decode bool, onAsyncError func(error
 			}))
 		}
 	}
+	if s.kinesisStream != "" {
+		partitionBy, err := sink.ParseKafkaPartition(s.kinesisPartitionBy)
+		if err != nil {
+			return nil, err
+		}
+		batchSize := s.kinesisBatchSize
+		if batchSize < 1 || batchSize > sink.KinesisBatchLimit {
+			batchSize = sink.KinesisBatchLimit
+		}
+		maxRetries := s.kinesisMaxRetries
+		if maxRetries == 0 {
+			maxRetries = -1
+		}
+		ks, ksErr := sink.NewKinesisSink(sink.KinesisOptions{
+			Stream:       s.kinesisStream,
+			Region:       s.awsRegion,
+			Endpoint:     s.kinesisEndpoint,
+			AccessKey:    os.Getenv(awsAccessKeyEnvVar),
+			SecretKey:    os.Getenv(awsSecretKeyEnvVar),
+			SessionToken: os.Getenv(awsSessionEnvVar),
+			PartitionBy:  partitionBy,
+			Decode:       decode,
+			MaxRetries:   maxRetries,
+		})
+		if ksErr != nil {
+			return nil, ksErr
+		}
+		s.constructedSinks = append(s.constructedSinks, ks)
+		sinks = append(sinks, stream.NewBatcher(ks, stream.BatcherOptions{
+			MaxRecords: batchSize,
+			MaxDelay:   s.kinesisFlushInterval,
+			OnError:    observeError,
+		}))
+	}
+	if s.redisStream != "" {
+		rs, rsErr := sink.NewRedisStreamSink(sink.RedisStreamOptions{
+			URL:    s.redisURL,
+			Stream: s.redisStream,
+			MaxLen: s.redisMaxLen,
+			AutoID: s.redisAutoID,
+			Decode: decode,
+		})
+		if rsErr != nil {
+			return nil, rsErr
+		}
+		s.constructedSinks = append(s.constructedSinks, rs)
+		batchSize := s.redisBatchSize
+		if batchSize < 1 {
+			batchSize = 100
+		}
+		sinks = append(sinks, stream.NewBatcher(rs, stream.BatcherOptions{
+			MaxRecords: batchSize,
+			MaxDelay:   s.redisFlushInterval,
+			OnError:    observeError,
+		}))
+	}
 	if s.pubsubTopic != "" {
 		client, pubErr := pubsub.NewClient(context.Background(), strings.TrimPrefix(strings.Split(s.pubsubTopic, "/topics/")[0], "projects/"))
 		if pubErr != nil {
@@ -782,11 +1197,24 @@ func (s *sinkFlags) addTo(base stream.Sink, decode bool, onAsyncError func(error
 		s.constructedSinks = append(s.constructedSinks, client)
 		sinks = append(sinks, p)
 	}
+	if s.execCommand != "" {
+		execSink, execErr := sink.NewExecSink(s.execOptions(decode))
+		if execErr != nil {
+			return nil, execErr
+		}
+		s.constructedSinks = append(s.constructedSinks, execSink)
+		sinks = append(sinks, execSink)
+	}
 	if dsn := s.resolvedTimescaleDSN(); dsn != "" {
 		tsSink, tsErr := newTimescaleSink(context.Background(), dsn, sink.TimescaleConfig{
-			Table:         s.timescaleTable,
-			BatchSize:     s.timescaleBatchSize,
-			FlushInterval: s.timescaleFlushInterval,
+			Table:               s.timescaleTable,
+			BatchSize:           s.timescaleBatchSize,
+			FlushInterval:       s.timescaleFlushInterval,
+			TransactionalCursor: s.timescaleTransactional,
+			CursorTable:         s.timescaleCursorTable,
+			CursorKey:           s.timescaleCursorKey,
+			LeaseTable:          s.timescaleLeaseTable,
+			LeaseName:           s.timescaleLeaseName,
 		})
 		if tsErr != nil {
 			return nil, tsErr
@@ -842,6 +1270,70 @@ func (s *sinkFlags) addTo(base stream.Sink, decode bool, onAsyncError func(error
 		opts.OnFailure = sink.DeadLetterTo(file, nil)
 	}
 	return sink.NewMultiSink(sinks, opts)
+}
+
+func (s *sinkFlags) batchAzureSink(inner stream.Sink, batchSize int, onError func(error)) stream.Sink {
+	if s.azureFlushInterval <= 0 {
+		return inner
+	}
+	if batchSize <= 0 {
+		batchSize = sink.DefaultAzureBatchSize
+	}
+	return &closingBatcher{
+		Batcher: stream.NewBatcher(inner, stream.BatcherOptions{
+			MaxRecords: batchSize,
+			MaxDelay:   s.azureFlushInterval,
+			OnError:    onError,
+		}),
+		inner: inner,
+	}
+}
+
+// closingBatcher flushes through the Batcher on Close and also closes the
+// wrapped sink, because Batcher.Close stops at flushing and does not own the
+// child. MultiSink closes its children; this keeps the Azure SDK sender/client
+// from leaking on shutdown.
+type closingBatcher struct {
+	*stream.Batcher
+	inner stream.Sink
+	once  sync.Once
+	err   error
+}
+
+func (c *closingBatcher) Close() error {
+	c.once.Do(func() {
+		c.err = c.Batcher.Close()
+		if closer, ok := c.inner.(io.Closer); ok {
+			c.err = errors.Join(c.err, closer.Close())
+		}
+	})
+	return c.err
+}
+
+func (s *sinkFlags) resolvedAzureConnectionString() string {
+	if s.azureConnectionString != "" {
+		return s.azureConnectionString
+	}
+	return os.Getenv(azureConnStringEnvVar)
+}
+
+func (s *sinkFlags) resolvedAzureClientSecret() string {
+	if s.azureClientSecret != "" {
+		return s.azureClientSecret
+	}
+	return os.Getenv(azureClientSecretEnvVar)
+}
+
+func (s *sinkFlags) azureAuth() sink.AzureAuthOptions {
+	return sink.AzureAuthOptions{
+		ConnectionString:        s.resolvedAzureConnectionString(),
+		Namespace:               s.azureNamespace,
+		UseManagedIdentity:      s.azureManagedIdentity,
+		ManagedIdentityClientID: s.azureManagedIdentityID,
+		TenantID:                s.azureTenantID,
+		ClientID:                s.azureClientID,
+		ClientSecret:            s.resolvedAzureClientSecret(),
+	}
 }
 
 func (s *sinkFlags) resolvedTimescaleDSN() string {
@@ -943,19 +1435,18 @@ func (s *sinkFlags) objectStore() (sink.ObjectStore, error) {
 			AccessToken: token,
 		})
 	case "s3":
-		accessKey := os.Getenv(awsAccessKeyEnvVar)
-		secretKey := os.Getenv(awsSecretKeyEnvVar)
-		if accessKey == "" || secretKey == "" {
-			return nil, fmt.Errorf("--cloud-provider s3 needs %s and %s",
-				awsAccessKeyEnvVar, awsSecretKeyEnvVar)
+		region := s.cloudRegion
+		if region == "" {
+			region = s.awsRegion
 		}
 		return sink.NewS3Store(sink.S3Options{
-			Endpoint:     s.cloudURL,
-			Bucket:       s.cloudBucket,
-			Region:       s.cloudRegion,
-			AccessKey:    accessKey,
-			SecretKey:    secretKey,
-			SessionToken: os.Getenv(awsSessionEnvVar),
+			Endpoint:      s.cloudURL,
+			Bucket:        s.cloudBucket,
+			Region:        region,
+			AccessKey:     os.Getenv(awsAccessKeyEnvVar),
+			SecretKey:     os.Getenv(awsSecretKeyEnvVar),
+			SessionToken:  os.Getenv(awsSessionEnvVar),
+			VirtualHosted: !s.cloudPathStyle,
 		})
 	default:
 		return nil, fmt.Errorf(`invalid --cloud-provider %q: want "s3" or "gcs"`, s.cloudProvider)

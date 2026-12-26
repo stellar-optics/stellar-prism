@@ -1,11 +1,15 @@
-.PHONY: test test-e2e bench lint fmt docs build
+.PHONY: test test-e2e bench bench-ci bench-compare lint fmt docs build
 
 test:
 	go test -v -race ./...
 
 # Quickstart image the end-to-end suite runs against by default. CI overrides
 # it to test the pin and, in a separate job, the latest upstream image.
-PRISM_E2E_IMAGE ?= stellar/quickstart:testing
+# Pinned by digest (#546): the `testing` tag moves with every Quickstart
+# release, so a tag alone let upstream changes break the nightly run. To bump,
+# take the new digest of `testing` from Docker Hub and update it here, in
+# internal/cli/testdata/e2e/docker-compose.yml and in .github/workflows/e2e.yml.
+PRISM_E2E_IMAGE ?= stellar/quickstart:testing@sha256:ba6e77efbf5fff3496a3498d27ac0008a0bba62b8d6de49c7d9a2b0cc7a669e5
 
 # End-to-end suite against a real network. Starts a local Stellar Quickstart
 # container, streams from it, and removes it again. Opt-in because it needs

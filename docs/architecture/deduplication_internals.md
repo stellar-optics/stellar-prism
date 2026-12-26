@@ -103,7 +103,49 @@ When `Allow(key)` runs on the tailer's single emission goroutine:
 3. **Eviction on wrap:** Inspect `old := d.ring[d.next]`. Once the ring has filled (`old != ""`), remove `old` from `d.seen` before overwriting the slot.
 4. **Insertion:** Store `d.ring[d.next] = key`, insert `d.seen[key] = struct{}{}`, and advance `d.next = (d.next + 1) % d.capacity`.
 
-For batched sinks (`EmitBatch`), `DedupSink` filters all incoming records through `Allow` in order into a `survivors` slice and forwards non-empty survivors to `BatchSink.EmitBatch` (or falls back to per-record `Emit`).
+For batched sinks (`EmitBatch`), `DedupSink` drops records already in the window (and repeats within the batch) into a `survivors` slice and forwards non-empty survivors to `BatchSink.EmitBatch` (or falls back to per-record `Emit`).
+
+`DedupSink` records a fingerprint only **after** the wrapped sink has accepted the record. A record the wrapped sink refused was not delivered, so remembering it would make a retry, or the next run once the window is persisted, drop it as a duplicate of something nobody received.
+
+### Persisting the Window Across Restarts and Failover (`--dedup-persist`)
+
+The ring lives in memory, so on its own it starts empty after a restart or a leader handover, and the records a resume replays from just before the checkpoint get emitted again. With `--state-file`, prism saves the newest `--dedup-persist` fingerprints (default **256**) in each checkpoint, as the stream's `dedup_window` field. It reloads them:
+
+- when the run starts, before the first fetch, and
+- whenever the instance takes over leadership (`--ha-*`). A standby reads the state long before the leader's last checkpoint, so the window is reloaded from the state store at the moment of the handover, not at startup.
+
+```json
+{
+  "version": 2,
+  "streams": {
+    "events/3f9c2a7b1d4e6f08": {
+      "source": "events",
+      "ledger": 51234567,
+      "paging_token": "0220053937012736000-0000000003",
+      "last_id": "0220053937012736000-0000000003",
+      "dedup_window": [
+        "event:id:0220053937012736000-0000000001",
+        "event:id:0220053937012736000-0000000002",
+        "event:id:0220053937012736000-0000000003"
+      ]
+    }
+  }
+}
+```
+
+The window is written in the same atomic save as the position, after the sink has flushed. So it only ever names records that were delivered. `prism rewind` clears it, because a rewind asks to see those records again.
+
+**Overhead.** Each persisted key is the fingerprint string: about 40 bytes for an ID key (`event:id:` plus the 30-character ID), and about 100 bytes for a content-hash key. The default bound adds roughly **10 KiB** per stream to each checkpoint, whatever `--dedup-window` is. The bound is independent of the in-memory window and is capped by it:
+
+| `--dedup-persist` | Added per checkpoint (ID keys) | Covers |
+| --- | --- | --- |
+| `0` | nothing (persistence off) | — |
+| `256` (default) | ~10 KiB | one replayed page (200 records) with margin |
+| `2000` | ~80 KiB | ten pages |
+
+Under `--checkpoint-mode record` the state is saved after every record, so each save rewrites the window too. Lower `--dedup-persist` there if save latency matters more than replay protection.
+
+The tailer's own high-water mark (`last_id`) already suppresses replays of records with server IDs at or below it. The persisted window covers what the mark cannot: records without a stable ID (content-hash keys), and positions where the mark is reset or behind the window.
 
 ---
 

@@ -82,13 +82,24 @@ type KafkaConfig struct {
 	// Timeout bounds a single publish. Zero means 10 seconds, so a wedged
 	// broker fails the stream instead of hanging it.
 	Timeout time.Duration
+	// Format selects the message value encoding ("json", "avro", or
+	// "protobuf"). Empty defaults to KafkaFormatJSON.
+	Format KafkaFormat
+	// SchemaRegistry is required when Format is avro or protobuf.
+	SchemaRegistry *SchemaRegistryClient
+	// SchemaSubject overrides the Schema Registry subject name (default
+	// "<topic>-value").
+	SchemaSubject string
 }
 
-// Kafka publishes stream records to a Kafka topic as JSON messages.
+// Kafka publishes stream records to a Kafka topic as JSON, Avro, or Protobuf
+// messages.
 //
-// The message body is exactly the JSON document `prism --json` would print,
-// so a consumer can reuse expressions written against the stdout format. The
-// body is the same for every partition strategy; only the key changes.
+// By default (Format == "json"), the message body is exactly the JSON document
+// `prism --json` would print, so a consumer can reuse expressions written against
+// the stdout format. When Format is "avro" or "protobuf", records are
+// serialized in Confluent Schema Registry wire format. The body is the same for
+// every partition strategy; only the key changes.
 //
 // Kafka is a stream.Sink and a stream.BatchSink. Emit publishes one message
 // synchronously, which gives the tailer natural backpressure and means a
@@ -100,6 +111,10 @@ type Kafka struct {
 	decode         bool
 	disableHeaders bool
 	timeout        time.Duration
+	lifecycle      closeOnce
+	format         KafkaFormat
+	registry       *SchemaRegistryClient
+	subject        string
 }
 
 // Kafka never buffers, so it satisfies both sink interfaces.
@@ -120,6 +135,17 @@ func NewKafka(cfg KafkaConfig, producer KafkaProducer) (*Kafka, error) {
 	if err != nil {
 		return nil, err
 	}
+	format, err := ParseKafkaFormat(string(cfg.Format))
+	if err != nil {
+		return nil, err
+	}
+	if format != KafkaFormatJSON && cfg.SchemaRegistry == nil {
+		return nil, fmt.Errorf("kafka: format %q requires a SchemaRegistry client", format)
+	}
+	subject := strings.TrimSpace(cfg.SchemaSubject)
+	if subject == "" {
+		subject = cfg.Topic + "-value"
+	}
 	timeout := cfg.Timeout
 	if timeout <= 0 {
 		timeout = 10 * time.Second
@@ -131,6 +157,9 @@ func NewKafka(cfg KafkaConfig, producer KafkaProducer) (*Kafka, error) {
 		decode:         cfg.Decode,
 		disableHeaders: cfg.DisableHeaders,
 		timeout:        timeout,
+		format:         format,
+		registry:       cfg.SchemaRegistry,
+		subject:        subject,
 	}, nil
 }
 
@@ -142,13 +171,46 @@ func (k *Kafka) Emit(r stream.Record) error {
 // EmitBatch implements stream.BatchSink, publishing the whole batch in one
 // producer call so a batched tail costs one round trip per flush.
 func (k *Kafka) EmitBatch(records []stream.Record) error {
+	if err := k.lifecycle.checkOpen("kafka"); err != nil {
+		return err
+	}
 	if len(records) == 0 {
 		return nil
 	}
 
+	ctx, cancel := context.WithTimeout(context.Background(), k.timeout)
+	defer cancel()
+
+	var schemaID uint32
+	switch k.format {
+	case KafkaFormatAvro:
+		var err error
+		schemaID, err = k.registry.Register(ctx, k.subject, SchemaTypeAvro, PrismRecordAvroSchema)
+		if err != nil {
+			return fmt.Errorf("kafka: registering Avro schema: %w", err)
+		}
+	case KafkaFormatProtobuf:
+		var err error
+		schemaID, err = k.registry.Register(ctx, k.subject, SchemaTypeProtobuf, PrismRecordProtoSchema)
+		if err != nil {
+			return fmt.Errorf("kafka: registering Protobuf schema: %w", err)
+		}
+	}
+
 	msgs := make([]KafkaMessage, 0, len(records))
 	for _, r := range records {
-		body, err := EncodeRecord(r, k.decode)
+		var (
+			body []byte
+			err  error
+		)
+		switch k.format {
+		case KafkaFormatAvro:
+			body, err = EncodeConfluentAvro(schemaID, r, k.decode)
+		case KafkaFormatProtobuf:
+			body, err = EncodeConfluentProtobuf(schemaID, r, k.decode)
+		default:
+			body, err = EncodeRecord(r, k.decode)
+		}
 		if err != nil {
 			return fmt.Errorf("kafka: encoding record %s: %w", r.ID, err)
 		}
@@ -166,8 +228,6 @@ func (k *Kafka) EmitBatch(records []stream.Record) error {
 		msgs = append(msgs, msg)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), k.timeout)
-	defer cancel()
 	if err := k.producer.WriteMessages(ctx, msgs...); err != nil {
 		return fmt.Errorf("kafka: publishing %d records to %q: %w", len(msgs), k.topic, err)
 	}
@@ -181,6 +241,9 @@ func (k *Kafka) Flush() error { return nil }
 // Close releases the producer. It is called once when the stream ends,
 // including on cancellation, so no connection outlives the process.
 func (k *Kafka) Close() error {
+	if !k.lifecycle.markClosed() {
+		return nil
+	}
 	if err := k.producer.Close(); err != nil {
 		return fmt.Errorf("kafka: closing producer: %w", err)
 	}

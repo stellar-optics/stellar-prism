@@ -37,6 +37,7 @@ type ZeroMQSink struct {
 	publisher ZeroMQPublisher
 	topic     *template.Template
 	decode    bool
+	lifecycle closeOnce
 }
 
 func NewZeroMQSink(opts ZeroMQOptions) (*ZeroMQSink, error) {
@@ -62,6 +63,9 @@ func NewZeroMQSink(opts ZeroMQOptions) (*ZeroMQSink, error) {
 }
 
 func (s *ZeroMQSink) Emit(r stream.Record) error {
+	if err := s.lifecycle.checkOpen("zeromq"); err != nil {
+		return err
+	}
 	var topic bytes.Buffer
 	data := subjectTemplateData(r)
 	if err := s.topic.Execute(&topic, data); err != nil {
@@ -82,7 +86,12 @@ func (s *ZeroMQSink) Emit(r stream.Record) error {
 }
 
 func (s *ZeroMQSink) Flush() error { return nil }
-func (s *ZeroMQSink) Close() error { return s.publisher.Close() }
+func (s *ZeroMQSink) Close() error {
+	if !s.lifecycle.markClosed() {
+		return nil
+	}
+	return s.publisher.Close()
+}
 
 var _ stream.Sink = (*ZeroMQSink)(nil)
 

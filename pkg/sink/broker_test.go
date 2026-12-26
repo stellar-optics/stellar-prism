@@ -339,8 +339,19 @@ func TestKafkaCloseReleasesProducer(t *testing.T) {
 	if producer.closed != 1 {
 		t.Errorf("producer closed %d times, want 1", producer.closed)
 	}
+	// A second Close is a no-op: the producer is released exactly once.
+	if err := k.Close(); err != nil {
+		t.Errorf("second Close() error = %v, want nil", err)
+	}
+	if producer.closed != 1 {
+		t.Errorf("producer closed %d times after a second Close, want 1", producer.closed)
+	}
 
-	producer.closeErr = errors.New("close failed")
+	failing := &fakeKafkaProducer{closeErr: errors.New("close failed")}
+	k, err = sink.NewKafka(sink.KafkaConfig{Topic: "t"}, failing)
+	if err != nil {
+		t.Fatalf("NewKafka() error = %v", err)
+	}
 	if err := k.Close(); err == nil {
 		t.Error("Close() error = nil, want the producer's close failure")
 	}
@@ -489,8 +500,19 @@ func TestAMQPCloseIsIdempotentAtSink(t *testing.T) {
 	if publisher.closed != 1 {
 		t.Errorf("publisher closed %d times, want 1", publisher.closed)
 	}
+	// A second Close is a no-op: the publisher is released exactly once.
+	if err := a.Close(); err != nil {
+		t.Errorf("second Close() error = %v, want nil", err)
+	}
+	if publisher.closed != 1 {
+		t.Errorf("publisher closed %d times after a second Close, want 1", publisher.closed)
+	}
 
-	publisher.closeErr = errors.New("connection reset")
+	failing := &fakeAMQPPublisher{closeErr: errors.New("connection reset")}
+	a, err = sink.NewAMQP(sink.AMQPConfig{Queue: "q"}, failing)
+	if err != nil {
+		t.Fatalf("NewAMQP() error = %v", err)
+	}
 	if err := a.Close(); err == nil {
 		t.Error("Close() error = nil, want the publisher's close failure")
 	}

@@ -10,6 +10,8 @@ Accepted by every command.
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -21,12 +23,27 @@ Accepted by every command.
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -68,6 +85,8 @@ prism abi <contract-id> [flags]
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--function` | string | — | show only this function and decode any --arg values against it |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -79,12 +98,27 @@ prism abi <contract-id> [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--spec` | string | — | read the contract spec from a local .wasm or .json file instead of RPC |
 | `--spec-cache-dir` | string | `~/.cache/prism/specs` | directory to cache parsed contract specs on disk (empty disables disk cache) |
@@ -134,6 +168,8 @@ prism abi diff <old> <new> [flags]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -146,12 +182,27 @@ prism abi diff <old> <new> [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -186,6 +237,8 @@ prism abi encode <contract-id> <function> [flags]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -197,12 +250,27 @@ prism abi encode <contract-id> <function> [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--spec` | string | — | read the contract spec from a local .wasm or .json file instead of RPC |
 | `--spec-cache-dir` | string | `~/.cache/prism/specs` | directory to cache parsed contract specs on disk (empty disables disk cache) |
@@ -242,6 +310,8 @@ prism abi inspect <contract-id> [flags]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -254,12 +324,27 @@ prism abi inspect <contract-id> [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -334,9 +419,10 @@ prism aggregate [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--compact` | bool | — | print only the header line for each record, omitting decoded payloads |
@@ -353,6 +439,8 @@ prism aggregate [flags]
 | `--from` | uint32 | — | start from this ledger and continue forward (default: the latest ledger) |
 | `--gap-archive-url` | string | — | alias for --archive-url |
 | `--gap-strategy` | string | `fail` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--ha-backend` | string | — | leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set) |
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-holder` | string | — | holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid) |
@@ -375,6 +463,14 @@ prism aggregate [flags]
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
+| `--kafka-schema-registry-ca` | string | — | CA certificate PEM file for Schema Registry TLS |
+| `--kafka-schema-registry-cert` | string | — | client certificate PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-insecure` | bool | — | skip TLS certificate verification for Schema Registry |
+| `--kafka-schema-registry-key` | string | — | client private key PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-password` | string | — | Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD) |
+| `--kafka-schema-registry-token` | string | — | Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN) |
+| `--kafka-schema-registry-url` | string | — | Confluent-compatible Schema Registry URL (required for avro and protobuf) |
+| `--kafka-schema-registry-user` | string | — | Schema Registry HTTP Basic auth username |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
 | `--limit` | int | — | stop after this many records (0 means unlimited) |
@@ -420,13 +516,28 @@ prism aggregate [flags]
 | `--rotate-keep` | int | — | keep at most this many rotated files (0 keeps all) |
 | `--rotate-size` | int64 | — | rotate the output file before a write would exceed this many bytes (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | duration | — | start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -449,6 +560,18 @@ prism aggregate [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -457,29 +580,57 @@ prism aggregate [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kafka-format` | string | `json` | Kafka message value encoding: "json", "avro", or "protobuf" |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
+| `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-provider` | string | — | encrypt the state file with a key management service: "aws" or "gcp" |
-| `--state-kms-region` | string | — | region of the AWS key (default us-east-1, else $AWS_REGION) |
+| `--state-kms-region` | string | — | region of the AWS key (default from AWS SDK config or us-east-1) |
 | `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token used to reach the GCP key service |
 | `--state-passphrase-env` | string | — | encrypt the state file with a passphrase read from this environment variable |
 | `--state-passphrase-file` | string | — | encrypt the state file with a passphrase read from this file |
 | `--state-pg` | string | — | alias for --pg-dsn: PostgreSQL DSN for a durable cursor (also --state-pg-file) |
 | `--state-pg-file` | string | — | read the value of --state-pg from this file (keeps the secret off the command line) |
+| `--state-redis-ca` | string | — | path to PEM CA bundle for verifying Redis TLS certificates |
+| `--state-redis-cert` | string | — | path to PEM client certificate for Redis mTLS |
+| `--state-redis-cert-key` | string | — | alias for --state-redis-key-file |
+| `--state-redis-cluster` | bool | — | enable Redis Cluster MOVED/ASK redirect handling |
 | `--state-redis-key` | string | — | Redis key for durable cursor metadata (default prism:cursor:<stream_name>) |
+| `--state-redis-key-file` | string | — | path to PEM client private key for Redis mTLS (also --state-redis-cert-key) |
+| `--state-redis-sentinel` | stringSlice | — | Redis Sentinel address(es) (host:port) for master discovery |
+| `--state-redis-sentinel-master` | string | — | Redis Sentinel master name |
 | `--state-redis-url` | string | — | Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
 | `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
@@ -487,15 +638,18 @@ prism aggregate [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -509,7 +663,10 @@ prism aggregate [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -562,6 +719,8 @@ prism audit [file|--] [flags]
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--file` | string | — | path to NDJSON file to audit (defaults to stdin) |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -573,12 +732,27 @@ prism audit [file|--] [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -629,6 +803,8 @@ prism audit-verify [file|--] [flags]
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--file` | string | — | path to the audit trail to verify (defaults to stdin) |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -642,12 +818,27 @@ prism audit-verify [file|--] [flags]
 | `--print-public-key` | bool | — | print the PEM public key the trail is signed with |
 | `--public-key` | string | — | path to a PEM public key the trail must be signed with |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -704,15 +895,18 @@ prism benchmark [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--cpu-profile` | string | — | write a pprof CPU profile covering the measured run to this file |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--duration` | duration | `30s` | run the benchmark for this long |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -736,12 +930,27 @@ prism benchmark [flags]
 | `--pubsub-ordering` | string | `contract` | Pub/Sub message ordering key mode: contract or none |
 | `--rate` | int | — | records per second to generate (0 runs at maximum speed) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
 | `--sink-amqp-queue` | string | `stellar.events` | durable AMQP queue to declare and bind to the exchange |
@@ -763,6 +972,18 @@ prism benchmark [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -771,14 +992,33 @@ prism benchmark [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
@@ -786,15 +1026,18 @@ prism benchmark [flags]
 | `--source` | string | `synthetic` | load source: "synthetic" or "replay:DIR" to replay captured fixture records |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -802,7 +1045,10 @@ prism benchmark [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -844,6 +1090,8 @@ prism completion [bash|zsh|fish|powershell]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -855,12 +1103,27 @@ prism completion [bash|zsh|fish|powershell]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -885,6 +1148,194 @@ prism completion [bash|zsh|fish|powershell]
   # PowerShell
   prism completion powershell | Out-String | Invoke-Expression
 ```
+
+### prism config
+
+Show or validate the resolved prism configuration
+
+```text
+prism config [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+
+#### prism config show
+
+Print the configuration a command would run with, as YAML.
+
+Every value is annotated with where it came from: flag, env:PRISM_X,
+file:/path or default, following the usual precedence (CLI flag >
+PRISM_* environment > config file > default). Secret values are
+redacted. Flags after -- are parsed as the target command's own flags,
+so their effect on precedence can be inspected without streaming:
+
+  prism config show events -- --page-size 500
+
+```text
+prism config show [command] [-- <flags>] [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+
+#### prism config validate
+
+Load and validate a config file without contacting any network service.
+
+With no argument the file given by --config is validated, or the
+discovered files (<user config dir>/prism/config.yaml merged with
+./.prism.yaml) when --config is not set. Unknown keys are reported
+with their line number; values are checked through the same flag
+parsing a real command would use. Exits non-zero on any problem.
+
+```text
+prism config validate [file] [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
 
 ### prism contracts
 
@@ -929,9 +1380,10 @@ prism contracts [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--compact` | bool | — | print only the header line for each record, omitting decoded payloads |
@@ -947,6 +1399,8 @@ prism contracts [flags]
 | `--from` | uint32 | — | start from this ledger and continue forward (default: the latest ledger) |
 | `--gap-archive-url` | string | — | alias for --archive-url |
 | `--gap-strategy` | string | `fail` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--ha-backend` | string | — | leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set) |
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-holder` | string | — | holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid) |
@@ -969,6 +1423,14 @@ prism contracts [flags]
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
+| `--kafka-schema-registry-ca` | string | — | CA certificate PEM file for Schema Registry TLS |
+| `--kafka-schema-registry-cert` | string | — | client certificate PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-insecure` | bool | — | skip TLS certificate verification for Schema Registry |
+| `--kafka-schema-registry-key` | string | — | client private key PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-password` | string | — | Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD) |
+| `--kafka-schema-registry-token` | string | — | Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN) |
+| `--kafka-schema-registry-url` | string | — | Confluent-compatible Schema Registry URL (required for avro and protobuf) |
+| `--kafka-schema-registry-user` | string | — | Schema Registry HTTP Basic auth username |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
 | `--limit` | int | — | stop after this many records (0 means unlimited) |
@@ -1014,13 +1476,28 @@ prism contracts [flags]
 | `--rotate-keep` | int | — | keep at most this many rotated files (0 keeps all) |
 | `--rotate-size` | int64 | — | rotate the output file before a write would exceed this many bytes (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | duration | — | start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -1043,6 +1520,18 @@ prism contracts [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -1051,29 +1540,57 @@ prism contracts [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kafka-format` | string | `json` | Kafka message value encoding: "json", "avro", or "protobuf" |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
+| `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-provider` | string | — | encrypt the state file with a key management service: "aws" or "gcp" |
-| `--state-kms-region` | string | — | region of the AWS key (default us-east-1, else $AWS_REGION) |
+| `--state-kms-region` | string | — | region of the AWS key (default from AWS SDK config or us-east-1) |
 | `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token used to reach the GCP key service |
 | `--state-passphrase-env` | string | — | encrypt the state file with a passphrase read from this environment variable |
 | `--state-passphrase-file` | string | — | encrypt the state file with a passphrase read from this file |
 | `--state-pg` | string | — | alias for --pg-dsn: PostgreSQL DSN for a durable cursor (also --state-pg-file) |
 | `--state-pg-file` | string | — | read the value of --state-pg from this file (keeps the secret off the command line) |
+| `--state-redis-ca` | string | — | path to PEM CA bundle for verifying Redis TLS certificates |
+| `--state-redis-cert` | string | — | path to PEM client certificate for Redis mTLS |
+| `--state-redis-cert-key` | string | — | alias for --state-redis-key-file |
+| `--state-redis-cluster` | bool | — | enable Redis Cluster MOVED/ASK redirect handling |
 | `--state-redis-key` | string | — | Redis key for durable cursor metadata (default prism:cursor:<stream_name>) |
+| `--state-redis-key-file` | string | — | path to PEM client private key for Redis mTLS (also --state-redis-cert-key) |
+| `--state-redis-sentinel` | stringSlice | — | Redis Sentinel address(es) (host:port) for master discovery |
+| `--state-redis-sentinel-master` | string | — | Redis Sentinel master name |
 | `--state-redis-url` | string | — | Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
 | `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
@@ -1081,15 +1598,18 @@ prism contracts [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -1107,7 +1627,10 @@ prism contracts [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -1187,9 +1710,10 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--compact` | bool | — | print only the header line for each record, omitting decoded payloads |
@@ -1207,6 +1731,8 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--from` | uint32 | — | start from this ledger and continue forward (default: the latest ledger) |
 | `--gap-archive-url` | string | — | alias for --archive-url |
 | `--gap-strategy` | string | `fail` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--ha-backend` | string | — | leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set) |
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-holder` | string | — | holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid) |
@@ -1229,6 +1755,14 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
+| `--kafka-schema-registry-ca` | string | — | CA certificate PEM file for Schema Registry TLS |
+| `--kafka-schema-registry-cert` | string | — | client certificate PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-insecure` | bool | — | skip TLS certificate verification for Schema Registry |
+| `--kafka-schema-registry-key` | string | — | client private key PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-password` | string | — | Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD) |
+| `--kafka-schema-registry-token` | string | — | Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN) |
+| `--kafka-schema-registry-url` | string | — | Confluent-compatible Schema Registry URL (required for avro and protobuf) |
+| `--kafka-schema-registry-user` | string | — | Schema Registry HTTP Basic auth username |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
 | `--limit` | int | — | stop after this many records (0 means unlimited) |
@@ -1274,13 +1808,28 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--rotate-keep` | int | — | keep at most this many rotated files (0 keeps all) |
 | `--rotate-size` | int64 | — | rotate the output file before a write would exceed this many bytes (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | duration | — | start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -1303,6 +1852,18 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -1311,29 +1872,57 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kafka-format` | string | `json` | Kafka message value encoding: "json", "avro", or "protobuf" |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
+| `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-provider` | string | — | encrypt the state file with a key management service: "aws" or "gcp" |
-| `--state-kms-region` | string | — | region of the AWS key (default us-east-1, else $AWS_REGION) |
+| `--state-kms-region` | string | — | region of the AWS key (default from AWS SDK config or us-east-1) |
 | `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token used to reach the GCP key service |
 | `--state-passphrase-env` | string | — | encrypt the state file with a passphrase read from this environment variable |
 | `--state-passphrase-file` | string | — | encrypt the state file with a passphrase read from this file |
 | `--state-pg` | string | — | alias for --pg-dsn: PostgreSQL DSN for a durable cursor (also --state-pg-file) |
 | `--state-pg-file` | string | — | read the value of --state-pg from this file (keeps the secret off the command line) |
+| `--state-redis-ca` | string | — | path to PEM CA bundle for verifying Redis TLS certificates |
+| `--state-redis-cert` | string | — | path to PEM client certificate for Redis mTLS |
+| `--state-redis-cert-key` | string | — | alias for --state-redis-key-file |
+| `--state-redis-cluster` | bool | — | enable Redis Cluster MOVED/ASK redirect handling |
 | `--state-redis-key` | string | — | Redis key for durable cursor metadata (default prism:cursor:<stream_name>) |
+| `--state-redis-key-file` | string | — | path to PEM client private key for Redis mTLS (also --state-redis-cert-key) |
+| `--state-redis-sentinel` | stringSlice | — | Redis Sentinel address(es) (host:port) for master discovery |
+| `--state-redis-sentinel-master` | string | — | Redis Sentinel master name |
 | `--state-redis-url` | string | — | Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
 | `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
@@ -1341,15 +1930,18 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -1361,7 +1953,10 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -1431,9 +2026,10 @@ prism dlq replay <file|dir> [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
@@ -1441,6 +2037,8 @@ prism dlq replay <file|dir> [flags]
 | `--dlq-dir` | string | — | path to the DLQ directory (one file per record) |
 | `--dlq-file` | string | — | path to the DLQ NDJSON file |
 | `--dry-run` | bool | — | print what would be sent without emitting |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -1465,12 +2063,27 @@ prism dlq replay <file|dir> [flags]
 | `--raw` | bool | — | leave XDR base64-encoded instead of decoding it |
 | `--record-id` | string | — | only entries with this record ID |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | string | — | only entries from this ledger sequence onwards |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -1493,6 +2106,18 @@ prism dlq replay <file|dir> [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -1501,14 +2126,33 @@ prism dlq replay <file|dir> [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
@@ -1516,15 +2160,18 @@ prism dlq replay <file|dir> [flags]
 | `--sse` | string | — | alias for --serve-sse |
 | `--stage` | string | — | only entries with this stage ("validation", "delivery", "flush") |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -1532,7 +2179,10 @@ prism dlq replay <file|dir> [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -1560,6 +2210,8 @@ prism doctor [flags]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -1575,12 +2227,27 @@ prism doctor [flags]
 | `--pg-dsn-file` | string | — | read the value of --pg-dsn from this file (keeps the secret off the command line) |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint to test connectivity |
 | `--sse` | string | — | alias for --serve-sse |
@@ -1688,9 +2355,10 @@ prism events [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--compact` | bool | — | print only the header line for each record, omitting decoded payloads |
@@ -1699,6 +2367,7 @@ prism events [flags]
 | `--contracts-file` | string | — | alias for --watchlist |
 | `--csv-fields` | string | — | comma-separated CSV/TSV columns: timestamp,ledger,tx_hash,contract_id,topics,value |
 | `--decode-spec` | bool | — | resolve each contract's ABI through RPC and render events with their declared field names (falls back to the wire shape when no spec is published) |
+| `--dedup-persist` | int | `256` | save this many of the most recent --dedup-window fingerprints with each --state-file checkpoint, so a restart or failover does not re-emit them (0 disables) |
 | `--dedup-window` | int | `10000` | drop re-polled duplicate events, remembering this many recent fingerprints (default 10000; 0 disables) |
 | `--dlq-dir` | string | — | write each malformed or undeliverable record to its own <timestamp>_<id>.json file in this directory, retrying transient failures with exponential backoff |
 | `--dlq-file` | string | — | append malformed or undeliverable records to this file as NDJSON instead of stopping the stream |
@@ -1714,6 +2383,8 @@ prism events [flags]
 | `--from` | uint32 | — | start from this ledger and continue forward (default: the latest ledger) |
 | `--gap-archive-url` | string | — | alias for --archive-url |
 | `--gap-strategy` | string | `fail` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--ha-backend` | string | — | leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set) |
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-holder` | string | — | holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid) |
@@ -1737,6 +2408,14 @@ prism events [flags]
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
+| `--kafka-schema-registry-ca` | string | — | CA certificate PEM file for Schema Registry TLS |
+| `--kafka-schema-registry-cert` | string | — | client certificate PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-insecure` | bool | — | skip TLS certificate verification for Schema Registry |
+| `--kafka-schema-registry-key` | string | — | client private key PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-password` | string | — | Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD) |
+| `--kafka-schema-registry-token` | string | — | Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN) |
+| `--kafka-schema-registry-url` | string | — | Confluent-compatible Schema Registry URL (required for avro and protobuf) |
+| `--kafka-schema-registry-user` | string | — | Schema Registry HTTP Basic auth username |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
 | `--limit` | int | — | stop after this many records (0 means unlimited) |
@@ -1782,6 +2461,8 @@ prism events [flags]
 | `--rotate-keep` | int | — | keep at most this many rotated files (0 keeps all) |
 | `--rotate-size` | int64 | — | rotate the output file before a write would exceed this many bytes (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
@@ -1789,7 +2470,20 @@ prism events [flags]
 | `--sample-rate` | float64 | — | fraction of matching events to emit deterministically (0.0 to 1.0; 0 disables) |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | duration | — | start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -1812,6 +2506,18 @@ prism events [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -1820,14 +2526,34 @@ prism events [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kafka-format` | string | `json` | Kafka message value encoding: "json", "avro", or "protobuf" |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
@@ -1835,15 +2561,23 @@ prism events [flags]
 | `--spec` | string | — | decode matching events with a local contract spec (.wasm or .json) instead of an RPC lookup |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
+| `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-provider` | string | — | encrypt the state file with a key management service: "aws" or "gcp" |
-| `--state-kms-region` | string | — | region of the AWS key (default us-east-1, else $AWS_REGION) |
+| `--state-kms-region` | string | — | region of the AWS key (default from AWS SDK config or us-east-1) |
 | `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token used to reach the GCP key service |
 | `--state-passphrase-env` | string | — | encrypt the state file with a passphrase read from this environment variable |
 | `--state-passphrase-file` | string | — | encrypt the state file with a passphrase read from this file |
 | `--state-pg` | string | — | alias for --pg-dsn: PostgreSQL DSN for a durable cursor (also --state-pg-file) |
 | `--state-pg-file` | string | — | read the value of --state-pg from this file (keeps the secret off the command line) |
+| `--state-redis-ca` | string | — | path to PEM CA bundle for verifying Redis TLS certificates |
+| `--state-redis-cert` | string | — | path to PEM client certificate for Redis mTLS |
+| `--state-redis-cert-key` | string | — | alias for --state-redis-key-file |
+| `--state-redis-cluster` | bool | — | enable Redis Cluster MOVED/ASK redirect handling |
 | `--state-redis-key` | string | — | Redis key for durable cursor metadata (default prism:cursor:<stream_name>) |
+| `--state-redis-key-file` | string | — | path to PEM client private key for Redis mTLS (also --state-redis-cert-key) |
+| `--state-redis-sentinel` | stringSlice | — | Redis Sentinel address(es) (host:port) for master discovery |
+| `--state-redis-sentinel-master` | string | — | Redis Sentinel master name |
 | `--state-redis-url` | string | — | Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
 | `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
@@ -1851,15 +2585,18 @@ prism events [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -1876,7 +2613,10 @@ prism events [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -1972,9 +2712,10 @@ prism fee-stats [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--compact` | bool | — | print only the header line for each record, omitting decoded payloads |
@@ -1990,6 +2731,8 @@ prism fee-stats [flags]
 | `--from` | uint32 | — | start from this ledger and continue forward (default: the latest ledger) |
 | `--gap-archive-url` | string | — | alias for --archive-url |
 | `--gap-strategy` | string | `fail` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--ha-backend` | string | — | leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set) |
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-holder` | string | — | holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid) |
@@ -2012,6 +2755,14 @@ prism fee-stats [flags]
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
+| `--kafka-schema-registry-ca` | string | — | CA certificate PEM file for Schema Registry TLS |
+| `--kafka-schema-registry-cert` | string | — | client certificate PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-insecure` | bool | — | skip TLS certificate verification for Schema Registry |
+| `--kafka-schema-registry-key` | string | — | client private key PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-password` | string | — | Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD) |
+| `--kafka-schema-registry-token` | string | — | Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN) |
+| `--kafka-schema-registry-url` | string | — | Confluent-compatible Schema Registry URL (required for avro and protobuf) |
+| `--kafka-schema-registry-user` | string | — | Schema Registry HTTP Basic auth username |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
 | `--limit` | int | — | stop after this many records (0 means unlimited) |
@@ -2056,13 +2807,28 @@ prism fee-stats [flags]
 | `--rotate-keep` | int | — | keep at most this many rotated files (0 keeps all) |
 | `--rotate-size` | int64 | — | rotate the output file before a write would exceed this many bytes (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | duration | — | start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -2085,6 +2851,18 @@ prism fee-stats [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -2093,29 +2871,57 @@ prism fee-stats [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kafka-format` | string | `json` | Kafka message value encoding: "json", "avro", or "protobuf" |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
+| `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-provider` | string | — | encrypt the state file with a key management service: "aws" or "gcp" |
-| `--state-kms-region` | string | — | region of the AWS key (default us-east-1, else $AWS_REGION) |
+| `--state-kms-region` | string | — | region of the AWS key (default from AWS SDK config or us-east-1) |
 | `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token used to reach the GCP key service |
 | `--state-passphrase-env` | string | — | encrypt the state file with a passphrase read from this environment variable |
 | `--state-passphrase-file` | string | — | encrypt the state file with a passphrase read from this file |
 | `--state-pg` | string | — | alias for --pg-dsn: PostgreSQL DSN for a durable cursor (also --state-pg-file) |
 | `--state-pg-file` | string | — | read the value of --state-pg from this file (keeps the secret off the command line) |
+| `--state-redis-ca` | string | — | path to PEM CA bundle for verifying Redis TLS certificates |
+| `--state-redis-cert` | string | — | path to PEM client certificate for Redis mTLS |
+| `--state-redis-cert-key` | string | — | alias for --state-redis-key-file |
+| `--state-redis-cluster` | bool | — | enable Redis Cluster MOVED/ASK redirect handling |
 | `--state-redis-key` | string | — | Redis key for durable cursor metadata (default prism:cursor:<stream_name>) |
+| `--state-redis-key-file` | string | — | path to PEM client private key for Redis mTLS (also --state-redis-cert-key) |
+| `--state-redis-sentinel` | stringSlice | — | Redis Sentinel address(es) (host:port) for master discovery |
+| `--state-redis-sentinel-master` | string | — | Redis Sentinel master name |
 | `--state-redis-url` | string | — | Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
 | `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
@@ -2123,15 +2929,18 @@ prism fee-stats [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -2143,7 +2952,10 @@ prism fee-stats [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -2178,6 +2990,8 @@ prism gendocs [man|markdown]
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dir` | string | `docs` | directory to write generated documentation into |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -2189,12 +3003,27 @@ prism gendocs [man|markdown]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -2239,6 +3068,8 @@ prism generate-types --contract CDLZF... --out ./events_gen.go [flags]
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--contract` | string | — | contract ID to generate types for (required) |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -2251,12 +3082,27 @@ prism generate-types --contract CDLZF... --out ./events_gen.go [flags]
 | `--out` | string | — | output file path (required) |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -2294,6 +3140,8 @@ prism health [flags]
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--fail-after` | int | — | with --follow, exit after this many consecutive unhealthy checks (0 keeps watching) |
 | `--follow` | bool | — | keep checking on an interval instead of exiting after one probe |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--health-timeout` | duration | `5s` | timeout for a single getHealth request |
 | `--highlight` | string | — | alias for --highlight-regex |
@@ -2309,12 +3157,27 @@ prism health [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -2391,9 +3254,10 @@ prism ledgers [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--compact` | bool | — | print only the header line for each record, omitting decoded payloads |
@@ -2411,6 +3275,8 @@ prism ledgers [flags]
 | `--from` | uint32 | — | start from this ledger and continue forward (default: the latest ledger) |
 | `--gap-archive-url` | string | — | alias for --archive-url |
 | `--gap-strategy` | string | `fail` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--ha-backend` | string | — | leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set) |
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-holder` | string | — | holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid) |
@@ -2433,6 +3299,14 @@ prism ledgers [flags]
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
+| `--kafka-schema-registry-ca` | string | — | CA certificate PEM file for Schema Registry TLS |
+| `--kafka-schema-registry-cert` | string | — | client certificate PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-insecure` | bool | — | skip TLS certificate verification for Schema Registry |
+| `--kafka-schema-registry-key` | string | — | client private key PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-password` | string | — | Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD) |
+| `--kafka-schema-registry-token` | string | — | Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN) |
+| `--kafka-schema-registry-url` | string | — | Confluent-compatible Schema Registry URL (required for avro and protobuf) |
+| `--kafka-schema-registry-user` | string | — | Schema Registry HTTP Basic auth username |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
 | `--limit` | int | — | stop after this many records (0 means unlimited) |
@@ -2477,13 +3351,28 @@ prism ledgers [flags]
 | `--rotate-keep` | int | — | keep at most this many rotated files (0 keeps all) |
 | `--rotate-size` | int64 | — | rotate the output file before a write would exceed this many bytes (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | duration | — | start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -2506,6 +3395,18 @@ prism ledgers [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -2514,29 +3415,57 @@ prism ledgers [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kafka-format` | string | `json` | Kafka message value encoding: "json", "avro", or "protobuf" |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
+| `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-provider` | string | — | encrypt the state file with a key management service: "aws" or "gcp" |
-| `--state-kms-region` | string | — | region of the AWS key (default us-east-1, else $AWS_REGION) |
+| `--state-kms-region` | string | — | region of the AWS key (default from AWS SDK config or us-east-1) |
 | `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token used to reach the GCP key service |
 | `--state-passphrase-env` | string | — | encrypt the state file with a passphrase read from this environment variable |
 | `--state-passphrase-file` | string | — | encrypt the state file with a passphrase read from this file |
 | `--state-pg` | string | — | alias for --pg-dsn: PostgreSQL DSN for a durable cursor (also --state-pg-file) |
 | `--state-pg-file` | string | — | read the value of --state-pg from this file (keeps the secret off the command line) |
+| `--state-redis-ca` | string | — | path to PEM CA bundle for verifying Redis TLS certificates |
+| `--state-redis-cert` | string | — | path to PEM client certificate for Redis mTLS |
+| `--state-redis-cert-key` | string | — | alias for --state-redis-key-file |
+| `--state-redis-cluster` | bool | — | enable Redis Cluster MOVED/ASK redirect handling |
 | `--state-redis-key` | string | — | Redis key for durable cursor metadata (default prism:cursor:<stream_name>) |
+| `--state-redis-key-file` | string | — | path to PEM client private key for Redis mTLS (also --state-redis-cert-key) |
+| `--state-redis-sentinel` | stringSlice | — | Redis Sentinel address(es) (host:port) for master discovery |
+| `--state-redis-sentinel-master` | string | — | Redis Sentinel master name |
 | `--state-redis-url` | string | — | Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
 | `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
@@ -2544,15 +3473,18 @@ prism ledgers [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -2564,7 +3496,10 @@ prism ledgers [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -2629,9 +3564,10 @@ prism operations [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--compact` | bool | — | print only the header line for each record, omitting decoded payloads |
@@ -2647,6 +3583,8 @@ prism operations [flags]
 | `--from` | uint32 | — | start from this ledger and continue forward (default: the latest ledger) |
 | `--gap-archive-url` | string | — | alias for --archive-url |
 | `--gap-strategy` | string | `fail` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--ha-backend` | string | — | leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set) |
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-holder` | string | — | holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid) |
@@ -2670,6 +3608,14 @@ prism operations [flags]
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
+| `--kafka-schema-registry-ca` | string | — | CA certificate PEM file for Schema Registry TLS |
+| `--kafka-schema-registry-cert` | string | — | client certificate PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-insecure` | bool | — | skip TLS certificate verification for Schema Registry |
+| `--kafka-schema-registry-key` | string | — | client private key PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-password` | string | — | Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD) |
+| `--kafka-schema-registry-token` | string | — | Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN) |
+| `--kafka-schema-registry-url` | string | — | Confluent-compatible Schema Registry URL (required for avro and protobuf) |
+| `--kafka-schema-registry-user` | string | — | Schema Registry HTTP Basic auth username |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
 | `--limit` | int | — | stop after this many records (0 means unlimited) |
@@ -2714,13 +3660,28 @@ prism operations [flags]
 | `--rotate-keep` | int | — | keep at most this many rotated files (0 keeps all) |
 | `--rotate-size` | int64 | — | rotate the output file before a write would exceed this many bytes (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | duration | — | start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -2743,6 +3704,18 @@ prism operations [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -2751,14 +3724,34 @@ prism operations [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kafka-format` | string | `json` | Kafka message value encoding: "json", "avro", or "protobuf" |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
@@ -2767,15 +3760,23 @@ prism operations [flags]
 | `--source-account` | stringSlice | — | operation source account to include; repeatable |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
+| `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-provider` | string | — | encrypt the state file with a key management service: "aws" or "gcp" |
-| `--state-kms-region` | string | — | region of the AWS key (default us-east-1, else $AWS_REGION) |
+| `--state-kms-region` | string | — | region of the AWS key (default from AWS SDK config or us-east-1) |
 | `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token used to reach the GCP key service |
 | `--state-passphrase-env` | string | — | encrypt the state file with a passphrase read from this environment variable |
 | `--state-passphrase-file` | string | — | encrypt the state file with a passphrase read from this file |
 | `--state-pg` | string | — | alias for --pg-dsn: PostgreSQL DSN for a durable cursor (also --state-pg-file) |
 | `--state-pg-file` | string | — | read the value of --state-pg from this file (keeps the secret off the command line) |
+| `--state-redis-ca` | string | — | path to PEM CA bundle for verifying Redis TLS certificates |
+| `--state-redis-cert` | string | — | path to PEM client certificate for Redis mTLS |
+| `--state-redis-cert-key` | string | — | alias for --state-redis-key-file |
+| `--state-redis-cluster` | bool | — | enable Redis Cluster MOVED/ASK redirect handling |
 | `--state-redis-key` | string | — | Redis key for durable cursor metadata (default prism:cursor:<stream_name>) |
+| `--state-redis-key-file` | string | — | path to PEM client private key for Redis mTLS (also --state-redis-cert-key) |
+| `--state-redis-sentinel` | stringSlice | — | Redis Sentinel address(es) (host:port) for master discovery |
+| `--state-redis-sentinel-master` | string | — | Redis Sentinel master name |
 | `--state-redis-url` | string | — | Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
 | `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
@@ -2783,15 +3784,18 @@ prism operations [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -2804,7 +3808,10 @@ prism operations [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -2854,15 +3861,18 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--concurrency` | int | `4` | concurrent download workers |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--end-ledger` | uint32 | — | end ledger sequence (inclusive) |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -2886,12 +3896,27 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--pubsub-ordering` | string | `contract` | Pub/Sub message ordering key mode: contract or none |
 | `--raw` | bool | — | leave XDR base64-encoded instead of decoding it |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
 | `--sink-amqp-queue` | string | `stellar.events` | durable AMQP queue to declare and bind to the exchange |
@@ -2913,6 +3938,18 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -2921,14 +3958,33 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
@@ -2936,15 +3992,18 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--sse` | string | — | alias for --serve-sse |
 | `--start-ledger` | uint32 | — | start ledger sequence (inclusive) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -2952,7 +4011,10 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -2990,6 +4052,8 @@ prism rewind [flags]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -3001,12 +4065,27 @@ prism rewind [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | state file to rewind |
@@ -3067,9 +4146,10 @@ prism serve [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--compact` | bool | — | print only the header line for each record, omitting decoded payloads |
@@ -3078,6 +4158,7 @@ prism serve [flags]
 | `--contracts-file` | string | — | alias for --watchlist |
 | `--csv-fields` | string | — | comma-separated CSV/TSV columns: timestamp,ledger,tx_hash,contract_id,topics,value |
 | `--decode-spec` | bool | — | resolve each contract's ABI through RPC and render events with their declared field names (falls back to the wire shape when no spec is published) |
+| `--dedup-persist` | int | `256` | save this many of the most recent --dedup-window fingerprints with each --state-file checkpoint, so a restart or failover does not re-emit them (0 disables) |
 | `--dedup-window` | int | `10000` | drop re-polled duplicate events, remembering this many recent fingerprints (default 10000; 0 disables) |
 | `--dlq-dir` | string | — | write each malformed or undeliverable record to its own <timestamp>_<id>.json file in this directory, retrying transient failures with exponential backoff |
 | `--dlq-file` | string | — | append malformed or undeliverable records to this file as NDJSON instead of stopping the stream |
@@ -3093,6 +4174,8 @@ prism serve [flags]
 | `--from` | uint32 | — | start from this ledger and continue forward (default: the latest ledger) |
 | `--gap-archive-url` | string | — | alias for --archive-url |
 | `--gap-strategy` | string | `fail` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--ha-backend` | string | — | leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set) |
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-holder` | string | — | holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid) |
@@ -3116,6 +4199,14 @@ prism serve [flags]
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
+| `--kafka-schema-registry-ca` | string | — | CA certificate PEM file for Schema Registry TLS |
+| `--kafka-schema-registry-cert` | string | — | client certificate PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-insecure` | bool | — | skip TLS certificate verification for Schema Registry |
+| `--kafka-schema-registry-key` | string | — | client private key PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-password` | string | — | Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD) |
+| `--kafka-schema-registry-token` | string | — | Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN) |
+| `--kafka-schema-registry-url` | string | — | Confluent-compatible Schema Registry URL (required for avro and protobuf) |
+| `--kafka-schema-registry-user` | string | — | Schema Registry HTTP Basic auth username |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
 | `--limit` | int | — | stop after this many records (0 means unlimited) |
@@ -3162,6 +4253,8 @@ prism serve [flags]
 | `--rotate-keep` | int | — | keep at most this many rotated files (0 keeps all) |
 | `--rotate-size` | int64 | — | rotate the output file before a write would exceed this many bytes (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
@@ -3169,7 +4262,20 @@ prism serve [flags]
 | `--sample-rate` | float64 | — | fraction of matching events to emit deterministically (0.0 to 1.0; 0 disables) |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | duration | — | start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -3192,6 +4298,18 @@ prism serve [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -3200,14 +4318,34 @@ prism serve [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kafka-format` | string | `json` | Kafka message value encoding: "json", "avro", or "protobuf" |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
@@ -3215,15 +4353,23 @@ prism serve [flags]
 | `--spec` | string | — | decode matching events with a local contract spec (.wasm or .json) instead of an RPC lookup |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
+| `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-provider` | string | — | encrypt the state file with a key management service: "aws" or "gcp" |
-| `--state-kms-region` | string | — | region of the AWS key (default us-east-1, else $AWS_REGION) |
+| `--state-kms-region` | string | — | region of the AWS key (default from AWS SDK config or us-east-1) |
 | `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token used to reach the GCP key service |
 | `--state-passphrase-env` | string | — | encrypt the state file with a passphrase read from this environment variable |
 | `--state-passphrase-file` | string | — | encrypt the state file with a passphrase read from this file |
 | `--state-pg` | string | — | alias for --pg-dsn: PostgreSQL DSN for a durable cursor (also --state-pg-file) |
 | `--state-pg-file` | string | — | read the value of --state-pg from this file (keeps the secret off the command line) |
+| `--state-redis-ca` | string | — | path to PEM CA bundle for verifying Redis TLS certificates |
+| `--state-redis-cert` | string | — | path to PEM client certificate for Redis mTLS |
+| `--state-redis-cert-key` | string | — | alias for --state-redis-key-file |
+| `--state-redis-cluster` | bool | — | enable Redis Cluster MOVED/ASK redirect handling |
 | `--state-redis-key` | string | — | Redis key for durable cursor metadata (default prism:cursor:<stream_name>) |
+| `--state-redis-key-file` | string | — | path to PEM client private key for Redis mTLS (also --state-redis-cert-key) |
+| `--state-redis-sentinel` | stringSlice | — | Redis Sentinel address(es) (host:port) for master discovery |
+| `--state-redis-sentinel-master` | string | — | Redis Sentinel master name |
 | `--state-redis-url` | string | — | Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
 | `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
@@ -3231,15 +4377,18 @@ prism serve [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -3256,7 +4405,10 @@ prism serve [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -3318,9 +4470,10 @@ prism simulate [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--compact` | bool | — | print only the header line for each record, omitting decoded payloads |
@@ -3337,6 +4490,8 @@ prism simulate [flags]
 | `--from` | uint32 | — | start from this ledger and continue forward (default: the latest ledger) |
 | `--gap-archive-url` | string | — | alias for --archive-url |
 | `--gap-strategy` | string | `fail` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--ha-backend` | string | — | leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set) |
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-holder` | string | — | holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid) |
@@ -3359,6 +4514,14 @@ prism simulate [flags]
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
+| `--kafka-schema-registry-ca` | string | — | CA certificate PEM file for Schema Registry TLS |
+| `--kafka-schema-registry-cert` | string | — | client certificate PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-insecure` | bool | — | skip TLS certificate verification for Schema Registry |
+| `--kafka-schema-registry-key` | string | — | client private key PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-password` | string | — | Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD) |
+| `--kafka-schema-registry-token` | string | — | Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN) |
+| `--kafka-schema-registry-url` | string | — | Confluent-compatible Schema Registry URL (required for avro and protobuf) |
+| `--kafka-schema-registry-user` | string | — | Schema Registry HTTP Basic auth username |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
 | `--limit` | int | — | stop after this many records (0 means unlimited) |
@@ -3403,13 +4566,28 @@ prism simulate [flags]
 | `--rotate-keep` | int | — | keep at most this many rotated files (0 keeps all) |
 | `--rotate-size` | int64 | — | rotate the output file before a write would exceed this many bytes (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | duration | — | start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -3432,6 +4610,18 @@ prism simulate [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -3440,29 +4630,57 @@ prism simulate [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kafka-format` | string | `json` | Kafka message value encoding: "json", "avro", or "protobuf" |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
+| `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-provider` | string | — | encrypt the state file with a key management service: "aws" or "gcp" |
-| `--state-kms-region` | string | — | region of the AWS key (default us-east-1, else $AWS_REGION) |
+| `--state-kms-region` | string | — | region of the AWS key (default from AWS SDK config or us-east-1) |
 | `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token used to reach the GCP key service |
 | `--state-passphrase-env` | string | — | encrypt the state file with a passphrase read from this environment variable |
 | `--state-passphrase-file` | string | — | encrypt the state file with a passphrase read from this file |
 | `--state-pg` | string | — | alias for --pg-dsn: PostgreSQL DSN for a durable cursor (also --state-pg-file) |
 | `--state-pg-file` | string | — | read the value of --state-pg from this file (keeps the secret off the command line) |
+| `--state-redis-ca` | string | — | path to PEM CA bundle for verifying Redis TLS certificates |
+| `--state-redis-cert` | string | — | path to PEM client certificate for Redis mTLS |
+| `--state-redis-cert-key` | string | — | alias for --state-redis-key-file |
+| `--state-redis-cluster` | bool | — | enable Redis Cluster MOVED/ASK redirect handling |
 | `--state-redis-key` | string | — | Redis key for durable cursor metadata (default prism:cursor:<stream_name>) |
+| `--state-redis-key-file` | string | — | path to PEM client private key for Redis mTLS (also --state-redis-cert-key) |
+| `--state-redis-sentinel` | stringSlice | — | Redis Sentinel address(es) (host:port) for master discovery |
+| `--state-redis-sentinel-master` | string | — | Redis Sentinel master name |
 | `--state-redis-url` | string | — | Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
 | `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
@@ -3470,15 +4688,18 @@ prism simulate [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -3491,7 +4712,10 @@ prism simulate [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -3504,6 +4728,595 @@ prism simulate [flags]
 ```console
 prism simulate --tx-envelope AAA... --follow
   prism simulate --envelope AAA... --json --limit 1
+```
+
+### prism state
+
+Inspect and repair checkpoint state without reading backend files or
+Redis keys by hand.
+
+Pick one backend:
+
+  --state-file PATH       a state file (JSON), cursor journal (.jsonl), or
+                          encrypted cursor journal (with --state-passphrase-*
+                          or --state-kms-*)
+  --state-redis-key KEY   a cursor journal in Redis (with --state-redis-url)
+  --k8s-lease NAME        the Kubernetes Lease that holds leadership
+
+inspect, verify and export only read. import, reset and rekey change state:
+they print what they would do and need --yes to do it (--dry-run previews
+without --yes). A file is backed up to <file>.backup-<time> before it is
+rewritten. Stop the streams that write the state before changing it.
+
+The runbook is docs/operations/state_recovery.md.
+
+```text
+prism state [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+
+#### prism state export
+
+Write everything a backend holds as one JSON document that prism state import
+reads back, into the same backend or another of the same kind (a file
+journal into Redis, for instance).
+
+An encrypted journal is exported decrypted: protect the export as you would
+protect the key.
+
+```text
+prism state export [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--k8s-api-server` | string | — | Kubernetes API server URL (default the in-cluster service) |
+| `--k8s-ca-file` | string | — | CA bundle of the Kubernetes API (default the in-cluster service account CA) |
+| `--k8s-lease` | string | — | kubernetes backend: the name of the coordination.k8s.io Lease holding leadership |
+| `--k8s-namespace` | string | — | namespace of --k8s-lease (default $POD_NAMESPACE, else the service account's namespace) |
+| `--k8s-token-file` | string | — | bearer token file for the Kubernetes API (default the in-cluster service account token) |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--output` | string | — | write the export to this file (mode 0600) instead of stdout |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--state-file` | string | — | file backend: a state file, cursor journal or encrypted cursor journal |
+| `--state-kms-key-id` | string | — | key of the encrypted state file in the key management service (an ARN for AWS, a resource name for GCP) |
+| `--state-kms-provider` | string | — | key management service of the encrypted state file: "aws" or "gcp" |
+| `--state-kms-region` | string | — | region of the AWS key of the encrypted state file (default us-east-1, else $AWS_REGION) |
+| `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token for the GCP key of the encrypted state file |
+| `--state-passphrase-env` | string | — | environment variable holding the passphrase of the encrypted state file |
+| `--state-passphrase-file` | string | — | file holding the passphrase of the encrypted state file |
+| `--state-redis-key` | string | — | redis backend: the Redis key holding the cursor journal, e.g. prism:cursor:events |
+| `--state-redis-url` | string | — | Redis URL of the redis backend (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
+| `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+
+```console
+prism state export --state-file ./prism.state.json -o state-backup.json
+  prism state export --state-redis-key prism:cursor:events > cursors.json
+```
+
+#### prism state import
+
+Replace what a backend holds with a document written by prism state export
+("-" reads it from stdin). The export must be of the same kind as the
+backend: a state file export into a state file, a journal (file or Redis)
+into a journal. A Kubernetes lease cannot be imported: it is re-acquired by
+the next leader.
+
+A --state-file that does not exist yet is created in the export's format;
+with --state-passphrase-* or --state-kms-* a journal is created encrypted.
+
+```text
+prism state import FILE [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--k8s-api-server` | string | — | Kubernetes API server URL (default the in-cluster service) |
+| `--k8s-ca-file` | string | — | CA bundle of the Kubernetes API (default the in-cluster service account CA) |
+| `--k8s-lease` | string | — | kubernetes backend: the name of the coordination.k8s.io Lease holding leadership |
+| `--k8s-namespace` | string | — | namespace of --k8s-lease (default $POD_NAMESPACE, else the service account's namespace) |
+| `--k8s-token-file` | string | — | bearer token file for the Kubernetes API (default the in-cluster service account token) |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--no-backup` | bool | — | do not keep a <file>.backup-<time> copy of a file before rewriting it |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--state-file` | string | — | file backend: a state file, cursor journal or encrypted cursor journal |
+| `--state-kms-key-id` | string | — | key of the encrypted state file in the key management service (an ARN for AWS, a resource name for GCP) |
+| `--state-kms-provider` | string | — | key management service of the encrypted state file: "aws" or "gcp" |
+| `--state-kms-region` | string | — | region of the AWS key of the encrypted state file (default us-east-1, else $AWS_REGION) |
+| `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token for the GCP key of the encrypted state file |
+| `--state-passphrase-env` | string | — | environment variable holding the passphrase of the encrypted state file |
+| `--state-passphrase-file` | string | — | file holding the passphrase of the encrypted state file |
+| `--state-redis-key` | string | — | redis backend: the Redis key holding the cursor journal, e.g. prism:cursor:events |
+| `--state-redis-url` | string | — | Redis URL of the redis backend (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
+| `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+| `--yes` | bool | — | make the change (without it the plan is printed and nothing changes) |
+
+```console
+prism state import state-backup.json --state-file ./prism.state.json --dry-run
+  prism state import cursors.json --state-redis-key prism:cursor:events --yes
+```
+
+#### prism state inspect
+
+Show what a state backend holds
+
+```text
+prism state inspect [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--json` | bool | — | print the summary as JSON |
+| `--k8s-api-server` | string | — | Kubernetes API server URL (default the in-cluster service) |
+| `--k8s-ca-file` | string | — | CA bundle of the Kubernetes API (default the in-cluster service account CA) |
+| `--k8s-lease` | string | — | kubernetes backend: the name of the coordination.k8s.io Lease holding leadership |
+| `--k8s-namespace` | string | — | namespace of --k8s-lease (default $POD_NAMESPACE, else the service account's namespace) |
+| `--k8s-token-file` | string | — | bearer token file for the Kubernetes API (default the in-cluster service account token) |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--state-file` | string | — | file backend: a state file, cursor journal or encrypted cursor journal |
+| `--state-kms-key-id` | string | — | key of the encrypted state file in the key management service (an ARN for AWS, a resource name for GCP) |
+| `--state-kms-provider` | string | — | key management service of the encrypted state file: "aws" or "gcp" |
+| `--state-kms-region` | string | — | region of the AWS key of the encrypted state file (default us-east-1, else $AWS_REGION) |
+| `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token for the GCP key of the encrypted state file |
+| `--state-passphrase-env` | string | — | environment variable holding the passphrase of the encrypted state file |
+| `--state-passphrase-file` | string | — | file holding the passphrase of the encrypted state file |
+| `--state-redis-key` | string | — | redis backend: the Redis key holding the cursor journal, e.g. prism:cursor:events |
+| `--state-redis-url` | string | — | Redis URL of the redis backend (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
+| `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+
+```console
+prism state inspect --state-file ./prism.state.json
+  prism state inspect --state-redis-key prism:cursor:events --json
+  prism state inspect --k8s-lease prism-leader --k8s-namespace streaming
+```
+
+#### prism state rekey
+
+Decrypt every checkpoint of an encrypted cursor journal with the current key
+(--state-passphrase-*, --state-kms-*) and seal it again under a new one
+(--new-passphrase-*, --new-kms-*), replacing the file atomically. A plaintext
+journal is encrypted under the new key. The backup keeps the old encryption,
+so it needs the old key to be read.
+
+```text
+prism state rekey [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--k8s-api-server` | string | — | Kubernetes API server URL (default the in-cluster service) |
+| `--k8s-ca-file` | string | — | CA bundle of the Kubernetes API (default the in-cluster service account CA) |
+| `--k8s-lease` | string | — | kubernetes backend: the name of the coordination.k8s.io Lease holding leadership |
+| `--k8s-namespace` | string | — | namespace of --k8s-lease (default $POD_NAMESPACE, else the service account's namespace) |
+| `--k8s-token-file` | string | — | bearer token file for the Kubernetes API (default the in-cluster service account token) |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--new-kms-key-id` | string | — | key of the new key in the key management service (an ARN for AWS, a resource name for GCP) |
+| `--new-kms-provider` | string | — | key management service of the new key: "aws" or "gcp" |
+| `--new-kms-region` | string | — | region of the AWS key of the new key (default us-east-1, else $AWS_REGION) |
+| `--new-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token for the GCP key of the new key |
+| `--new-passphrase-env` | string | — | environment variable holding the passphrase of the new key |
+| `--new-passphrase-file` | string | — | file holding the passphrase of the new key |
+| `--no-backup` | bool | — | do not keep a <file>.backup-<time> copy of a file before rewriting it |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--state-file` | string | — | file backend: a state file, cursor journal or encrypted cursor journal |
+| `--state-kms-key-id` | string | — | key of the encrypted state file in the key management service (an ARN for AWS, a resource name for GCP) |
+| `--state-kms-provider` | string | — | key management service of the encrypted state file: "aws" or "gcp" |
+| `--state-kms-region` | string | — | region of the AWS key of the encrypted state file (default us-east-1, else $AWS_REGION) |
+| `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token for the GCP key of the encrypted state file |
+| `--state-passphrase-env` | string | — | environment variable holding the passphrase of the encrypted state file |
+| `--state-passphrase-file` | string | — | file holding the passphrase of the encrypted state file |
+| `--state-redis-key` | string | — | redis backend: the Redis key holding the cursor journal, e.g. prism:cursor:events |
+| `--state-redis-url` | string | — | Redis URL of the redis backend (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
+| `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+| `--yes` | bool | — | make the change (without it the plan is printed and nothing changes) |
+
+```console
+prism state rekey --state-file ./cursors.jsonl \
+    --state-passphrase-env OLD_PASSPHRASE --new-passphrase-env NEW_PASSPHRASE --yes
+```
+
+#### prism state reset
+
+Remove saved positions so the affected streams start again from their
+configured position (--from, or the network head):
+
+  state file   --stream-id ID (repeatable) removes those streams; --all removes
+               the file
+  journal      --key KEY (repeatable) removes that key's checkpoints; --all
+               empties the journal
+  lease        releases the Kubernetes Lease so a standby can take over at
+               once; the epoch is kept, so the old holder stays fenced
+
+```text
+prism state reset [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--all` | bool | — | reset every stream or key of the backend |
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--k8s-api-server` | string | — | Kubernetes API server URL (default the in-cluster service) |
+| `--k8s-ca-file` | string | — | CA bundle of the Kubernetes API (default the in-cluster service account CA) |
+| `--k8s-lease` | string | — | kubernetes backend: the name of the coordination.k8s.io Lease holding leadership |
+| `--k8s-namespace` | string | — | namespace of --k8s-lease (default $POD_NAMESPACE, else the service account's namespace) |
+| `--k8s-token-file` | string | — | bearer token file for the Kubernetes API (default the in-cluster service account token) |
+| `--key` | stringArray | — | journal key whose checkpoints to remove (repeatable) |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--no-backup` | bool | — | do not keep a <file>.backup-<time> copy of a file before rewriting it |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--state-file` | string | — | file backend: a state file, cursor journal or encrypted cursor journal |
+| `--state-kms-key-id` | string | — | key of the encrypted state file in the key management service (an ARN for AWS, a resource name for GCP) |
+| `--state-kms-provider` | string | — | key management service of the encrypted state file: "aws" or "gcp" |
+| `--state-kms-region` | string | — | region of the AWS key of the encrypted state file (default us-east-1, else $AWS_REGION) |
+| `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token for the GCP key of the encrypted state file |
+| `--state-passphrase-env` | string | — | environment variable holding the passphrase of the encrypted state file |
+| `--state-passphrase-file` | string | — | file holding the passphrase of the encrypted state file |
+| `--state-redis-key` | string | — | redis backend: the Redis key holding the cursor journal, e.g. prism:cursor:events |
+| `--state-redis-url` | string | — | Redis URL of the redis backend (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
+| `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
+| `--stream-id` | stringArray | — | stream of a state file to reset (repeatable) |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+| `--yes` | bool | — | make the change (without it the plan is printed and nothing changes) |
+
+```console
+prism state reset --state-file ./prism.state.json --stream-id events/3f9c2a7b1d4e6f08 --dry-run
+  prism state reset --state-redis-key prism:cursor:events --all --yes
+  prism state reset --k8s-lease prism-leader --yes
+```
+
+#### prism state verify
+
+Check that a state backend can be read and that what it holds is consistent.
+Errors (an unreadable or unauthenticated entry, a stream without a source,
+a cursor that went backwards) make the command exit 1; warnings (an expired
+lease, a journal line cut short by a crash) are reported but do not.
+
+```text
+prism state verify [flags]
+```
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
+| `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
+| `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
+| `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
+| `--highlight` | string | — | alias for --highlight-regex |
+| `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
+| `--json` | bool | — | print the findings as JSON |
+| `--k8s-api-server` | string | — | Kubernetes API server URL (default the in-cluster service) |
+| `--k8s-ca-file` | string | — | CA bundle of the Kubernetes API (default the in-cluster service account CA) |
+| `--k8s-lease` | string | — | kubernetes backend: the name of the coordination.k8s.io Lease holding leadership |
+| `--k8s-namespace` | string | — | namespace of --k8s-lease (default $POD_NAMESPACE, else the service account's namespace) |
+| `--k8s-token-file` | string | — | bearer token file for the Kubernetes API (default the in-cluster service account token) |
+| `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
+| `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
+| `--otel-endpoint` | string | — | OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry) |
+| `--otel-metrics` | bool | `true` | export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set |
+| `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
+| `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
+| `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
+| `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
+| `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
+| `--rules` | string | — | load dynamic event alert rules from a YAML file |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
+| `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
+| `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
+| `--sse` | string | — | alias for --serve-sse |
+| `--state-file` | string | — | file backend: a state file, cursor journal or encrypted cursor journal |
+| `--state-kms-key-id` | string | — | key of the encrypted state file in the key management service (an ARN for AWS, a resource name for GCP) |
+| `--state-kms-provider` | string | — | key management service of the encrypted state file: "aws" or "gcp" |
+| `--state-kms-region` | string | — | region of the AWS key of the encrypted state file (default us-east-1, else $AWS_REGION) |
+| `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token for the GCP key of the encrypted state file |
+| `--state-passphrase-env` | string | — | environment variable holding the passphrase of the encrypted state file |
+| `--state-passphrase-file` | string | — | file holding the passphrase of the encrypted state file |
+| `--state-redis-key` | string | — | redis backend: the Redis key holding the cursor journal, e.g. prism:cursor:events |
+| `--state-redis-url` | string | — | Redis URL of the redis backend (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
+| `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
+| `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
+| `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
+| `--tls-cert` | string | — | path to TLS certificate file (PEM) |
+| `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
+| `--tls-key` | string | — | path to TLS private key file (PEM) |
+| `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
+| `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
+| `--ws` | string | — | alias for --serve-ws |
+
+```console
+prism state verify --state-file ./prism.state.json
+  prism state verify --state-file ./cursors.jsonl --state-passphrase-env PRISM_STATE_PASSPHRASE
 ```
 
 ### prism storage
@@ -3567,9 +5380,10 @@ prism storage [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--compact` | bool | — | print only the header line for each record, omitting decoded payloads |
@@ -3587,6 +5401,8 @@ prism storage [flags]
 | `--from` | uint32 | — | start from this ledger and continue forward (default: the latest ledger) |
 | `--gap-archive-url` | string | — | alias for --archive-url |
 | `--gap-strategy` | string | `fail` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--ha-backend` | string | — | leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set) |
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-holder` | string | — | holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid) |
@@ -3609,6 +5425,14 @@ prism storage [flags]
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
+| `--kafka-schema-registry-ca` | string | — | CA certificate PEM file for Schema Registry TLS |
+| `--kafka-schema-registry-cert` | string | — | client certificate PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-insecure` | bool | — | skip TLS certificate verification for Schema Registry |
+| `--kafka-schema-registry-key` | string | — | client private key PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-password` | string | — | Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD) |
+| `--kafka-schema-registry-token` | string | — | Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN) |
+| `--kafka-schema-registry-url` | string | — | Confluent-compatible Schema Registry URL (required for avro and protobuf) |
+| `--kafka-schema-registry-user` | string | — | Schema Registry HTTP Basic auth username |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--key` | stringSlice | — | contract data storage key to include, as a base64 XDR ScVal; repeatable (AAAAFA== is the instance key) |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
@@ -3654,13 +5478,28 @@ prism storage [flags]
 | `--rotate-keep` | int | — | keep at most this many rotated files (0 keeps all) |
 | `--rotate-size` | int64 | — | rotate the output file before a write would exceed this many bytes (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | duration | — | start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -3683,6 +5522,18 @@ prism storage [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -3691,14 +5542,34 @@ prism storage [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kafka-format` | string | `json` | Kafka message value encoding: "json", "avro", or "protobuf" |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
@@ -3706,15 +5577,23 @@ prism storage [flags]
 | `--skip-unknown-meta` | bool | — | skip transactions whose result meta uses an unknown future TransactionMeta version instead of failing |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
+| `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-provider` | string | — | encrypt the state file with a key management service: "aws" or "gcp" |
-| `--state-kms-region` | string | — | region of the AWS key (default us-east-1, else $AWS_REGION) |
+| `--state-kms-region` | string | — | region of the AWS key (default from AWS SDK config or us-east-1) |
 | `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token used to reach the GCP key service |
 | `--state-passphrase-env` | string | — | encrypt the state file with a passphrase read from this environment variable |
 | `--state-passphrase-file` | string | — | encrypt the state file with a passphrase read from this file |
 | `--state-pg` | string | — | alias for --pg-dsn: PostgreSQL DSN for a durable cursor (also --state-pg-file) |
 | `--state-pg-file` | string | — | read the value of --state-pg from this file (keeps the secret off the command line) |
+| `--state-redis-ca` | string | — | path to PEM CA bundle for verifying Redis TLS certificates |
+| `--state-redis-cert` | string | — | path to PEM client certificate for Redis mTLS |
+| `--state-redis-cert-key` | string | — | alias for --state-redis-key-file |
+| `--state-redis-cluster` | bool | — | enable Redis Cluster MOVED/ASK redirect handling |
 | `--state-redis-key` | string | — | Redis key for durable cursor metadata (default prism:cursor:<stream_name>) |
+| `--state-redis-key-file` | string | — | path to PEM client private key for Redis mTLS (also --state-redis-cert-key) |
+| `--state-redis-sentinel` | stringSlice | — | Redis Sentinel address(es) (host:port) for master discovery |
+| `--state-redis-sentinel-master` | string | — | Redis Sentinel master name |
 | `--state-redis-url` | string | — | Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
 | `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
@@ -3722,15 +5601,18 @@ prism storage [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -3747,7 +5629,10 @@ prism storage [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -3815,9 +5700,10 @@ prism trades [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--compact` | bool | — | print only the header line for each record, omitting decoded payloads |
@@ -3833,6 +5719,8 @@ prism trades [flags]
 | `--from` | uint32 | — | start from this ledger and continue forward (default: the latest ledger) |
 | `--gap-archive-url` | string | — | alias for --archive-url |
 | `--gap-strategy` | string | `fail` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--ha-backend` | string | — | leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set) |
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-holder` | string | — | holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid) |
@@ -3855,6 +5743,14 @@ prism trades [flags]
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
+| `--kafka-schema-registry-ca` | string | — | CA certificate PEM file for Schema Registry TLS |
+| `--kafka-schema-registry-cert` | string | — | client certificate PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-insecure` | bool | — | skip TLS certificate verification for Schema Registry |
+| `--kafka-schema-registry-key` | string | — | client private key PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-password` | string | — | Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD) |
+| `--kafka-schema-registry-token` | string | — | Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN) |
+| `--kafka-schema-registry-url` | string | — | Confluent-compatible Schema Registry URL (required for avro and protobuf) |
+| `--kafka-schema-registry-user` | string | — | Schema Registry HTTP Basic auth username |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
 | `--limit` | int | — | stop after this many records (0 means unlimited) |
@@ -3900,13 +5796,28 @@ prism trades [flags]
 | `--rotate-keep` | int | — | keep at most this many rotated files (0 keeps all) |
 | `--rotate-size` | int64 | — | rotate the output file before a write would exceed this many bytes (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | duration | — | start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -3929,6 +5840,18 @@ prism trades [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -3937,29 +5860,57 @@ prism trades [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kafka-format` | string | `json` | Kafka message value encoding: "json", "avro", or "protobuf" |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
+| `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-provider` | string | — | encrypt the state file with a key management service: "aws" or "gcp" |
-| `--state-kms-region` | string | — | region of the AWS key (default us-east-1, else $AWS_REGION) |
+| `--state-kms-region` | string | — | region of the AWS key (default from AWS SDK config or us-east-1) |
 | `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token used to reach the GCP key service |
 | `--state-passphrase-env` | string | — | encrypt the state file with a passphrase read from this environment variable |
 | `--state-passphrase-file` | string | — | encrypt the state file with a passphrase read from this file |
 | `--state-pg` | string | — | alias for --pg-dsn: PostgreSQL DSN for a durable cursor (also --state-pg-file) |
 | `--state-pg-file` | string | — | read the value of --state-pg from this file (keeps the secret off the command line) |
+| `--state-redis-ca` | string | — | path to PEM CA bundle for verifying Redis TLS certificates |
+| `--state-redis-cert` | string | — | path to PEM client certificate for Redis mTLS |
+| `--state-redis-cert-key` | string | — | alias for --state-redis-key-file |
+| `--state-redis-cluster` | bool | — | enable Redis Cluster MOVED/ASK redirect handling |
 | `--state-redis-key` | string | — | Redis key for durable cursor metadata (default prism:cursor:<stream_name>) |
+| `--state-redis-key-file` | string | — | path to PEM client private key for Redis mTLS (also --state-redis-cert-key) |
+| `--state-redis-sentinel` | stringSlice | — | Redis Sentinel address(es) (host:port) for master discovery |
+| `--state-redis-sentinel-master` | string | — | Redis Sentinel master name |
 | `--state-redis-url` | string | — | Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
 | `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
@@ -3967,15 +5918,18 @@ prism trades [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -3987,7 +5941,10 @@ prism trades [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -4069,9 +6026,10 @@ prism transactions [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--compact` | bool | — | print only the header line for each record, omitting decoded payloads |
@@ -4090,6 +6048,8 @@ prism transactions [flags]
 | `--from` | uint32 | — | start from this ledger and continue forward (default: the latest ledger) |
 | `--gap-archive-url` | string | — | alias for --archive-url |
 | `--gap-strategy` | string | `fail` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--ha-backend` | string | — | leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set) |
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-holder` | string | — | holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid) |
@@ -4112,6 +6072,14 @@ prism transactions [flags]
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
+| `--kafka-schema-registry-ca` | string | — | CA certificate PEM file for Schema Registry TLS |
+| `--kafka-schema-registry-cert` | string | — | client certificate PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-insecure` | bool | — | skip TLS certificate verification for Schema Registry |
+| `--kafka-schema-registry-key` | string | — | client private key PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-password` | string | — | Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD) |
+| `--kafka-schema-registry-token` | string | — | Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN) |
+| `--kafka-schema-registry-url` | string | — | Confluent-compatible Schema Registry URL (required for avro and protobuf) |
+| `--kafka-schema-registry-user` | string | — | Schema Registry HTTP Basic auth username |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
 | `--limit` | int | — | stop after this many records (0 means unlimited) |
@@ -4157,13 +6125,28 @@ prism transactions [flags]
 | `--rotate-keep` | int | — | keep at most this many rotated files (0 keeps all) |
 | `--rotate-size` | int64 | — | rotate the output file before a write would exceed this many bytes (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | duration | — | start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -4186,6 +6169,18 @@ prism transactions [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -4194,29 +6189,57 @@ prism transactions [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kafka-format` | string | `json` | Kafka message value encoding: "json", "avro", or "protobuf" |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
+| `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-provider` | string | — | encrypt the state file with a key management service: "aws" or "gcp" |
-| `--state-kms-region` | string | — | region of the AWS key (default us-east-1, else $AWS_REGION) |
+| `--state-kms-region` | string | — | region of the AWS key (default from AWS SDK config or us-east-1) |
 | `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token used to reach the GCP key service |
 | `--state-passphrase-env` | string | — | encrypt the state file with a passphrase read from this environment variable |
 | `--state-passphrase-file` | string | — | encrypt the state file with a passphrase read from this file |
 | `--state-pg` | string | — | alias for --pg-dsn: PostgreSQL DSN for a durable cursor (also --state-pg-file) |
 | `--state-pg-file` | string | — | read the value of --state-pg from this file (keeps the secret off the command line) |
+| `--state-redis-ca` | string | — | path to PEM CA bundle for verifying Redis TLS certificates |
+| `--state-redis-cert` | string | — | path to PEM client certificate for Redis mTLS |
+| `--state-redis-cert-key` | string | — | alias for --state-redis-key-file |
+| `--state-redis-cluster` | bool | — | enable Redis Cluster MOVED/ASK redirect handling |
 | `--state-redis-key` | string | — | Redis key for durable cursor metadata (default prism:cursor:<stream_name>) |
+| `--state-redis-key-file` | string | — | path to PEM client private key for Redis mTLS (also --state-redis-cert-key) |
+| `--state-redis-sentinel` | stringSlice | — | Redis Sentinel address(es) (host:port) for master discovery |
+| `--state-redis-sentinel-master` | string | — | Redis Sentinel master name |
 | `--state-redis-url` | string | — | Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
 | `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
@@ -4225,15 +6248,18 @@ prism transactions [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -4246,7 +6272,10 @@ prism transactions [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -4291,6 +6320,8 @@ prism tx <hash> [flags]
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
 | `--fail-on-error` | bool | — | exit with a non-zero status when the transaction failed |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -4303,12 +6334,27 @@ prism tx <hash> [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -4340,6 +6386,8 @@ prism version [flags]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -4352,12 +6400,27 @@ prism version [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -4427,9 +6490,10 @@ prism wasm [flags]
 | `--cloud-batch-timeout` | duration | `30s` | archive a partial chunk after this long (0 disables the timer) |
 | `--cloud-bucket` | string | — | object store bucket for archival uploads |
 | `--cloud-compress` | bool | `true` | gzip archived chunks and name them .ndjson.gz |
+| `--cloud-path-style` | bool | `true` | use path-style S3 addressing instead of virtual-hosted style |
 | `--cloud-prefix` | string | `prism` | key prefix for archived objects |
 | `--cloud-provider` | string | `s3` | object store provider: "s3" or "gcs" |
-| `--cloud-region` | string | — | S3 signing region (default us-east-1) |
+| `--cloud-region` | string | — | S3 signing region (default from AWS SDK config or us-east-1) |
 | `--cloud-url` | string | — | object store endpoint for archival uploads (default GCS: https://storage.googleapis.com) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--compact` | bool | — | print only the header line for each record, omitting decoded payloads |
@@ -4445,6 +6509,8 @@ prism wasm [flags]
 | `--from` | uint32 | — | start from this ledger and continue forward (default: the latest ledger) |
 | `--gap-archive-url` | string | — | alias for --archive-url |
 | `--gap-strategy` | string | `fail` | what to do when retention pruned records: "fail" (exit 2), "resume" from the oldest retained ledger, or "archive" to backfill from a Stellar History Archive |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--ha-backend` | string | — | leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set) |
 | `--ha-heartbeat` | duration | `5s` | how often the leader renews the lease |
 | `--ha-holder` | string | — | holder identity recorded in the HA lease (defaults to $POD_NAME or hostname-pid) |
@@ -4468,6 +6534,14 @@ prism wasm [flags]
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
 | `--kafka-headers` | bool | `true` | attach prism-* metadata headers to Kafka messages |
 | `--kafka-partition-by` | string | `contract` | Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID |
+| `--kafka-schema-registry-ca` | string | — | CA certificate PEM file for Schema Registry TLS |
+| `--kafka-schema-registry-cert` | string | — | client certificate PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-insecure` | bool | — | skip TLS certificate verification for Schema Registry |
+| `--kafka-schema-registry-key` | string | — | client private key PEM file for Schema Registry mTLS |
+| `--kafka-schema-registry-password` | string | — | Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD) |
+| `--kafka-schema-registry-token` | string | — | Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN) |
+| `--kafka-schema-registry-url` | string | — | Confluent-compatible Schema Registry URL (required for avro and protobuf) |
+| `--kafka-schema-registry-user` | string | — | Schema Registry HTTP Basic auth username |
 | `--kafka-topic` | string | — | publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers |
 | `--kms-key-id` | string | — | alias for --state-kms-key-id: the key to use in the key management service |
 | `--limit` | int | — | stop after this many records (0 means unlimited) |
@@ -4513,13 +6587,28 @@ prism wasm [flags]
 | `--rotate-keep` | int | — | keep at most this many rotated files (0 keeps all) |
 | `--rotate-size` | int64 | — | rotate the output file before a write would exceed this many bytes (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--since` | duration | — | start about this long ago, e.g. --since 10m; converted to an approximate start ledger (mutually exclusive with --from) |
 | `--sink-amqp-exchange` | string | `stellar.events` | topic exchange to declare; routing keys are contract.<contract_id>.<event_type> |
@@ -4542,6 +6631,18 @@ prism wasm [flags]
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
 | `--sink-es-username` | string | — | Elasticsearch basic-auth username |
+| `--sink-exec` | string | — | also pipe records as NDJSON to this program's stdin; it is run directly, never through a shell (see docs/sinks/exec.md) |
+| `--sink-exec-ack` | bool | — | wait for --sink-exec to write one line to its stdout per record before counting the record delivered |
+| `--sink-exec-arg` | stringArray | — | argument for --sink-exec, passed verbatim with no splitting or expansion (repeatable, in order) |
+| `--sink-exec-backoff` | duration | `200ms` | wait before the first --sink-exec restart; doubles for each consecutive restart |
+| `--sink-exec-dir` | string | — | working directory for --sink-exec (default prism's) |
+| `--sink-exec-env` | stringArray | — | KEY=VALUE to set in --sink-exec's environment, or a bare KEY to pass that variable through from prism's (repeatable) |
+| `--sink-exec-inherit-env` | bool | — | pass prism's whole environment to --sink-exec (by default it gets only PATH, HOME, locale and temp-directory variables) |
+| `--sink-exec-max-backoff` | duration | `30s` | longest wait between --sink-exec restarts |
+| `--sink-exec-max-restarts` | int | `5` | consecutive --sink-exec restarts before the stream stops (-1 restarts without limit) |
+| `--sink-exec-restart` | string | `on-failure` | when to restart --sink-exec after it exits or stalls: "never", "on-failure" or "always" |
+| `--sink-exec-shutdown-timeout` | duration | `10s` | how long --sink-exec may take to exit after end of input before it is killed |
+| `--sink-exec-timeout` | duration | `30s` | how long a record may wait for --sink-exec to read it (or acknowledge it with --sink-exec-ack) before the command counts as stuck (0 waits indefinitely) |
 | `--sink-failure-dlq` | string | — | file that receives a dead letter entry for each record an output could not take when --sink-failure-policy=dlq; replay it with prism dlq replay |
 | `--sink-failure-policy` | string | `fail-fast` | what to do when one of several outputs cannot take a record: "fail-fast" stops the stream, "best-effort" drops it for that output only, "dlq" writes it to --sink-failure-dlq |
 | `--sink-fanout-async` | bool | — | give each extra sink its own buffered worker, so a slow destination cannot block the fast ones |
@@ -4550,29 +6651,57 @@ prism wasm [flags]
 | `--sink-fanout-overflow` | string | `block` | what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" |
 | `--sink-file-rotate` | string | — | also write records to this file, rotating on size or date boundaries |
 | `--sink-file-rotate-compress` | bool | `true` | gzip rotated --sink-file-rotate archives in the background |
+| `--sink-kafka-format` | string | `json` | Kafka message value encoding: "json", "avro", or "protobuf" |
+| `--sink-kinesis-batch-size` | int | `500` | records per Kinesis PutRecords API call (1-500) |
+| `--sink-kinesis-endpoint` | string | — | override Amazon Kinesis endpoint URL |
+| `--sink-kinesis-flush-interval` | duration | `250ms` | flush a partial Kinesis batch after this interval (0 disables the timer) |
+| `--sink-kinesis-max-retries` | int | `3` | max retries for per-record Kinesis PutRecords partial failures |
+| `--sink-kinesis-partition-by` | string | `contract` | Kinesis PartitionKey strategy: "contract", "tx", or "record" |
+| `--sink-kinesis-stream` | string | — | Amazon Kinesis Data Stream name or ARN |
 | `--sink-nats` | string | — | NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file) |
 | `--sink-nats-file` | string | — | read the value of --sink-nats from this file (keeps the secret off the command line) |
 | `--sink-nats-url` | string | — | alias for --sink-nats |
 | `--sink-nats-url-file` | string | — | read the value of --sink-nats-url from this file (keeps the secret off the command line) |
 | `--sink-parquet-dir` | string | — | write partitioned Parquet files under this directory |
 | `--sink-pubsub-topic` | string | — | Google Pub/Sub topic as projects/PROJECT/topics/TOPIC |
+| `--sink-redis-auto-id` | bool | — | let Redis assign * stream IDs instead of idempotent IDs derived from record ID |
+| `--sink-redis-batch-size` | int | `100` | records per pipelined Redis XADD batch |
+| `--sink-redis-flush-interval` | duration | `250ms` | flush a partial Redis Streams batch after this interval (0 disables the timer) |
+| `--sink-redis-maxlen` | int64 | — | approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming) |
+| `--sink-redis-stream` | string | — | Redis Stream key for XADD output (requires --sink-redis-url) |
+| `--sink-redis-url` | string | — | Redis URL for Redis Streams output (redis:// or rediss://) |
 | `--sink-region` | string | — | AWS region (uses SDK defaults when empty) |
 | `--sink-sns-topic` | string | — | AWS SNS topic ARN |
+| `--sink-sqlite` | string | — | also write records to this embedded SQLite database (pure Go, no CGO) |
+| `--sink-sqlite-batch-size` | int | `100` | records per SQLite write transaction |
+| `--sink-sqlite-flush-interval` | duration | `2s` | flush a partial SQLite batch after this interval |
+| `--sink-sqlite-flush-timeout` | duration | `30s` | timeout for one SQLite write transaction |
+| `--sink-sqlite-retention-max-age` | duration | — | delete SQLite records older than this duration (0 keeps all) |
+| `--sink-sqlite-retention-max-records` | int64 | — | keep at most this many newest SQLite records (0 keeps all) |
+| `--sink-sqlite-table` | string | `prism_records` | SQLite destination table |
 | `--sink-sqs-queue` | string | — | AWS SQS queue URL |
 | `--sink-syslog` | string | — | alias for --syslog-address |
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
+| `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
 | `--state-kms-provider` | string | — | encrypt the state file with a key management service: "aws" or "gcp" |
-| `--state-kms-region` | string | — | region of the AWS key (default us-east-1, else $AWS_REGION) |
+| `--state-kms-region` | string | — | region of the AWS key (default from AWS SDK config or us-east-1) |
 | `--state-kms-token-env` | string | `GOOGLE_OAUTH_ACCESS_TOKEN` | environment variable holding the OAuth token used to reach the GCP key service |
 | `--state-passphrase-env` | string | — | encrypt the state file with a passphrase read from this environment variable |
 | `--state-passphrase-file` | string | — | encrypt the state file with a passphrase read from this file |
 | `--state-pg` | string | — | alias for --pg-dsn: PostgreSQL DSN for a durable cursor (also --state-pg-file) |
 | `--state-pg-file` | string | — | read the value of --state-pg from this file (keeps the secret off the command line) |
+| `--state-redis-ca` | string | — | path to PEM CA bundle for verifying Redis TLS certificates |
+| `--state-redis-cert` | string | — | path to PEM client certificate for Redis mTLS |
+| `--state-redis-cert-key` | string | — | alias for --state-redis-key-file |
+| `--state-redis-cluster` | bool | — | enable Redis Cluster MOVED/ASK redirect handling |
 | `--state-redis-key` | string | — | Redis key for durable cursor metadata (default prism:cursor:<stream_name>) |
+| `--state-redis-key-file` | string | — | path to PEM client private key for Redis mTLS (also --state-redis-cert-key) |
+| `--state-redis-sentinel` | stringSlice | — | Redis Sentinel address(es) (host:port) for master discovery |
+| `--state-redis-sentinel-master` | string | — | Redis Sentinel master name |
 | `--state-redis-url` | string | — | Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
 | `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
@@ -4580,15 +6709,18 @@ prism wasm [flags]
 | `--status-bar` | bool | `true` | show a live ANSI status bar with ledger, event and lag counters (default on a terminal; disabled when stdout is not a terminal) |
 | `--stream-id` | string | — | name this stream's partition in --state-file, so several prism processes can share one file (default: a hash of the command, its arguments and its filters) |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
-| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log or udp://host:514 |
+| `--syslog-address` | string | — | send records to a syslog socket, e.g. unixgram:///dev/log, udp://host:514 or tcp+tls://host:6514 (redials after errors) |
 | `--syslog-app` | string | `prism` | syslog APP-NAME / SYSLOG_IDENTIFIER |
 | `--syslog-facility` | string | `local0` | syslog facility (local0..local7, user, daemon, ...) |
 | `--syslog-format` | string | `rfc5424` | syslog message format: "rfc5424" or "journald" |
 | `--timescale-batch-size` | int | `500` | rows per TimescaleDB COPY transaction |
+| `--timescale-cursor-key` | string | — | cursor key for transactional TimescaleDB state (default the stream state key) |
+| `--timescale-cursor-table` | string | `prism_cursors` | table holding transactional TimescaleDB cursor rows |
 | `--timescale-dsn` | string | — | PostgreSQL/TimescaleDB DSN for row ingestion (default $PRISM_TIMESCALE_DSN; also @/path/to/file or --timescale-dsn-file) |
 | `--timescale-dsn-file` | string | — | read the value of --timescale-dsn from this file (keeps the secret off the command line) |
 | `--timescale-flush-interval` | duration | `2s` | flush a partial TimescaleDB batch after this interval |
 | `--timescale-table` | string | `prism_records` | PostgreSQL/TimescaleDB destination table (optionally schema.table) |
+| `--timescale-transactional-cursor` | bool | — | commit each TimescaleDB page and its stream cursor in one transaction (opt-in) |
 | `--tls-auto-reload` | bool | — | dynamically reload TLS certificate on file change |
 | `--tls-cert` | string | — | path to TLS certificate file (PEM) |
 | `--tls-client-ca` | string | — | require and verify client certificates signed by this CA (PEM); enables mTLS |
@@ -4600,7 +6732,10 @@ prism wasm [flags]
 | `--webhook-batch-size` | int | `50` | records per webhook POST |
 | `--webhook-batch-timeout` | duration | `250ms` | POST a partial webhook batch after this long |
 | `--webhook-concurrency` | int | `4` | concurrent webhook delivery workers |
+| `--webhook-initial-backoff` | duration | `100ms` | initial webhook retry backoff (doubles per attempt) |
+| `--webhook-max-backoff` | duration | `5s` | maximum webhook retry backoff |
 | `--webhook-max-retries` | int | `3` | retry a failed webhook delivery this many times (-1 disables retries) |
+| `--webhook-request-timeout` | duration | `10s` | timeout for a single webhook HTTP request |
 | `--webhook-secret` | string | — | HMAC-SHA256 secret for X-Prism-Signature (default $PRISM_WEBHOOK_SECRET; also @/path/to/file or --webhook-secret-file) |
 | `--webhook-secret-file` | string | — | read the value of --webhook-secret from this file (keeps the secret off the command line) |
 | `--webhook-timeout` | duration | `250ms` | deprecated alias for --webhook-batch-timeout |
@@ -4646,6 +6781,8 @@ prism wasm disasm <contract-id> [flags]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -4657,12 +6794,27 @@ prism wasm disasm <contract-id> [flags]
 | `--otel-sample-rate` | float64 | `1` | fraction of traces to sample, between 0 and 1 |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |
@@ -4696,6 +6848,8 @@ prism wasm dump <contract-id> [flags]
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
+| `--grpc-queue-size` | int | — | per-subscriber buffer size (0 uses default) |
+| `--grpc-slow-client` | string | `disconnect` | policy for slow gRPC client: drop or disconnect |
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
@@ -4708,12 +6862,27 @@ prism wasm dump <contract-id> [flags]
 | `--output` | string | — | file to write the verified bytecode to (required) |
 | `--pprof-port` | int | — | serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables) |
 | `--rpc-max-lag` | uint32 | `10` | maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing |
+| `--rpc-srv` | string | — | DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool) |
+| `--rpc-srv-refresh` | duration | `5m0s` | interval for re-resolving --rpc-srv DNS SRV records (default 5m) |
 | `--rpc-timeout` | duration | `30s` | timeout for a single RPC call |
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
+| `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
+| `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
+| `--serve-grpc-max-conn-age` | duration | `30m0s` | maximum age of a gRPC connection before graceful close |
+| `--serve-grpc-max-conn-idle` | duration | `5m0s` | maximum idle time before closing a gRPC connection |
+| `--serve-grpc-max-recv-bytes` | int | `4194304` | maximum gRPC receive message size in bytes |
+| `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
+| `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
+| `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
+| `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
+| `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
+| `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
 | `--serve-ws` | string | — | broadcast WebSocket events at this listen address (/events or /ws) |
 | `--sse` | string | — | alias for --serve-sse |
 | `--strict-protocol` | bool | — | exit with an error before streaming if the RPC reports a protocol version newer than the supported range |

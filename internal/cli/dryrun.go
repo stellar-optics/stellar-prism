@@ -163,8 +163,19 @@ func dryRunProbes(sf *streamFlags, timeout time.Duration) []readinessProbe {
 		}})
 	}
 
+	if sf.sinks.execCommand != "" {
+		command := sf.sinks.execCommand
+		probes = append(probes, readinessProbe{name: "exec sink", run: func(context.Context) (string, error) {
+			// Resolved, never started: a dry run must not run the
+			// operator's command.
+			return sink.ResolveExecCommand(command)
+		}})
+	}
+
 	probes = append(probes, readinessProbe{name: "sink configuration", run: func(context.Context) (string, error) {
-		out, err := sf.sinks.addTo(sink.NewDryRunSink(io.Discard), false, nil)
+		probe := sf.sinks
+		probe.execCommand = "" // checked above without starting it
+		out, err := probe.addTo(sink.NewDryRunSink(io.Discard), false, nil)
 		if err != nil {
 			return "", err
 		}
@@ -197,6 +208,9 @@ func configuredSinkSummary(sf *streamFlags) string {
 	if sf.sinks.webhookURL != "" {
 		names = append(names, "webhook")
 	}
+	if sf.sinks.execCommand != "" {
+		names = append(names, "exec")
+	}
 	if sf.sinks.cloudURL != "" || sf.sinks.cloudBucket != "" {
 		names = append(names, "cloud storage")
 	}
@@ -223,6 +237,15 @@ func configuredSinkSummary(sf *streamFlags) string {
 	}
 	if sf.sinks.pubsubTopic != "" {
 		names = append(names, "pubsub")
+	}
+	if sf.sinks.sqlitePath != "" {
+		names = append(names, "sqlite")
+	}
+	if sf.sinks.azureEventHubName != "" {
+		names = append(names, "azure event hubs")
+	}
+	if sf.sinks.azureServiceBusQueue != "" || sf.sinks.azureServiceBusTopic != "" {
+		names = append(names, "azure service bus")
 	}
 	if sf.sinks.resolvedTimescaleDSN() != "" {
 		names = append(names, "timescaledb")

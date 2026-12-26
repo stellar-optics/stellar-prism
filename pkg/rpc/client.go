@@ -20,7 +20,9 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/creachadair/jrpc2"
@@ -98,14 +100,76 @@ func ResolveURL(flagValue string) string {
 func ResolveURLs(flagValues []string) []string {
 	urls := cleanURLs(flagValues)
 	if len(urls) > 0 {
+		expanded := expandSRVURLs(urls)
+		if len(expanded) > 0 {
+			return expanded
+		}
 		return urls
 	}
 	if env := strings.TrimSpace(os.Getenv(URLEnvVar)); env != "" {
 		if urls := cleanURLs(strings.Split(env, ",")); len(urls) > 0 {
+			expanded := expandSRVURLs(urls)
+			if len(expanded) > 0 {
+				return expanded
+			}
 			return urls
 		}
 	}
 	return []string{DefaultURL}
+}
+
+// expandSRVURLs expands any srv:// or srv+http:// URLs in the list using
+// ResolveSRV. Non-SRV URLs are passed through unchanged.
+func expandSRVURLs(urls []string) []string {
+	var result []string
+	for _, u := range urls {
+		u = strings.TrimSpace(u)
+		if strings.HasPrefix(u, "srv+") {
+			// srv+http:// or srv+https://
+			rest := u[4:]
+			// Determine scheme from the inner URL.
+			scheme := "https"
+			if strings.HasPrefix(rest, "http://") {
+				scheme = "http"
+			}
+			// Extract domain from the inner URL.
+			domain := rest
+			if i := strings.Index(domain, "://"); i >= 0 {
+				domain = domain[i+3:]
+			}
+			if i := strings.IndexAny(domain, "/?#"); i >= 0 {
+				domain = domain[:i]
+			}
+			// Remove port if present.
+			if i := strings.LastIndex(domain, ":"); i >= 0 {
+				domain = domain[:i]
+			}
+			resolved, err := ResolveSRV(domain, scheme)
+			if err != nil {
+				// On failure, keep the original URL.
+				result = append(result, u)
+				continue
+			}
+			result = append(result, resolved...)
+		} else if strings.HasPrefix(u, "srv://") {
+			domain := u[6:]
+			if i := strings.IndexAny(domain, "/?#"); i >= 0 {
+				domain = domain[:i]
+			}
+			if i := strings.LastIndex(domain, ":"); i >= 0 {
+				domain = domain[:i]
+			}
+			resolved, err := ResolveSRV(domain, "https")
+			if err != nil {
+				result = append(result, u)
+				continue
+			}
+			result = append(result, resolved...)
+		} else {
+			result = append(result, u)
+		}
+	}
+	return result
 }
 
 func cleanURLs(values []string) []string {
@@ -118,32 +182,62 @@ func cleanURLs(values []string) []string {
 	return urls
 }
 
+// SRVResolver is the function used to resolve SRV records. It is injectable
+// for testing.
+type SRVResolver func(service, proto, domain string) (string, []*net.SRV, error)
+
+// DefaultSRVResolver uses net.LookupSRV.
+var DefaultSRVResolver SRVResolver = func(service, proto, domain string) (string, []*net.SRV, error) {
+	return net.LookupSRV(service, proto, domain)
+}
+
+// srvResolver is the resolver used by ResolveSRV. Tests can override it.
+var srvResolver = DefaultSRVResolver
+
 // ResolveSRV resolves the DNS SRV records for domain (the _rpc._tcp.<domain>
-// records published by a clustered RPC deployment) and returns one https URL
-// per advertised node. It is how a fleet of prism instances can share a
-// single hostname and still spread across the cluster behind it.
-func ResolveSRV(domain string) ([]string, error) {
-	_, records, err := net.LookupSRV("rpc", "tcp", domain)
+// records published by a clustered RPC deployment) and returns one URL
+// per advertised node, ordered by priority and spread by weight (RFC 2782).
+//
+// The scheme parameter selects the URL scheme: "https" (default) or "http".
+// It is how a fleet of prism instances can share a single hostname and still
+// spread across the cluster behind it.
+func ResolveSRV(domain string, scheme ...string) ([]string, error) {
+	s := "https"
+	if len(scheme) > 0 && scheme[0] != "" {
+		s = scheme[0]
+	}
+
+	_, records, err := srvResolver("rpc", "tcp", domain)
 	if err != nil {
 		return nil, fmt.Errorf("srv lookup for %s: %w", domain, err)
 	}
 
+	// net.LookupSRV already returns records sorted by priority and
+	// randomised by weight. We preserve that order.
 	urls := make([]string, 0, len(records))
 	for _, srv := range records {
 		// SRV targets are absolute names, so they carry a trailing dot that
 		// must be trimmed before the host is used in a URL.
 		target := strings.TrimSuffix(srv.Target, ".")
-		urls = append(urls, fmt.Sprintf("https://%s:%d", target, srv.Port))
+		urls = append(urls, fmt.Sprintf("%s://%s:%d", s, target, srv.Port))
 	}
 	return urls, nil
 }
 
+// ResolveSRVWithResolver resolves SRV records using the given resolver.
+func ResolveSRVWithResolver(resolver SRVResolver, domain string, scheme ...string) ([]string, error) {
+	old := srvResolver
+	srvResolver = resolver
+	defer func() { srvResolver = old }()
+	return ResolveSRV(domain, scheme...)
+}
+
 // SDKClient adapts the Stellar SDK's RPC client to the Client interface.
 type SDKClient struct {
-	url        string
-	httpClient *http.Client
-	inner      *rpcclient.Client
-
+	url              string
+	httpClient       *http.Client
+	rateLimiter      *rateLimitTransport
+	inner            *rpcclient.Client
 	maxResponseBytes int64
 }
 
@@ -184,23 +278,111 @@ func newWithTransport(url string, timeout time.Duration, transport http.RoundTri
 	if maxResp == 0 {
 		maxResp = DefaultMaxRPCResponseBytes
 	}
-	base := transport
-	if base == nil {
-		base = http.DefaultTransport
+	if transport == nil {
+		transport = http.DefaultTransport
 	}
+	rl := &rateLimitTransport{base: &responseLimitTransport{base: transport, max: maxResp}, now: time.Now}
 	httpClient := &http.Client{
 		Timeout: timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
-		Transport: &responseLimitTransport{base: base, max: maxResp},
+		Transport: rl,
 	}
 	return &SDKClient{
 		url:              url,
 		httpClient:       httpClient,
+		rateLimiter:      rl,
 		inner:            rpcclient.NewClient(url, httpClient),
 		maxResponseBytes: maxResp,
 	}
+}
+
+type retryAfterContextKey struct{}
+
+type retryAfterSlot struct {
+	statusCode int
+	status     string
+	retryAfter time.Duration
+}
+
+func withRetryAfterSlot(ctx context.Context) (context.Context, *retryAfterSlot) {
+	slot := &retryAfterSlot{}
+	return context.WithValue(ctx, retryAfterContextKey{}, slot), slot
+}
+
+func (c *SDKClient) wrapRPCError(op string, err error, slot *retryAfterSlot) error {
+	if err == nil {
+		return nil
+	}
+	wrapped := fmt.Errorf("%s: %w", op, err)
+	if slot != nil && slot.statusCode == http.StatusTooManyRequests {
+		return &HTTPStatusError{
+			StatusCode: slot.statusCode,
+			Status:     slot.status,
+			RetryAfter: slot.retryAfter,
+			Err:        wrapped,
+		}
+	}
+	if c.rateLimiter != nil {
+		if recent, ok := c.rateLimiter.consumeRecent429(); ok {
+			return &HTTPStatusError{
+				StatusCode: recent.statusCode,
+				Status:     recent.status,
+				RetryAfter: recent.retryAfter,
+				Err:        wrapped,
+			}
+		}
+	}
+	return wrapped
+}
+
+type rateLimitTransport struct {
+	base http.RoundTripper
+	now  func() time.Time
+
+	mu     sync.Mutex
+	last   retryAfterSlot
+	lastAt time.Time
+}
+
+func (t *rateLimitTransport) consumeRecent429() (retryAfterSlot, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.last.statusCode != http.StatusTooManyRequests {
+		return retryAfterSlot{}, false
+	}
+	if t.now().Sub(t.lastAt) > 5*time.Second {
+		t.last = retryAfterSlot{}
+		return retryAfterSlot{}, false
+	}
+	got := t.last
+	t.last = retryAfterSlot{}
+	return got, true
+}
+
+func (t *rateLimitTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		recorded := retryAfterSlot{
+			statusCode: resp.StatusCode,
+			status:     resp.Status,
+		}
+		if delay, ok := ParseRetryAfter(resp.Header.Get("Retry-After"), t.now()); ok {
+			recorded.retryAfter = delay
+		}
+		if slot, ok := req.Context().Value(retryAfterContextKey{}).(*retryAfterSlot); ok && slot != nil {
+			*slot = recorded
+		}
+		t.mu.Lock()
+		t.last = recorded
+		t.lastAt = t.now()
+		t.mu.Unlock()
+	}
+	return resp, nil
 }
 
 // NewWithHeaders returns a Client backed by the Stellar SDK that attaches
@@ -228,9 +410,10 @@ func NewWithOptions(url string, timeout time.Duration, opts ...NewClientOption) 
 
 // GetEvents implements Client.
 func (c *SDKClient) GetEvents(ctx context.Context, req protocol.GetEventsRequest) (protocol.GetEventsResponse, error) {
+	ctx, slot := withRetryAfterSlot(ctx)
 	resp, err := c.inner.GetEvents(ctx, req)
 	if err != nil {
-		return resp, fmt.Errorf("rpc getEvents: %w", err)
+		return resp, c.wrapRPCError("rpc getEvents", err, slot)
 	}
 	return resp, nil
 }
@@ -477,9 +660,10 @@ func (l *limitedReadCloser) Close() error { return l.rc.Close() }
 
 // GetLedgers implements Client.
 func (c *SDKClient) GetLedgers(ctx context.Context, req protocol.GetLedgersRequest) (protocol.GetLedgersResponse, error) {
+	ctx, slot := withRetryAfterSlot(ctx)
 	resp, err := c.inner.GetLedgers(ctx, req)
 	if err != nil {
-		return resp, fmt.Errorf("rpc getLedgers: %w", err)
+		return resp, c.wrapRPCError("rpc getLedgers", err, slot)
 	}
 	return resp, nil
 }
@@ -491,9 +675,10 @@ func (c *SDKClient) GetLedgers(ctx context.Context, req protocol.GetLedgersReque
 // test double to implement a method it never uses. Callers that need it, such
 // as contract ABI resolution, assert for LedgerEntriesClient instead.
 func (c *SDKClient) GetLedgerEntries(ctx context.Context, req protocol.GetLedgerEntriesRequest) (protocol.GetLedgerEntriesResponse, error) {
+	ctx, slot := withRetryAfterSlot(ctx)
 	resp, err := c.inner.GetLedgerEntries(ctx, req)
 	if err != nil {
-		return resp, fmt.Errorf("rpc getLedgerEntries: %w", err)
+		return resp, c.wrapRPCError("rpc getLedgerEntries", err, slot)
 	}
 	return resp, nil
 }
@@ -506,54 +691,60 @@ type LedgerEntriesClient interface {
 
 // GetTransaction implements Client.
 func (c *SDKClient) GetTransaction(ctx context.Context, req protocol.GetTransactionRequest) (protocol.GetTransactionResponse, error) {
+	ctx, slot := withRetryAfterSlot(ctx)
 	resp, err := c.inner.GetTransaction(ctx, req)
 	if err != nil {
-		return resp, fmt.Errorf("rpc getTransaction: %w", err)
+		return resp, c.wrapRPCError("rpc getTransaction", err, slot)
 	}
 	return resp, nil
 }
 
 // GetTransactions implements Client.
 func (c *SDKClient) GetTransactions(ctx context.Context, req protocol.GetTransactionsRequest) (protocol.GetTransactionsResponse, error) {
+	ctx, slot := withRetryAfterSlot(ctx)
 	resp, err := c.inner.GetTransactions(ctx, req)
 	if err != nil {
-		return resp, fmt.Errorf("rpc getTransactions: %w", err)
+		return resp, c.wrapRPCError("rpc getTransactions", err, slot)
 	}
 	return resp, nil
 }
 
 // SimulateTransaction implements Client.
 func (c *SDKClient) SimulateTransaction(ctx context.Context, req protocol.SimulateTransactionRequest) (protocol.SimulateTransactionResponse, error) {
+	ctx, slot := withRetryAfterSlot(ctx)
 	resp, err := c.inner.SimulateTransaction(ctx, req)
 	if err != nil {
-		return resp, fmt.Errorf("rpc simulateTransaction: %w", err)
+		return resp, c.wrapRPCError("rpc simulateTransaction", err, slot)
 	}
 	return resp, nil
 }
 
 // GetLatestLedger implements Client.
 func (c *SDKClient) GetLatestLedger(ctx context.Context) (protocol.GetLatestLedgerResponse, error) {
+	ctx, slot := withRetryAfterSlot(ctx)
 	resp, err := c.inner.GetLatestLedger(ctx)
 	if err != nil {
-		return resp, fmt.Errorf("rpc getLatestLedger: %w", err)
+		return resp, c.wrapRPCError("rpc getLatestLedger", err, slot)
 	}
 	return resp, nil
 }
 
 // GetNetwork implements NetworkClient.
 func (c *SDKClient) GetNetwork(ctx context.Context) (protocol.GetNetworkResponse, error) {
+	ctx, slot := withRetryAfterSlot(ctx)
 	resp, err := c.inner.GetNetwork(ctx)
 	if err != nil {
-		return resp, fmt.Errorf("rpc getNetwork: %w", err)
+		return resp, c.wrapRPCError("rpc getNetwork", err, slot)
 	}
 	return resp, nil
 }
 
 // GetVersionInfo implements VersionInfoClient.
 func (c *SDKClient) GetVersionInfo(ctx context.Context) (protocol.GetVersionInfoResponse, error) {
+	ctx, slot := withRetryAfterSlot(ctx)
 	resp, err := c.inner.GetVersionInfo(ctx)
 	if err != nil {
-		return resp, fmt.Errorf("rpc getVersionInfo: %w", err)
+		return resp, c.wrapRPCError("rpc getVersionInfo", err, slot)
 	}
 	return resp, nil
 }
@@ -561,9 +752,10 @@ func (c *SDKClient) GetVersionInfo(ctx context.Context) (protocol.GetVersionInfo
 // GetHealth implements HealthClient. It is intentionally not part of the
 // streaming Client interface; only the health command needs it.
 func (c *SDKClient) GetHealth(ctx context.Context) (protocol.GetHealthResponse, error) {
+	ctx, slot := withRetryAfterSlot(ctx)
 	resp, err := c.inner.GetHealth(ctx)
 	if err != nil {
-		return resp, fmt.Errorf("rpc getHealth: %w", err)
+		return resp, c.wrapRPCError("rpc getHealth", err, slot)
 	}
 	return resp, nil
 }
@@ -945,21 +1137,66 @@ func Permanent(err error) error { return &PermanentError{Err: err} }
 
 // HTTPStatusError represents a non-2xx HTTP response returned by an RPC
 // endpoint. It carries the numeric status code so callers can classify
-// transient server errors (429, 502, 503, 504) without substring matching.
+// transient server errors (429, 502, 503, 504) without substring matching,
+// and an optional RetryAfter duration parsed from the Retry-After header.
 type HTTPStatusError struct {
 	StatusCode int
 	Status     string
+	RetryAfter time.Duration
+	Err        error
 }
 
 func (e *HTTPStatusError) Error() string {
+	if e.Err != nil {
+		return e.Err.Error()
+	}
 	if e.Status != "" {
 		return fmt.Sprintf("unexpected HTTP status %s", e.Status)
 	}
 	return fmt.Sprintf("unexpected HTTP status %d", e.StatusCode)
 }
 
+func (e *HTTPStatusError) Unwrap() error { return e.Err }
+
 // HTTPStatusCode returns the numeric HTTP status code.
 func (e *HTTPStatusError) HTTPStatusCode() int { return e.StatusCode }
+
+// RetryAfterDuration returns the server-requested retry delay, if any.
+func (e *HTTPStatusError) RetryAfterDuration() time.Duration { return e.RetryAfter }
+
+// ParseRetryAfter parses an HTTP Retry-After header value in either integer
+// delay-seconds or HTTP-date form relative to now.
+func ParseRetryAfter(value string, now time.Time) (time.Duration, bool) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return 0, false
+	}
+	if secs, err := strconv.ParseInt(trimmed, 10, 64); err == nil {
+		if secs < 0 {
+			return 0, false
+		}
+		return time.Duration(secs) * time.Second, true
+	}
+	if t, err := http.ParseTime(trimmed); err == nil {
+		d := t.Sub(now)
+		if d < 0 {
+			d = 0
+		}
+		return d, true
+	}
+	return 0, false
+}
+
+// RetryAfter extracts a positive Retry-After duration from err if present.
+func RetryAfter(err error) (time.Duration, bool) {
+	var rlErr interface{ RetryAfterDuration() time.Duration }
+	if errors.As(err, &rlErr) {
+		if d := rlErr.RetryAfterDuration(); d > 0 {
+			return d, true
+		}
+	}
+	return 0, false
+}
 
 // IsPermanent reports whether err should abort the stream instead of being
 // retried.

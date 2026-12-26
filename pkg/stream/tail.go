@@ -122,6 +122,11 @@ type Options struct {
 	// OnRetry, when set, is called before each backoff wait so the CLI can
 	// tell the user what is happening rather than appearing to hang.
 	OnRetry func(attempt int, delay time.Duration, err error)
+	// MaxRetryAfter caps server-supplied Retry-After delays when non-zero.
+	MaxRetryAfter time.Duration
+	// OnRateLimitWait, when set, is called whenever a Retry-After wait is
+	// applied before retrying a rate-limited request.
+	OnRateLimitWait func(delay time.Duration)
 	// Store, when set, persists the stream position so a later run resumes
 	// where this one stopped. Nil — the default — keeps the position in
 	// memory only, which is exactly the behaviour prism had before durable
@@ -217,6 +222,20 @@ type Options struct {
 	// re-emitting from its original start. Nil (the default) keeps the
 	// position in memory only. *StateFile is the file-backed implementation.
 	State StateStore
+	// DedupWindow, when set together with State, is saved with every state
+	// checkpoint and reloaded when Run starts and whenever this instance
+	// takes over leadership. It is the window a DedupSink filters through
+	// (DedupSink.Window): without it the window starts empty after a restart
+	// or failover, and records replayed from just before the checkpoint are
+	// emitted a second time.
+	//
+	// The window is persisted after the sink has flushed, together with the
+	// position, so it never names a record that was not delivered.
+	DedupWindow *Dedup
+	// DedupPersist bounds how many of DedupWindow's most recent keys each
+	// checkpoint stores, which bounds the storage the window adds to the
+	// state. Zero persists nothing; DefaultDedupPersist is the CLI default.
+	DedupPersist int
 	// Rewind coordinates stepping back to replay records.
 	//
 	// The tailer applies a pending request before its next fetch: the source
@@ -439,6 +458,16 @@ type Tailer struct {
 	// archiveLimitReached records that the record limit was satisfied while
 	// emitting archive records, so the run finishes after recovery.
 	archiveLimitReached bool
+
+	// txSink is the transactional sink, when the configured sink supports it
+	// and has it enabled. It is resolved once at construction so the hot emit
+	// path does not repeat interface checks.
+	txSink TransactionalSink
+	// txActive is the transaction currently open for a page, if any.
+	txActive Tx
+	// suppressPageReport delays OnPage callbacks until a transactional batch
+	// has committed, so a rolled-back page is never reported as delivered.
+	suppressPageReport bool
 }
 
 // DefaultCheckpointInterval is how often a stream flushes and checkpoints
@@ -519,6 +548,9 @@ func (o Options) Validate() error {
 	if o.CheckpointBatch < 0 {
 		return fmt.Errorf("checkpoint batch must not be negative: %s", o.CheckpointBatch)
 	}
+	if o.DedupPersist < 0 {
+		return fmt.Errorf("dedup persist must not be negative: %d", o.DedupPersist)
+	}
 	return nil
 }
 
@@ -539,6 +571,9 @@ func NewTailer(src Source, sink Sink, opts Options) (*Tailer, error) {
 	}
 	if opts.Backoff.Initial == 0 && opts.Backoff.Max == 0 {
 		opts.Backoff = DefaultBackoff()
+	}
+	if opts.MaxRetryAfter > 0 && opts.Backoff.MaxRetryAfter == 0 {
+		opts.Backoff.MaxRetryAfter = opts.MaxRetryAfter
 	}
 	strategy, _ := ParseGapStrategy(string(opts.GapStrategy))
 	t := &Tailer{
@@ -563,6 +598,10 @@ func NewTailer(src Source, sink Sink, opts Options) (*Tailer, error) {
 	t.recovery.Archive = opts.GapArchive
 	t.recovery.EmitArchive = t.emitArchiveRecords
 	t.lastCheckpoint = opts.Clock.Now()
+	t.txSink = transactionalSink(sink)
+	if t.txSink != nil && opts.WAL != nil {
+		return nil, fmt.Errorf("invalid stream options: transactional cursor cannot be combined with a write-ahead log")
+	}
 	if ic, ok := sink.(ImmediateCheckpointer); ok && ic.ImmediateCheckpoint() {
 		t.immediateCheckpoint = true
 	}
@@ -860,6 +899,18 @@ func (t *Tailer) leadership(ctx context.Context) (bool, error) {
 	// The pages queued before the handover describe work the previous
 	// leader did, so they are dropped rather than committed.
 	t.pages = nil
+	// The previous leader saved the fingerprints it delivered with its
+	// last checkpoint; loading them stops this term from re-emitting the
+	// records it replays from just before that checkpoint.
+	if t.opts.State != nil && t.opts.DedupWindow != nil {
+		st, err := t.opts.State.Load()
+		if err != nil {
+			return false, fmt.Errorf("loading the de-duplication window: %w", err)
+		}
+		if st.Source == t.src.Name() {
+			t.restoreDedupWindow(st)
+		}
+	}
 	if t.opts.LeaderResume == nil {
 		return true, nil
 	}
@@ -1188,7 +1239,10 @@ func (t *Tailer) fetchWithRetry(ctx context.Context) (Batch, error) {
 				t.src.Name(), attempt-1, err)
 		}
 
-		delay := t.opts.Backoff.Delay(attempt)
+		delay, rateLimited := t.opts.Backoff.RetryDelay(attempt, err)
+		if rateLimited && t.opts.OnRateLimitWait != nil {
+			t.opts.OnRateLimitWait(delay)
+		}
 		if t.opts.OnRetry != nil {
 			t.opts.OnRetry(attempt, delay, err)
 		}
@@ -1323,10 +1377,35 @@ func (t *Tailer) checkRewindGap(b Batch) *GapError {
 
 // restore loads a persisted position, if any, before the first fetch.
 //
-// A missing row is a first run and leaves the configured start position
-// alone. Any other failure is fatal: carrying on would mean claiming
-// durability the operator asked for and silently not having it.
+// A transactional sink that stores the cursor alongside its records is
+// consulted first, so a restart resumes from the cursor committed in the same
+// transaction as the last records. A missing row is a first run and leaves the
+// configured start position alone. Any other failure is fatal: carrying on
+// would mean claiming durability the operator asked for and silently not
+// having it.
 func (t *Tailer) restore(ctx context.Context) error {
+	if t.txSink != nil {
+		if loader := transactionalLoader(t.sink, t.txSink); loader != nil {
+			state, err := loader.LoadCursor(ctx, t.storeKey())
+			switch {
+			case errors.Is(err, ErrNoCursor):
+				// Fall through to Options.Store only when a separate cursor
+				// store was also configured, preserving compatibility with
+				// deployments migrating to a transactional backend.
+				if t.opts.Store == nil {
+					return nil
+				}
+			case err != nil:
+				return fmt.Errorf("restoring transactional cursor: %w", err)
+			default:
+				t.cursor = state.Cursor
+				t.lastID = state.LastID
+				t.deliveredCursor = state.Cursor
+				t.persisted, t.persistedOK = state, true
+				return nil
+			}
+		}
+	}
 	if t.opts.Store == nil {
 		return nil
 	}
@@ -1363,10 +1442,10 @@ func (t *Tailer) persist(ctx context.Context) error {
 		return nil
 	}
 
-	// When the sink is a TransactionalSink, the cursor is already committed
-	// atomically with the record emit via CommitWithCursor, so there is nothing
+	// When a transactional sink is active, the cursor is already committed
+	// atomically with the records via CommitWithCursor, so there is nothing
 	// additional to do here.
-	if _, ok := t.sink.(TransactionalSink); ok {
+	if t.txSink != nil {
 		return nil
 	}
 
@@ -1432,6 +1511,9 @@ func (t *Tailer) queuePage(b Batch) {
 }
 
 func (t *Tailer) reportReadyPages() {
+	if t.suppressPageReport {
+		return
+	}
 	for len(t.pages) > 0 && t.pages[0].lastID <= t.lastID {
 		p := t.pages[0].page
 		t.pages[0] = pendingPage{}
@@ -1488,6 +1570,9 @@ func (t *Tailer) emitArchiveRecords(records []Record) error {
 // emit writes a batch's records, suppressing any the server replayed, and
 // reports whether the configured limit has been reached and records written.
 func (t *Tailer) emit(ctx context.Context, b Batch) (done bool, emitted int, err error) {
+	if t.txSink != nil {
+		return t.emitTransactional(ctx, b)
+	}
 	if t.reseq != nil {
 		ready, err := t.reseq.Push(b.Records)
 		if err != nil {
@@ -1499,6 +1584,138 @@ func (t *Tailer) emit(ctx context.Context, b Batch) (done bool, emitted int, err
 		return t.emitReady(ctx, b.Records)
 	}
 	return t.emitReady(ctx, t.reorder.Add(b.Records))
+}
+
+// emitTransactional delivers one page in a single sink transaction and commits
+// the records and page cursor atomically. A failure rolls back the transaction
+// and leaves the tailer's cursor untouched, so a restart fetches the same page
+// again with neither duplicates nor gaps.
+func (t *Tailer) emitTransactional(ctx context.Context, b Batch) (done bool, emitted int, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if len(b.Records) == 0 && b.NextCursor == "" {
+		return false, 0, nil
+	}
+	if t.opts.Leader != nil && !t.stillLeader() {
+		return false, 0, ErrLeaseLost
+	}
+
+	var tx Tx
+	if t.opts.Leader != nil {
+		if fenced, ok := t.txSink.(FencedTransactionalSink); ok {
+			tx, err = fenced.BeginBatchWithFence(ctx, FenceToken{Holder: t.opts.Leader.Holder(), Epoch: t.leaderEpoch})
+		} else {
+			tx, err = t.txSink.BeginBatch(ctx)
+		}
+	} else {
+		tx, err = t.txSink.BeginBatch(ctx)
+	}
+	if err != nil {
+		return false, 0, fmt.Errorf("beginning transactional batch: %w", err)
+	}
+	t.txActive = tx
+	fail := func(cause error) (bool, int, error) {
+		rbErr := rollbackTx(tx, ctx)
+		t.txActive = nil
+		if rbErr != nil {
+			return false, emitted, errors.Join(cause, fmt.Errorf("rolling back transactional batch: %w", rbErr))
+		}
+		return false, emitted, cause
+	}
+
+	t.suppressPageReport = true
+	defer func() { t.suppressPageReport = false }()
+
+	for _, r := range b.Records {
+		if t.opts.UntilLedger > 0 && r.Sequence > t.opts.UntilLedger {
+			done = true
+			break
+		}
+		if !t.opts.UntilTime.IsZero() && !r.Time.IsZero() && r.Time.After(t.opts.UntilTime) {
+			done = true
+			break
+		}
+		if t.lastID != "" && r.ID <= t.lastID {
+			t.stats.Duplicates++
+			continue
+		}
+		matched, filterErr := t.matchFilter(ctx, r)
+		if filterErr != nil {
+			return fail(filterErr)
+		}
+		if !matched {
+			continue
+		}
+		if emitErr := tx.Emit(r); emitErr != nil {
+			return fail(fmt.Errorf("writing record %s: %w", r.ID, emitErr))
+		}
+		emitted++
+		t.lastID = r.ID
+		t.lastLedger = r.Sequence
+		if r.Sequence > t.lastEmittedLedger {
+			t.lastEmittedLedger = r.Sequence
+		}
+		t.pendingToken = r.ID
+		t.pendingLedger = r.Sequence
+		t.stats.Emitted++
+		if t.opts.Limit > 0 && t.stats.Emitted >= t.opts.Limit {
+			done = true
+			break
+		}
+	}
+	if !done {
+		if t.opts.UntilLedger > 0 && t.lastLedger >= t.opts.UntilLedger {
+			done = true
+		}
+		if !t.opts.UntilTime.IsZero() && !t.lastTime.IsZero() && !t.lastTime.Before(t.opts.UntilTime) {
+			done = true
+		}
+	}
+
+	// A stale leader must never advance the cursor. This check runs after
+	// all records were written and immediately before commit; a sink that
+	// shares its database with the lease also verifies the fence inside its
+	// commit transaction.
+	if t.opts.Leader != nil && !t.stillLeader() {
+		return fail(ErrLeaseLost)
+	}
+
+	state := CursorState{
+		Key:    t.storeKey(),
+		Cursor: b.NextCursor,
+		LastID: t.lastID,
+	}
+	if done || state.Cursor == "" {
+		// Stopping mid-page or without a source cursor must not advance the
+		// resume position past the last record actually persisted.
+		if t.lastID != "" {
+			state.Cursor = t.lastID
+		} else {
+			state.Cursor = t.cursor
+		}
+	}
+	if commitErr := tx.CommitWithCursor(ctx, state); commitErr != nil {
+		return fail(fmt.Errorf("committing transactional batch: %w", commitErr))
+	}
+	t.txActive = nil
+	t.cursor = state.Cursor
+	t.deliveredCursor = state.Cursor
+	t.persisted, t.persistedOK = state, true
+	t.checkpointDirty = true
+	t.lastCheckpoint = t.opts.Clock.Now()
+	t.suppressPageReport = false
+	t.reportReadyPages()
+	return done, emitted, nil
+}
+
+// stillLeader reports whether this instance still owns the lease term it
+// started the current page under.
+func (t *Tailer) stillLeader() bool {
+	if t.opts.Leader == nil {
+		return true
+	}
+	return t.opts.Leader.IsLeader() && t.opts.Leader.Epoch() == t.leaderEpoch
 }
 
 func (t *Tailer) emitReady(ctx context.Context, records []Record) (done bool, emitted int, err error) {
@@ -1812,8 +2029,20 @@ func (t *Tailer) restoreState() error {
 		t.cursor = st.PagingToken
 	}
 	t.lastID = st.LastID
+	t.restoreDedupWindow(st)
 	t.lastCheckpoint = t.opts.Clock.Now()
 	return nil
+}
+
+// restoreDedupWindow reloads the de-duplication fingerprints saved with st
+// into the configured window. Keys already in memory are kept: they name
+// records this process delivered, which are no less delivered for being
+// absent from the checkpoint.
+func (t *Tailer) restoreDedupWindow(st State) {
+	if t.opts.DedupWindow == nil || len(st.DedupWindow) == 0 {
+		return
+	}
+	t.opts.DedupWindow.Restore(st.DedupWindow)
 }
 
 // persistState saves the current position, recording pagingToken as the resume
@@ -1838,6 +2067,9 @@ func (t *Tailer) persistState(pagingToken string, ledger uint32) error {
 		LastID:         t.lastID,
 		UpdatedAt:      t.opts.Clock.Now(),
 		CheckpointMode: t.checkpointMode,
+	}
+	if t.opts.DedupPersist > 0 {
+		st.DedupWindow = t.opts.DedupWindow.Snapshot(t.opts.DedupPersist)
 	}
 	if err := t.opts.State.Save(st); err != nil {
 		return fmt.Errorf("persisting stream position: %w", err)
