@@ -2171,8 +2171,12 @@ func runStream(
 	if startFrom == 0 && opts.StartCursor == "" {
 		if opts.State != nil {
 			saved, err := opts.State.Load()
-			if err == nil && saved.PagingToken != "" && saved.Ledger != 0 {
+			if err == nil && saved.Ledger != 0 && (saved.PagingToken != "" || saved.Source == cmd.Name()) {
 				startFrom = saved.Ledger
+				if sf.resume && !sf.quiet {
+					fmt.Fprintf(stderr, "prism: resuming %s from %s (ledger %d)\n",
+						cmd.Name(), sf.stateFile, saved.Ledger)
+				}
 			}
 		}
 		if startFrom == 0 {

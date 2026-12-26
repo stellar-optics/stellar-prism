@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -190,4 +191,113 @@ func cliFirstLedger(t *testing.T, line string) uint32 {
 		t.Fatalf("not valid JSON: %v\n%s", err, line)
 	}
 	return rec.Ledger
+}
+
+// TestRewindCommandByDurationAndResume verifies the full workflow from #242:
+// `prism rewind --state-file state.json --by 1h` resets the cursor back by 720
+// ledgers, and the next `prism events --state-file state.json --resume` picks
+// up from that rewound ledger.
+func TestRewindCommandByDurationAndResume(t *testing.T) {
+	// Populate 750 events across ledgers 10000..10749 so rewinding by 1h (720
+	// ledgers) from ledger 10749 lands cleanly on ledger 10029.
+	events := fakerpc.MakeEvents(10000, 750)
+	srv := fakerpc.NewServer(events, fakerpc.WithPageLimit(250))
+	withFake(t, srv)
+
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	if _, _, err := run(t, "events", "--from", "10000", "--state-file", statePath, "--json"); err != nil {
+		t.Fatalf("initial events run error = %v", err)
+	}
+
+	out, _, err := run(t, "rewind", "--state-file", statePath, "--by", "1h")
+	if err != nil {
+		t.Fatalf("rewind --by 1h error = %v", err)
+	}
+	if !strings.Contains(out, "ledger 10029") {
+		t.Errorf("rewind output = %q, want it to report ledger 10029", out)
+	}
+
+	// Next `prism events --resume` must pick up from ledger 10029.
+	stdout, stderr, err := run(t, "events", "--state-file", statePath, "--resume", "--json")
+	if err != nil {
+		t.Fatalf("resumed events run error = %v", err)
+	}
+	if !strings.Contains(stderr, "10029") {
+		t.Errorf("stderr = %q, want it to mention resuming from ledger 10029", stderr)
+	}
+	lines := nonEmptyLines(stdout)
+	wantCount := 10749 - 10029 + 1
+	if len(lines) != wantCount {
+		t.Fatalf("resumed run emitted %d records, want %d", len(lines), wantCount)
+	}
+	if got := cliFirstLedger(t, lines[0]); got != 10029 {
+		t.Errorf("first resumed record is at ledger %d, want 10029", got)
+	}
+}
+
+// TestRewindCommandByLedgerCount verifies rewinding a state file by a bare
+// ledger count via --by and resuming from the rewound ledger.
+func TestRewindCommandByLedgerCount(t *testing.T) {
+	events := fakerpc.MakeEvents(2000, 10)
+	srv := fakerpc.NewServer(events, fakerpc.WithPageLimit(10))
+	withFake(t, srv)
+
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	if _, _, err := run(t, "events", "--from", "2000", "--state-file", statePath, "--json"); err != nil {
+		t.Fatalf("initial events run error = %v", err)
+	}
+
+	out, _, err := run(t, "rewind", "--state-file", statePath, "--by", "4")
+	if err != nil {
+		t.Fatalf("rewind --by 4 error = %v", err)
+	}
+	if !strings.Contains(out, "ledger 2005") {
+		t.Errorf("rewind output = %q, want it to report ledger 2005", out)
+	}
+
+	stdout, _, err := run(t, "events", "--state-file", statePath, "--resume", "--json")
+	if err != nil {
+		t.Fatalf("resumed events run error = %v", err)
+	}
+	lines := nonEmptyLines(stdout)
+	if len(lines) != 5 {
+		t.Fatalf("resumed run emitted %d records, want 5", len(lines))
+	}
+	if got := cliFirstLedger(t, lines[0]); got != 2005 {
+		t.Errorf("first resumed record is at ledger %d, want 2005", got)
+	}
+}
+
+// TestRewindCommandValidation covers invalid flag combinations and bad --by
+// values.
+func TestRewindCommandValidation(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	sf, err := stream.OpenStateFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sf.Save(stream.State{Source: "events", Ledger: 500, PagingToken: "tok", LastID: "tok"}); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{name: "missing state-file", args: []string{"rewind", "--by", "1h"}},
+		{name: "missing distance", args: []string{"rewind", "--state-file", statePath}},
+		{name: "conflicting by and back", args: []string{"rewind", "--state-file", statePath, "--by", "10", "--back", "10"}},
+		{name: "conflicting by and to-ledger", args: []string{"rewind", "--state-file", statePath, "--by", "10", "--to-ledger", "100"}},
+		{name: "zero by", args: []string{"rewind", "--state-file", statePath, "--by", "0"}},
+		{name: "negative by", args: []string{"rewind", "--state-file", statePath, "--by", "-1h"}},
+		{name: "invalid by", args: []string{"rewind", "--state-file", statePath, "--by", "nonsense"}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, _, err := run(t, tc.args...); err == nil {
+				t.Fatalf("run(%v) error = nil, want a validation error", tc.args)
+			}
+		})
+	}
 }
