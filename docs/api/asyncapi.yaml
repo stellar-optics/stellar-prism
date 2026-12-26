@@ -342,6 +342,9 @@ components:
         all:
           type: boolean
           description: With `action` unsubscribe, drop every contract and topic.
+        resume_from:
+          type: string
+          description: Record ID to resume from when `action` is "resume".
     SubscriptionReply:
       type: object
       required: [action, activeContracts, activeTopics]

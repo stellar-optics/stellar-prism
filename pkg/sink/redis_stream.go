@@ -2,11 +2,8 @@ package sink
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"fmt"
 	"hash/fnv"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -78,32 +75,11 @@ func NewRedisStreamSink(opts RedisStreamOptions) (*RedisStreamSink, error) {
 		if strings.TrimSpace(opts.URL) == "" {
 			return nil, fmt.Errorf("redis stream: URL or Client is required")
 		}
-		var tlsCfg *tls.Config
-		if opts.TLSCAFile != "" || opts.TLSCertFile != "" || opts.TLSInsecureSkipVerify {
-			tlsCfg = &tls.Config{
-				MinVersion:         tls.VersionTLS12,
-				InsecureSkipVerify: opts.TLSInsecureSkipVerify, //nolint:gosec // explicit operator opt-in
-			}
-			if opts.TLSCAFile != "" {
-				caPEM, err := os.ReadFile(opts.TLSCAFile)
-				if err != nil {
-					return nil, fmt.Errorf("redis stream: reading CA file: %w", err)
-				}
-				pool := x509.NewCertPool()
-				if !pool.AppendCertsFromPEM(caPEM) {
-					return nil, fmt.Errorf("redis stream: no valid certificates in %s", opts.TLSCAFile)
-				}
-				tlsCfg.RootCAs = pool
-			}
-			if opts.TLSCertFile != "" {
-				cert, err := tls.LoadX509KeyPair(opts.TLSCertFile, opts.TLSKeyFile)
-				if err != nil {
-					return nil, fmt.Errorf("redis stream: loading client keypair: %w", err)
-				}
-				tlsCfg.Certificates = []tls.Certificate{cert}
-			}
-		}
-		rc, err := state.NewRedisClientWithTLS(opts.URL, tlsCfg)
+		rc, err := state.NewRedisClientWithOptions(opts.URL, state.RedisOptions{
+			CAFile:   opts.TLSCAFile,
+			CertFile: opts.TLSCertFile,
+			KeyFile:  opts.TLSKeyFile,
+		})
 		if err != nil {
 			return nil, fmt.Errorf("redis stream: %w", err)
 		}

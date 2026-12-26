@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/stellar/go-stellar-sdk/xdr"
+
 	"github.com/stellar-optics/stellar-xdr-lens/pkg/lens"
 	lensformat "github.com/stellar-optics/stellar-xdr-lens/pkg/lens/format"
 )
@@ -607,6 +609,28 @@ func globToRegexpPattern(pat string) string {
 // envelope `--json` emits, so the text patterns run against is the text users
 // already see. Constructed once; the formatter is immutable in use.
 var topicJSONFmt = lensformat.NewJSONFormatter(lensformat.WithIndent(""))
+
+// TopicSegmentMatches reports whether a single base64-encoded ScVal topic
+// segment matches target, comparing against the raw base64, decoded leaf
+// values (symbols, strings, addresses, numbers, booleans), and the decoded
+// JSON envelope.
+func TopicSegmentMatches(segment, target string) bool {
+	if segment == target {
+		return true
+	}
+	for _, candidate := range topicCandidateTexts(segment) {
+		if candidate == target {
+			return true
+		}
+	}
+	var val xdr.ScVal
+	if err := xdr.SafeUnmarshalBase64(segment, &val); err == nil && val.Type == xdr.ScValTypeScvAddress && val.Address != nil {
+		if addr, err := val.Address.String(); err == nil && addr == target {
+			return true
+		}
+	}
+	return false
+}
 
 // topicCandidateTexts returns every text one base64 topic segment may be
 // matched against: the string leaves of the decoded envelope (skipping the

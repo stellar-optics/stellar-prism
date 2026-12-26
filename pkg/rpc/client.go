@@ -97,14 +97,76 @@ func ResolveURL(flagValue string) string {
 func ResolveURLs(flagValues []string) []string {
 	urls := cleanURLs(flagValues)
 	if len(urls) > 0 {
+		expanded := expandSRVURLs(urls)
+		if len(expanded) > 0 {
+			return expanded
+		}
 		return urls
 	}
 	if env := strings.TrimSpace(os.Getenv(URLEnvVar)); env != "" {
 		if urls := cleanURLs(strings.Split(env, ",")); len(urls) > 0 {
+			expanded := expandSRVURLs(urls)
+			if len(expanded) > 0 {
+				return expanded
+			}
 			return urls
 		}
 	}
 	return []string{DefaultURL}
+}
+
+// expandSRVURLs expands any srv:// or srv+http:// URLs in the list using
+// ResolveSRV. Non-SRV URLs are passed through unchanged.
+func expandSRVURLs(urls []string) []string {
+	var result []string
+	for _, u := range urls {
+		u = strings.TrimSpace(u)
+		if strings.HasPrefix(u, "srv+") {
+			// srv+http:// or srv+https://
+			rest := u[4:]
+			// Determine scheme from the inner URL.
+			scheme := "https"
+			if strings.HasPrefix(rest, "http://") {
+				scheme = "http"
+			}
+			// Extract domain from the inner URL.
+			domain := rest
+			if i := strings.Index(domain, "://"); i >= 0 {
+				domain = domain[i+3:]
+			}
+			if i := strings.IndexAny(domain, "/?#"); i >= 0 {
+				domain = domain[:i]
+			}
+			// Remove port if present.
+			if i := strings.LastIndex(domain, ":"); i >= 0 {
+				domain = domain[:i]
+			}
+			resolved, err := ResolveSRV(domain, scheme)
+			if err != nil {
+				// On failure, keep the original URL.
+				result = append(result, u)
+				continue
+			}
+			result = append(result, resolved...)
+		} else if strings.HasPrefix(u, "srv://") {
+			domain := u[6:]
+			if i := strings.IndexAny(domain, "/?#"); i >= 0 {
+				domain = domain[:i]
+			}
+			if i := strings.LastIndex(domain, ":"); i >= 0 {
+				domain = domain[:i]
+			}
+			resolved, err := ResolveSRV(domain, "https")
+			if err != nil {
+				result = append(result, u)
+				continue
+			}
+			result = append(result, resolved...)
+		} else {
+			result = append(result, u)
+		}
+	}
+	return result
 }
 
 func cleanURLs(values []string) []string {
@@ -117,24 +179,54 @@ func cleanURLs(values []string) []string {
 	return urls
 }
 
+// SRVResolver is the function used to resolve SRV records. It is injectable
+// for testing.
+type SRVResolver func(service, proto, domain string) (string, []*net.SRV, error)
+
+// DefaultSRVResolver uses net.LookupSRV.
+var DefaultSRVResolver SRVResolver = func(service, proto, domain string) (string, []*net.SRV, error) {
+	return net.LookupSRV(service, proto, domain)
+}
+
+// srvResolver is the resolver used by ResolveSRV. Tests can override it.
+var srvResolver = DefaultSRVResolver
+
 // ResolveSRV resolves the DNS SRV records for domain (the _rpc._tcp.<domain>
-// records published by a clustered RPC deployment) and returns one https URL
-// per advertised node. It is how a fleet of prism instances can share a
-// single hostname and still spread across the cluster behind it.
-func ResolveSRV(domain string) ([]string, error) {
-	_, records, err := net.LookupSRV("rpc", "tcp", domain)
+// records published by a clustered RPC deployment) and returns one URL
+// per advertised node, ordered by priority and spread by weight (RFC 2782).
+//
+// The scheme parameter selects the URL scheme: "https" (default) or "http".
+// It is how a fleet of prism instances can share a single hostname and still
+// spread across the cluster behind it.
+func ResolveSRV(domain string, scheme ...string) ([]string, error) {
+	s := "https"
+	if len(scheme) > 0 && scheme[0] != "" {
+		s = scheme[0]
+	}
+
+	_, records, err := srvResolver("rpc", "tcp", domain)
 	if err != nil {
 		return nil, fmt.Errorf("srv lookup for %s: %w", domain, err)
 	}
 
+	// net.LookupSRV already returns records sorted by priority and
+	// randomised by weight. We preserve that order.
 	urls := make([]string, 0, len(records))
 	for _, srv := range records {
 		// SRV targets are absolute names, so they carry a trailing dot that
 		// must be trimmed before the host is used in a URL.
 		target := strings.TrimSuffix(srv.Target, ".")
-		urls = append(urls, fmt.Sprintf("https://%s:%d", target, srv.Port))
+		urls = append(urls, fmt.Sprintf("%s://%s:%d", s, target, srv.Port))
 	}
 	return urls, nil
+}
+
+// ResolveSRVWithResolver resolves SRV records using the given resolver.
+func ResolveSRVWithResolver(resolver SRVResolver, domain string, scheme ...string) ([]string, error) {
+	old := srvResolver
+	srvResolver = resolver
+	defer func() { srvResolver = old }()
+	return ResolveSRV(domain, scheme...)
 }
 
 // SDKClient adapts the Stellar SDK's RPC client to the Client interface.

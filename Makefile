@@ -1,4 +1,4 @@
-.PHONY: test test-e2e bench lint fmt docs build
+.PHONY: test test-e2e bench bench-ci bench-compare lint fmt docs build
 
 test:
 	go test -v -race ./...

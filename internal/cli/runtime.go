@@ -184,7 +184,7 @@ func leaderElection(ctx context.Context, sf *streamFlags, health *stream.HealthM
 		if redisURL == "" {
 			redisURL = os.Getenv("PRISM_STATE_REDIS_URL")
 		}
-		client, err := redisstate.NewRedisClient(redisURL)
+		client, err := redisstate.NewRedisClientWithOptions(redisURL, redisClientOptions(sf))
 		if err != nil {
 			return nil, fmt.Errorf("opening redis HA connection: %w", err)
 		}
