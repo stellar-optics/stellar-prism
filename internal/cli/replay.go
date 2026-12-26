@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -166,7 +168,7 @@ func runReplay(ctx context.Context, g *globalFlags, rf *replayFlags, stdout, std
 				return
 			}
 
-			metas, err := fetchAndParseCheckpoint(ctx, httpClient, rf.archiveURL, chkSeq)
+			metas, err := fetchAndParseCheckpoint(ctx, httpClient, rf.archiveURL, chkSeq, rf.startLedger, rf.endLedger)
 			resultsChan <- checkpointResult{checkpoint: chkSeq, metas: metas, err: err}
 		}(chk)
 	}
@@ -231,7 +233,7 @@ func checkpointRelativePaths(chk uint32) []string {
 	}
 }
 
-func fetchAndParseCheckpoint(ctx context.Context, client *http.Client, baseURL string, chk uint32) ([]xdr.LedgerCloseMeta, error) {
+func fetchAndParseCheckpoint(ctx context.Context, client *http.Client, baseURL string, chk, startLedger, endLedger uint32) ([]xdr.LedgerCloseMeta, error) {
 	relPaths := checkpointRelativePaths(chk)
 	var lastErr error
 
@@ -241,9 +243,16 @@ func fetchAndParseCheckpoint(ctx context.Context, client *http.Client, baseURL s
 			lastErr = err
 			continue
 		}
-		defer r.Close()
 
-		metas, err := parseLedgerCloseMetaStream(r)
+		var metas []xdr.LedgerCloseMeta
+		err = streamLedgerCloseMeta(r, rel, defaultMaxReplayRecordBytes, func(meta xdr.LedgerCloseMeta) error {
+			seq := meta.LedgerSequence()
+			if seq >= startLedger && seq <= endLedger {
+				metas = append(metas, meta)
+			}
+			return nil
+		})
+		_ = r.Close()
 		if err != nil {
 			return nil, fmt.Errorf("decoding %s: %w", rel, err)
 		}
@@ -286,65 +295,151 @@ func openArchiveResource(ctx context.Context, client *http.Client, baseURL, relP
 	return os.Open(fullPath)
 }
 
+// defaultMaxReplayRecordBytes bounds the maximum decompressed size of a single
+// LedgerCloseMeta record read from a gzip archive to prevent OOM on
+// decompression bombs or malformed length prefixes.
+const defaultMaxReplayRecordBytes int64 = 64 << 20
+
+func formatReplayParseError(fileLabel string, line int, err error) error {
+	if fileLabel != "" {
+		return fmt.Errorf("%s: line %d: %w", fileLabel, line, err)
+	}
+	return fmt.Errorf("line %d: %w", line, err)
+}
+
 func parseLedgerCloseMetaStream(r io.Reader) ([]xdr.LedgerCloseMeta, error) {
+	var metas []xdr.LedgerCloseMeta
+	if err := streamLedgerCloseMeta(r, "", defaultMaxReplayRecordBytes, func(meta xdr.LedgerCloseMeta) error {
+		metas = append(metas, meta)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return metas, nil
+}
+
+// streamLedgerCloseMeta decompresses and decodes LedgerCloseMeta records from r
+// in a streaming fashion without buffering the full decompressed payload in memory.
+func streamLedgerCloseMeta(r io.Reader, fileLabel string, maxRecordBytes int64, fn func(xdr.LedgerCloseMeta) error) error {
+	if maxRecordBytes <= 0 {
+		maxRecordBytes = defaultMaxReplayRecordBytes
+	}
+
 	gz, err := gzip.NewReader(r)
 	if err != nil {
-		return nil, fmt.Errorf("decompressing gzip: %w", err)
+		return formatReplayParseError(fileLabel, 1, fmt.Errorf("decompressing gzip: %w", err))
 	}
 	defer gz.Close()
 
-	// Read all decompressed bytes
-	decompressed, err := io.ReadAll(gz)
-	if err != nil {
-		return nil, fmt.Errorf("reading decompressed data: %w", err)
+	br := bufio.NewReaderSize(gz, 64*1024)
+	hdr, err := br.Peek(4)
+	if errors.Is(err, io.EOF) && len(hdr) == 0 {
+		return nil
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		return formatReplayParseError(fileLabel, 1, fmt.Errorf("reading decompressed data: %w", err))
+	}
+	if len(hdr) < 4 {
+		return formatReplayParseError(fileLabel, 1, fmt.Errorf("truncated XDR stream (%d bytes)", len(hdr)))
 	}
 
-	if len(decompressed) == 0 {
-		return nil, nil
+	// Unframed LedgerCloseMeta begins with the 4-byte union discriminant V (0, 1, or 2).
+	// Framed XDR records begin with an RFC 5531 record-marking header where bit 31
+	// is the last-fragment flag or the fragment length is >= 4.
+	firstWord := binary.BigEndian.Uint32(hdr)
+	if (firstWord&0x80000000) == 0 && firstWord <= 2 {
+		return streamUnframedLedgerCloseMeta(br, fileLabel, maxRecordBytes, fn)
 	}
-
-	// Try framed decoding first
-	streamReader := io.NopCloser(bytes.NewReader(decompressed))
-	xdrStream := xdr.NewStream(streamReader)
-	var metas []xdr.LedgerCloseMeta
-
-	for {
-		var meta xdr.LedgerCloseMeta
-		err := xdrStream.ReadOne(&meta)
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			// If framed parsing failed on first element, fallback to unframed decoding
-			if len(metas) == 0 {
-				return parseUnframedLedgerCloseMeta(decompressed)
-			}
-			return nil, fmt.Errorf("reading framed XDR: %w", err)
-		}
-		metas = append(metas, meta)
-	}
-
-	if len(metas) > 0 {
-		return metas, nil
-	}
-	return parseUnframedLedgerCloseMeta(decompressed)
+	return streamFramedLedgerCloseMeta(br, fileLabel, maxRecordBytes, fn)
 }
 
-func parseUnframedLedgerCloseMeta(b []byte) ([]xdr.LedgerCloseMeta, error) {
-	reader := bytes.NewReader(b)
-	var metas []xdr.LedgerCloseMeta
-	for reader.Len() > 0 {
-		var meta xdr.LedgerCloseMeta
-		_, err := xdr.Unmarshal(reader, &meta)
-		if err != nil {
+func streamFramedLedgerCloseMeta(br *bufio.Reader, fileLabel string, maxRecordBytes int64, fn func(xdr.LedgerCloseMeta) error) error {
+	var recBuf bytes.Buffer
+
+	for line := 1; ; line++ {
+		if _, err := br.Peek(1); err != nil {
 			if errors.Is(err, io.EOF) {
-				break
+				return nil
 			}
-			return nil, fmt.Errorf("unframed XDR unmarshal: %w", err)
+			return formatReplayParseError(fileLabel, line, fmt.Errorf("reading framed XDR header: %w", err))
 		}
-		metas = append(metas, meta)
+
+		recBuf.Reset()
+		if err := readFramedXDRRecord(br, maxRecordBytes, &recBuf); err != nil {
+			return formatReplayParseError(fileLabel, line, err)
+		}
+
+		var meta xdr.LedgerCloseMeta
+		r := bytes.NewReader(recBuf.Bytes())
+		if _, err := xdr.Unmarshal(r, &meta); err != nil {
+			return formatReplayParseError(fileLabel, line, fmt.Errorf("reading framed XDR: %w", err))
+		}
+		if r.Len() != 0 {
+			return formatReplayParseError(fileLabel, line, fmt.Errorf("reading framed XDR: %d trailing bytes in record", r.Len()))
+		}
+		if err := fn(meta); err != nil {
+			return err
+		}
 	}
-	return metas, nil
+}
+
+func readFramedXDRRecord(r io.Reader, maxRecordBytes int64, dst *bytes.Buffer) error {
+	var hdrBuf [4]byte
+	var total int64
+
+	for {
+		if _, err := io.ReadFull(r, hdrBuf[:]); err != nil {
+			if errors.Is(err, io.EOF) {
+				return io.ErrUnexpectedEOF
+			}
+			return fmt.Errorf("reading framed XDR header: %w", err)
+		}
+
+		hdr := binary.BigEndian.Uint32(hdrBuf[:])
+		last := (hdr & 0x80000000) != 0
+		fragLen := int64(hdr & 0x7fffffff)
+
+		if total+fragLen > maxRecordBytes {
+			return fmt.Errorf("framed record size %d exceeds maximum %d bytes", total+fragLen, maxRecordBytes)
+		}
+
+		if fragLen > 0 {
+			n, err := io.CopyN(dst, r, fragLen)
+			total += n
+			if err != nil {
+				return fmt.Errorf("reading framed XDR payload: %w", err)
+			}
+		}
+
+		if last {
+			return nil
+		}
+	}
+}
+
+func streamUnframedLedgerCloseMeta(br *bufio.Reader, fileLabel string, maxRecordBytes int64, fn func(xdr.LedgerCloseMeta) error) error {
+	lr := &io.LimitedReader{R: br, N: maxRecordBytes}
+
+	for line := 1; ; line++ {
+		if _, err := br.Peek(1); err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return formatReplayParseError(fileLabel, line, fmt.Errorf("reading decompressed data: %w", err))
+		}
+
+		lr.N = maxRecordBytes
+		var meta xdr.LedgerCloseMeta
+		if _, err := xdr.Unmarshal(lr, &meta); err != nil {
+			if lr.N == 0 {
+				return formatReplayParseError(fileLabel, line, fmt.Errorf("record exceeds maximum size of %d bytes", maxRecordBytes))
+			}
+			return formatReplayParseError(fileLabel, line, fmt.Errorf("unframed XDR unmarshal: %w", err))
+		}
+		if err := fn(meta); err != nil {
+			return err
+		}
+	}
 }
 
 func ledgerCloseMetaToRecord(m xdr.LedgerCloseMeta) (stream.Record, error) {

@@ -63,9 +63,10 @@ prism ledgers [flags]
       --cloud-batch-timeout duration              archive a partial chunk after this long (0 disables the timer) (default 30s)
       --cloud-bucket string                       object store bucket for archival uploads
       --cloud-compress                            gzip archived chunks and name them .ndjson.gz (default true)
+      --cloud-path-style                          use path-style S3 addressing instead of virtual-hosted style (default true)
       --cloud-prefix string                       key prefix for archived objects (default "prism")
       --cloud-provider string                     object store provider: "s3" or "gcs" (default "s3")
-      --cloud-region string                       S3 signing region (default us-east-1)
+      --cloud-region string                       S3 signing region (default from AWS SDK config or us-east-1)
       --cloud-url string                          object store endpoint for archival uploads (default GCS: https://storage.googleapis.com)
       --compact                                   print only the header line for each record, omitting decoded payloads
       --consensus                                 extract signed consensus value and close delta diagnostics (headers do not prove quorum health)
@@ -99,6 +100,14 @@ prism ledgers [flags]
       --kafka-brokers strings                     Kafka broker addresses (comma-separated); requires --kafka-topic
       --kafka-headers                             attach prism-* metadata headers to Kafka messages (default true)
       --kafka-partition-by string                 Kafka message key: "contract" keeps one contract's records ordered on one partition, "tx" keys by transaction hash, "record" keys by record ID (default "contract")
+      --kafka-schema-registry-ca string           CA certificate PEM file for Schema Registry TLS
+      --kafka-schema-registry-cert string         client certificate PEM file for Schema Registry mTLS
+      --kafka-schema-registry-insecure            skip TLS certificate verification for Schema Registry
+      --kafka-schema-registry-key string          client private key PEM file for Schema Registry mTLS
+      --kafka-schema-registry-password string     Schema Registry HTTP Basic auth password (default $PRISM_SCHEMA_REGISTRY_PASSWORD)
+      --kafka-schema-registry-token string        Schema Registry Bearer token (default $PRISM_SCHEMA_REGISTRY_TOKEN)
+      --kafka-schema-registry-url string          Confluent-compatible Schema Registry URL (required for avro and protobuf)
+      --kafka-schema-registry-user string         Schema Registry HTTP Basic auth username
       --kafka-topic string                        publish records as JSON to this Kafka topic instead of stdout; requires --kafka-brokers
       --kms-key-id string                         alias for --state-kms-key-id: the key to use in the key management service
   -n, --limit int                                 stop after this many records (0 means unlimited)
@@ -178,12 +187,25 @@ prism ledgers [flags]
       --sink-fanout-overflow string               what --sink-fanout-async does when a sink buffer is full: "block", "drop" or "dlq" (default "block")
       --sink-file-rotate string                   also write records to this file, rotating on size or date boundaries
       --sink-file-rotate-compress                 gzip rotated --sink-file-rotate archives in the background (default true)
+      --sink-kafka-format string                  Kafka message value encoding: "json", "avro", or "protobuf" (default "json")
+      --sink-kinesis-batch-size int               records per Kinesis PutRecords API call (1-500) (default 500)
+      --sink-kinesis-endpoint string              override Amazon Kinesis endpoint URL
+      --sink-kinesis-flush-interval duration      flush a partial Kinesis batch after this interval (0 disables the timer) (default 250ms)
+      --sink-kinesis-max-retries int              max retries for per-record Kinesis PutRecords partial failures (default 3)
+      --sink-kinesis-partition-by string          Kinesis PartitionKey strategy: "contract", "tx", or "record" (default "contract")
+      --sink-kinesis-stream string                Amazon Kinesis Data Stream name or ARN
       --sink-nats string                          NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file)
       --sink-nats-file string                     read the value of --sink-nats from this file (keeps the secret off the command line)
       --sink-nats-url string                      alias for --sink-nats
       --sink-nats-url-file string                 read the value of --sink-nats-url from this file (keeps the secret off the command line)
       --sink-parquet-dir string                   write partitioned Parquet files under this directory
       --sink-pubsub-topic string                  Google Pub/Sub topic as projects/PROJECT/topics/TOPIC
+      --sink-redis-auto-id                        let Redis assign * stream IDs instead of idempotent IDs derived from record ID
+      --sink-redis-batch-size int                 records per pipelined Redis XADD batch (default 100)
+      --sink-redis-flush-interval duration        flush a partial Redis Streams batch after this interval (0 disables the timer) (default 250ms)
+      --sink-redis-maxlen int                     approximate MAXLEN ~ cap for --sink-redis-stream (0 disables trimming)
+      --sink-redis-stream string                  Redis Stream key for XADD output (requires --sink-redis-url)
+      --sink-redis-url string                     Redis URL for Redis Streams output (redis:// or rediss://)
       --sink-region string                        AWS region (uses SDK defaults when empty)
       --sink-sns-topic string                     AWS SNS topic ARN
       --sink-sqs-queue string                     AWS SQS queue URL
@@ -191,15 +213,23 @@ prism ledgers [flags]
       --sink-zmq string                           deprecated alias for --sink-zmq-pub
       --sink-zmq-pub string                       bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc)
       --state-file string                         record cursor metadata in this file, so a later run can resume from it
+      --state-kms-endpoint string                 override the KMS endpoint URL
       --state-kms-key-id string                   the key to use in the key management service (an ARN for AWS, a resource name for GCP)
       --state-kms-provider string                 encrypt the state file with a key management service: "aws" or "gcp"
-      --state-kms-region string                   region of the AWS key (default us-east-1, else $AWS_REGION)
+      --state-kms-region string                   region of the AWS key (default from AWS SDK config or us-east-1)
       --state-kms-token-env string                environment variable holding the OAuth token used to reach the GCP key service (default "GOOGLE_OAUTH_ACCESS_TOKEN")
       --state-passphrase-env string               encrypt the state file with a passphrase read from this environment variable
       --state-passphrase-file string              encrypt the state file with a passphrase read from this file
       --state-pg string                           alias for --pg-dsn: PostgreSQL DSN for a durable cursor (also --state-pg-file)
       --state-pg-file string                      read the value of --state-pg from this file (keeps the secret off the command line)
+      --state-redis-ca string                     path to PEM CA bundle for verifying Redis TLS certificates
+      --state-redis-cert string                   path to PEM client certificate for Redis mTLS
+      --state-redis-cert-key string               alias for --state-redis-key-file
+      --state-redis-cluster                       enable Redis Cluster MOVED/ASK redirect handling
       --state-redis-key string                    Redis key for durable cursor metadata (default prism:cursor:<stream_name>)
+      --state-redis-key-file string               path to PEM client private key for Redis mTLS (also --state-redis-cert-key)
+      --state-redis-sentinel strings              Redis Sentinel address(es) (host:port) for master discovery
+      --state-redis-sentinel-master string        Redis Sentinel master name
       --state-redis-url string                    Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file)
       --state-redis-url-file string               read the value of --state-redis-url from this file (keeps the secret off the command line)
       --stats                                     print a run summary on exit: records processed, duplicates dropped, retries and elapsed time
@@ -232,36 +262,53 @@ prism ledgers [flags]
 ### Options inherited from parent commands
 
 ```
-      --color string                  when to colourise output: "auto", "always" or "never" (default "auto")
-      --config string                 explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md
-      --dry-run                       validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming
-  -H, --header stringArray            custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS)
-      --highlight string              alias for --highlight-regex
-      --highlight-regex string        highlight terminal text matching this regular expression
-      --insecure-skip-network-check   skip RPC network passphrase validation
-      --metrics-port int              serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence)
-      --network string                expected Stellar network: testnet, mainnet, futurenet, or standalone (default "testnet")
-      --otel-endpoint string          OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry)
-      --otel-metrics                  export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set (default true)
-      --otel-sample-rate float        fraction of traces to sample, between 0 and 1 (default 1)
-      --pprof-port int                serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables)
-      --rpc-max-lag uint32            maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing (default 10)
-      --rpc-timeout duration          timeout for a single RPC call (default 30s)
-      --rpc-url stringArray           Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org)
-      --rules string                  load dynamic event alert rules from a YAML file
-      --serve-auth-token string       require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN)
-      --serve-grpc string             serve gRPC PrismStream at this listen address
-      --serve-sse string              broadcast SSE at this listen address (/events); retains 1024 records for replay
-      --serve-ws string               broadcast WebSocket events at this listen address (/events or /ws)
-      --sse string                    alias for --serve-sse
-      --strict-protocol               exit with an error before streaming if the RPC reports a protocol version newer than the supported range
-      --tls-auto-reload               dynamically reload TLS certificate on file change
-      --tls-cert string               path to TLS certificate file (PEM)
-      --tls-client-ca string          require and verify client certificates signed by this CA (PEM); enables mTLS
-      --tls-key string                path to TLS private key file (PEM)
-      --wire-log string               write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr)
-      --wire-log-max-body int         maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture)
-      --ws string                     alias for --serve-ws
+      --color string                            when to colourise output: "auto", "always" or "never" (default "auto")
+      --config string                           explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md
+      --dry-run                                 validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming
+      --grpc-queue-size int                     per-subscriber buffer size (0 uses default)
+      --grpc-slow-client string                 policy for slow gRPC client: drop or disconnect (default "disconnect")
+  -H, --header stringArray                      custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS)
+      --highlight string                        alias for --highlight-regex
+      --highlight-regex string                  highlight terminal text matching this regular expression
+      --insecure-skip-network-check             skip RPC network passphrase validation
+      --metrics-port int                        serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence)
+      --network string                          expected Stellar network: testnet, mainnet, futurenet, or standalone (default "testnet")
+      --otel-endpoint string                    OTLP/HTTP collector URL for traces and metrics, for example http://localhost:4318 (empty disables telemetry)
+      --otel-metrics                            export OpenTelemetry metrics over OTLP/HTTP alongside traces when --otel-endpoint is set (default true)
+      --otel-sample-rate float                  fraction of traces to sample, between 0 and 1 (default 1)
+      --pprof-port int                          serve Go runtime profiles on http://127.0.0.1:PORT/debug/pprof/ (0 disables)
+      --rpc-max-lag uint32                      maximum ledgers a pooled RPC endpoint may lag behind the best known head before being excluded from routing (default 10)
+      --rpc-srv string                          DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool)
+      --rpc-srv-refresh duration                interval for re-resolving --rpc-srv DNS SRV records (default 5m) (default 5m0s)
+      --rpc-timeout duration                    timeout for a single RPC call (default 30s)
+      --rpc-url stringArray                     Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org)
+      --rules string                            load dynamic event alert rules from a YAML file
+      --serve-auth-token string                 require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN)
+      --serve-grpc string                       serve gRPC PrismStream at this listen address
+      --serve-grpc-keepalive-time duration      gRPC server keepalive ping interval (default 2m0s)
+      --serve-grpc-keepalive-timeout duration   gRPC server keepalive ping acknowledgement timeout (default 20s)
+      --serve-grpc-max-conn-age duration        maximum age of a gRPC connection before graceful close (default 30m0s)
+      --serve-grpc-max-conn-idle duration       maximum idle time before closing a gRPC connection (default 5m0s)
+      --serve-grpc-max-recv-bytes int           maximum gRPC receive message size in bytes (default 4194304)
+      --serve-grpc-max-send-bytes int           maximum gRPC send message size in bytes (default 16777216)
+      --serve-grpc-max-streams uint32           maximum concurrent gRPC streams per connection (default 128)
+      --serve-grpc-reflection                   enable gRPC server reflection (for grpcurl/debugging)
+      --serve-jwks-url string                   JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL)
+      --serve-jwt-audience string               expected JWT audience (aud) claim
+      --serve-jwt-issuer string                 expected JWT issuer (iss) claim
+      --serve-reflection string                 enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable)
+      --serve-sse string                        broadcast SSE at this listen address (/events); retains 1024 records for replay
+      --serve-token-file string                 path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE)
+      --serve-ws string                         broadcast WebSocket events at this listen address (/events or /ws)
+      --sse string                              alias for --serve-sse
+      --strict-protocol                         exit with an error before streaming if the RPC reports a protocol version newer than the supported range
+      --tls-auto-reload                         dynamically reload TLS certificate on file change
+      --tls-cert string                         path to TLS certificate file (PEM)
+      --tls-client-ca string                    require and verify client certificates signed by this CA (PEM); enables mTLS
+      --tls-key string                          path to TLS private key file (PEM)
+      --wire-log string                         write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr)
+      --wire-log-max-body int                   maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture)
+      --ws string                               alias for --serve-ws
 ```
 
 ### SEE ALSO

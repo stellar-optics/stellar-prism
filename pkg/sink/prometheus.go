@@ -65,6 +65,7 @@ type Prometheus struct {
 	latencyCount   uint64
 	lastLedger     uint32
 	authRejections uint64
+	authClients    map[authClientMetricKey]uint64
 
 	// Events processed counts the records that reached this sink, which is
 	// the throughput an operator watches during ingestion.
@@ -89,12 +90,19 @@ type Prometheus struct {
 
 	// rpcEndpoints holds the latest per-endpoint pool head, lag, and state.
 	rpcEndpoints []rpc.EndpointStatus
+
+	// grpcDroppedRecords is the number of records dropped by gRPC subscribers
+	// due to full queues.
+	grpcDroppedRecords uint64
 	// rpcEndpoint is the primary RPC endpoint reported on prism_rpc_info.
 	rpcEndpoint string
 	// health, when set, is aggregated into the same scrape so one
 	// /metrics endpoint returns sink, health, runtime and process
 	// metrics instead of two overlapping exporters.
 	health *stream.HealthMonitor
+
+	rateLimitWaits       uint64
+	rateLimitWaitSeconds float64
 
 	server *metricsServer
 	// buildInfo is the build identity reported by prism_build_info. When
@@ -293,11 +301,52 @@ func (p *Prometheus) RecordDropped(kind string) {
 	p.mu.Unlock()
 }
 
+type authClientMetricKey struct {
+	clientID  string
+	transport string
+	outcome   string
+}
+
+// RecordAuthClient counts one authenticated, rejected, rate-limited, or
+// scope-denied subscriber request by client ID, transport, and outcome.
+func (p *Prometheus) RecordAuthClient(clientID, transport, outcome string) {
+	if clientID == "" {
+		clientID = "anonymous"
+	}
+	p.mu.Lock()
+	if p.authClients == nil {
+		p.authClients = make(map[authClientMetricKey]uint64)
+	}
+	p.authClients[authClientMetricKey{clientID: clientID, transport: transport, outcome: outcome}]++
+	p.mu.Unlock()
+}
+
 // RecordAuthRejection counts one rejected unauthenticated subscriber request
 // on a served SSE, WebSocket or gRPC endpoint.
 func (p *Prometheus) RecordAuthRejection() {
 	p.mu.Lock()
 	p.authRejections++
+	p.mu.Unlock()
+}
+
+// SetGRPCDroppedRecords records the number of records dropped by gRPC
+// subscribers due to full queues.
+func (p *Prometheus) SetGRPCDroppedRecords(n uint64) {
+	p.mu.Lock()
+	p.grpcDroppedRecords = n
+	p.mu.Unlock()
+}
+
+// RecordRateLimitWait records a Retry-After backoff wait triggered by an HTTP
+// 429 response from an upstream RPC server.
+func (p *Prometheus) RecordRateLimitWait(d time.Duration) {
+	secs := d.Seconds()
+	if secs < 0 {
+		secs = 0
+	}
+	p.mu.Lock()
+	p.rateLimitWaits++
+	p.rateLimitWaitSeconds += secs
 	p.mu.Unlock()
 }
 
@@ -424,6 +473,48 @@ func (p *Prometheus) gather() string {
 		fmt.Fprintf(&b, "# HELP %s Rejected unauthenticated subscriber requests.\n", name)
 		fmt.Fprintf(&b, "# TYPE %s counter\n", name)
 		fmt.Fprintf(&b, "%s %d\n", name, p.authRejections)
+	}
+
+	{
+		name := p.namespace + "_grpc_dropped_records_total"
+		fmt.Fprintf(&b, "# HELP %s Records dropped by gRPC subscribers due to full queues.\n", name)
+		fmt.Fprintf(&b, "# TYPE %s counter\n", name)
+		fmt.Fprintf(&b, "%s %d\n", name, p.grpcDroppedRecords)
+	}
+
+	if p.rateLimitWaits > 0 {
+		waitsName := p.namespace + "_rpc_rate_limit_waits_total"
+		fmt.Fprintf(&b, "# HELP %s Rate-limit waits triggered by upstream Retry-After responses.\n", waitsName)
+		fmt.Fprintf(&b, "# TYPE %s counter\n", waitsName)
+		fmt.Fprintf(&b, "%s %d\n", waitsName, p.rateLimitWaits)
+
+		secsName := p.namespace + "_rpc_rate_limit_wait_seconds_total"
+		fmt.Fprintf(&b, "# HELP %s Cumulative seconds spent waiting on upstream Retry-After hints.\n", secsName)
+		fmt.Fprintf(&b, "# TYPE %s counter\n", secsName)
+		fmt.Fprintf(&b, "%s %s\n", secsName, formatFloat(p.rateLimitWaitSeconds))
+	}
+
+	if len(p.authClients) > 0 {
+		name := p.namespace + "_auth_requests_total"
+		fmt.Fprintf(&b, "# HELP %s Subscriber authorization outcomes by client_id, transport, and outcome.\n", name)
+		fmt.Fprintf(&b, "# TYPE %s counter\n", name)
+		keys := make([]authClientMetricKey, 0, len(p.authClients))
+		for k := range p.authClients {
+			keys = append(keys, k)
+		}
+		sort.Slice(keys, func(i, j int) bool {
+			if keys[i].clientID != keys[j].clientID {
+				return keys[i].clientID < keys[j].clientID
+			}
+			if keys[i].transport != keys[j].transport {
+				return keys[i].transport < keys[j].transport
+			}
+			return keys[i].outcome < keys[j].outcome
+		})
+		for _, k := range keys {
+			fmt.Fprintf(&b, "%s{client_id=%s,transport=%s,outcome=%s} %d\n",
+				name, promQuote(k.clientID), promQuote(k.transport), promQuote(k.outcome), p.authClients[k])
+		}
 	}
 
 	latency := p.namespace + "_ledger_latency_seconds"

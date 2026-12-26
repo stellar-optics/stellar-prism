@@ -101,7 +101,17 @@ func client(g *globalFlags, stderr io.Writer) (rpc.Client, func(), error) {
 		return nil, nil, err
 	}
 
+	// Resolve regular URLs, and if --rpc-srv is set, expand it into the pool.
 	urls := rpc.ResolveURLs(g.rpcURLs)
+	if g.rpcSRVDomain != "" {
+		srvURLs, err := rpc.ResolveSRV(g.rpcSRVDomain, "https")
+		if err != nil {
+			closeWire()
+			return nil, nil, fmt.Errorf("resolving --rpc-srv %s: %w", g.rpcSRVDomain, err)
+		}
+		// Prepend SRV URLs before the regular ones, so they get included in the pool.
+		urls = append(srvURLs, urls...)
+	}
 	var transport http.RoundTripper
 	if wire != nil {
 		transport = wire
@@ -113,13 +123,16 @@ func client(g *globalFlags, stderr io.Writer) (rpc.Client, func(), error) {
 	}
 
 	var c rpc.Client
-	if transport == nil && (g.rpcMaxLag == 0 || g.rpcMaxLag == rpc.DefaultPoolMaxLag) {
+	var poolOpts []rpc.PoolOption
+	if g.rpcMaxLag > 0 {
+		poolOpts = append(poolOpts, rpc.WithPoolMaxLag(g.rpcMaxLag))
+	}
+	if g.rpcSRVDomain != "" {
+		poolOpts = append(poolOpts, rpc.WithPoolSRVRefresh(g.rpcSRVDomain, "https", g.rpcSRVRefresh, rpc.DefaultSRVResolver))
+	}
+	if transport == nil && len(poolOpts) == 0 {
 		c, err = newClient(urls, g.timeout)
 	} else {
-		var poolOpts []rpc.PoolOption
-		if g.rpcMaxLag > 0 {
-			poolOpts = append(poolOpts, rpc.WithPoolMaxLag(g.rpcMaxLag))
-		}
 		c, err = newClientWithTransport(urls, g.timeout, transport, poolOpts...)
 	}
 	if err != nil {
@@ -223,19 +236,38 @@ func isTerminalWriter(w io.Writer) bool {
 
 // globalFlags holds options shared by every subcommand.
 type globalFlags struct {
-	dryRun           bool
-	serveSSE         string
-	serveWS          string
-	serveGRPC        string
-	tlsCert          string
-	tlsKey           string
-	tlsAutoReload    bool
-	tlsClientCA      string
-	serveAuthToken   string
-	onAuthReject     func()
-	network          string
-	skipNetworkCheck bool
-	strictProtocol   bool
+	dryRun                bool
+	serveSSE              string
+	serveWS               string
+	serveGRPC             string
+	serveReflection       string
+	grpcSlowClient        string
+	grpcQueueSize         int
+	tlsCert               string
+	tlsKey                string
+	tlsAutoReload         bool
+	tlsClientCA           string
+	serveAuthToken        string
+	serveAllowedOrigins   []string
+	serveTokenTTL         time.Duration
+	serveTokenScope       string
+	serveTokenFile        string
+	serveJWKSURL          string
+	serveJWTIssuer        string
+	serveJWTAudience      string
+	serveGRPCMaxRecvBytes int
+	serveGRPCMaxSendBytes int
+	serveGRPCMaxStreams   uint32
+	serveGRPCMaxConnIdle  time.Duration
+	serveGRPCMaxConnAge   time.Duration
+	serveGRPCKeepalive    time.Duration
+	serveGRPCKeepaliveTO  time.Duration
+	serveGRPCReflection   bool
+	onAuthReject          func()
+	onAuthClient          func(clientID, transport, outcome string)
+	network               string
+	skipNetworkCheck      bool
+	strictProtocol        bool
 	// color is one of "auto", "always" or "never", matching lens.
 	color string
 	// rpcURLs overrides the endpoints; empty falls back to the environment.
@@ -283,6 +315,9 @@ type globalFlags struct {
 	profilerFactory ProfilerFactory
 	// profiler is the running profiling server, if one was started.
 	profiler Profiler
+
+	rpcSRVDomain  string
+	rpcSRVRefresh time.Duration
 }
 
 // validateWireLog checks the debug wire-log options before a command opens a
@@ -412,6 +447,10 @@ redacted before anything is written.`,
 		"validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming")
 	root.PersistentFlags().StringArrayVar(&g.rpcURLs, "rpc-url", nil,
 		"Soroban RPC endpoint; repeat for a failover pool (default $"+rpc.URLEnvVar+", else "+rpc.DefaultURL+")")
+	root.PersistentFlags().StringVar(&g.rpcSRVDomain, "rpc-srv", "",
+		"DNS SRV domain for RPC endpoint discovery (expanded via ResolveSRV into the pool)")
+	root.PersistentFlags().DurationVar(&g.rpcSRVRefresh, "rpc-srv-refresh", 5*time.Minute,
+		"interval for re-resolving --rpc-srv DNS SRV records (default 5m)")
 	root.PersistentFlags().StringArrayVarP(&g.headers, "header", "H", nil,
 		`custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $`+rpc.HeadersEnvVar+`)`)
 	root.PersistentFlags().DurationVar(&g.timeout, "rpc-timeout", 30*time.Second,
@@ -447,11 +486,29 @@ redacted before anything is written.`,
 	root.PersistentFlags().StringVar(&g.serveWS, "ws", "", "alias for --serve-ws")
 	root.PersistentFlags().StringVar(&g.configFile, "config", "", "explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md")
 	root.PersistentFlags().StringVar(&g.serveGRPC, "serve-grpc", "", "serve gRPC PrismStream at this listen address")
+	root.PersistentFlags().StringVar(&g.serveReflection, "serve-reflection", "", "enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable)")
+	root.PersistentFlags().StringVar(&g.grpcSlowClient, "grpc-slow-client", "disconnect", "policy for slow gRPC client: drop or disconnect")
+	root.PersistentFlags().IntVar(&g.grpcQueueSize, "grpc-queue-size", 0, "per-subscriber buffer size (0 uses default)")
 	root.PersistentFlags().StringVar(&g.tlsCert, "tls-cert", "", "path to TLS certificate file (PEM)")
 	root.PersistentFlags().StringVar(&g.tlsKey, "tls-key", "", "path to TLS private key file (PEM)")
 	root.PersistentFlags().BoolVar(&g.tlsAutoReload, "tls-auto-reload", false, "dynamically reload TLS certificate on file change")
 	root.PersistentFlags().StringVar(&g.tlsClientCA, "tls-client-ca", "", "require and verify client certificates signed by this CA (PEM); enables mTLS")
 	root.PersistentFlags().StringVar(&g.serveAuthToken, "serve-auth-token", "", "require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN)")
+	root.PersistentFlags().StringSliceVar(&g.serveAllowedOrigins, "serve-allowed-origins", nil, "allowed Origin headers for served SSE and WebSocket endpoints")
+	root.PersistentFlags().DurationVar(&g.serveTokenTTL, "serve-token-ttl", 15*time.Minute, "lifetime for minted browser URL tokens")
+	root.PersistentFlags().StringVar(&g.serveTokenScope, "serve-token-scope", "*", "scope for minted browser URL tokens (sse, ws, or *)")
+	root.PersistentFlags().StringVar(&g.serveTokenFile, "serve-token-file", "", "path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE)")
+	root.PersistentFlags().StringVar(&g.serveJWKSURL, "serve-jwks-url", "", "JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL)")
+	root.PersistentFlags().StringVar(&g.serveJWTIssuer, "serve-jwt-issuer", "", "expected JWT issuer (iss) claim")
+	root.PersistentFlags().StringVar(&g.serveJWTAudience, "serve-jwt-audience", "", "expected JWT audience (aud) claim")
+	root.PersistentFlags().IntVar(&g.serveGRPCMaxRecvBytes, "serve-grpc-max-recv-bytes", 4<<20, "maximum gRPC receive message size in bytes")
+	root.PersistentFlags().IntVar(&g.serveGRPCMaxSendBytes, "serve-grpc-max-send-bytes", 16<<20, "maximum gRPC send message size in bytes")
+	root.PersistentFlags().Uint32Var(&g.serveGRPCMaxStreams, "serve-grpc-max-streams", 128, "maximum concurrent gRPC streams per connection")
+	root.PersistentFlags().DurationVar(&g.serveGRPCMaxConnIdle, "serve-grpc-max-conn-idle", 5*time.Minute, "maximum idle time before closing a gRPC connection")
+	root.PersistentFlags().DurationVar(&g.serveGRPCMaxConnAge, "serve-grpc-max-conn-age", 30*time.Minute, "maximum age of a gRPC connection before graceful close")
+	root.PersistentFlags().DurationVar(&g.serveGRPCKeepalive, "serve-grpc-keepalive-time", 2*time.Minute, "gRPC server keepalive ping interval")
+	root.PersistentFlags().DurationVar(&g.serveGRPCKeepaliveTO, "serve-grpc-keepalive-timeout", 20*time.Second, "gRPC server keepalive ping acknowledgement timeout")
+	root.PersistentFlags().BoolVar(&g.serveGRPCReflection, "serve-grpc-reflection", false, "enable gRPC server reflection (for grpcurl/debugging)")
 
 	abiCmd := newABICmd(g, stdout, stderr)
 	abiCmd.AddCommand(newABIInspectCmd(g, stdout, stderr))

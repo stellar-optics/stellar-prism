@@ -4,6 +4,8 @@ import (
 	"context"
 	"math/rand/v2"
 	"time"
+
+	"github.com/stellar-optics/stellar-prism/pkg/rpc"
 )
 
 // Clock abstracts time so the tailer can be tested without real delays.
@@ -42,12 +44,19 @@ func (RealClock) Sleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
+// DefaultMaxRetryAfter caps server-supplied Retry-After delays when
+// Backoff.MaxRetryAfter is not set.
+const DefaultMaxRetryAfter = 5 * time.Minute
+
 // Backoff computes retry delays after a failed fetch.
 type Backoff struct {
 	// Initial is the delay after the first failure.
 	Initial time.Duration
 	// Max caps the delay however many failures accumulate.
 	Max time.Duration
+	// MaxRetryAfter caps server-supplied Retry-After delays. Zero uses
+	// DefaultMaxRetryAfter.
+	MaxRetryAfter time.Duration
 	// Factor multiplies the delay after each successive failure.
 	Factor float64
 	// Jitter randomises the delay across [d/2, d] when true. Jitter matters
@@ -111,4 +120,38 @@ func (b Backoff) Delay(attempt int) time.Duration {
 		d = d/2 + d/2*r()
 	}
 	return time.Duration(d)
+}
+
+// RetryDelay returns the wait before retry number attempt, honouring any
+// Retry-After hint on err as a floor (with jitter and an upper bound).
+// The boolean result reports whether a Retry-After hint governed the delay.
+func (b Backoff) RetryDelay(attempt int, err error) (time.Duration, bool) {
+	base := b.Delay(attempt)
+	floor, ok := rpc.RetryAfter(err)
+	if !ok || floor <= 0 {
+		return base, false
+	}
+
+	wait := floor
+	if b.Jitter {
+		r := b.rand
+		if r == nil {
+			r = rand.Float64
+		}
+		// Spread concurrent callers above the server's Retry-After floor.
+		wait += time.Duration(float64(floor) * 0.25 * r())
+	}
+
+	maxCap := b.MaxRetryAfter
+	if maxCap <= 0 {
+		maxCap = DefaultMaxRetryAfter
+	}
+	if wait > maxCap {
+		wait = maxCap
+	}
+
+	if wait > base {
+		return wait, true
+	}
+	return base, false
 }

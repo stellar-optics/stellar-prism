@@ -270,6 +270,24 @@ func TestBrokerFlagsRequireCompleteConfiguration(t *testing.T) {
 				"--kafka-brokers", "localhost:9092", "--kafka-topic", "events",
 				"--kafka-partition-by", "ledger"},
 		},
+		{
+			name: "unknown kafka format",
+			args: []string{"events", "--from", "100",
+				"--kafka-brokers", "localhost:9092", "--kafka-topic", "events",
+				"--sink-kafka-format", "msgpack"},
+		},
+		{
+			name: "avro format without schema registry url",
+			args: []string{"events", "--from", "100",
+				"--kafka-brokers", "localhost:9092", "--kafka-topic", "events",
+				"--sink-kafka-format", "avro"},
+		},
+		{
+			name: "protobuf format without schema registry url",
+			args: []string{"events", "--from", "100",
+				"--kafka-brokers", "localhost:9092", "--kafka-topic", "events",
+				"--sink-kafka-format", "protobuf"},
+		},
 	}
 
 	for _, tc := range tests {
@@ -288,6 +306,7 @@ func TestEventsHelpAdvertisesBrokerFlags(t *testing.T) {
 	}
 	for _, flag := range []string{
 		"--kafka-brokers", "--kafka-topic", "--kafka-partition-by",
+		"--sink-kafka-format", "--kafka-schema-registry-url",
 		"--amqp-url", "--amqp-queue", "--amqp-exchange", "--amqp-routing-key",
 	} {
 		if !strings.Contains(stdout, flag) {

@@ -3,6 +3,7 @@ package cli_test
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/binary"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -151,5 +152,98 @@ func TestReplayCommandSinkFanOutParquet(t *testing.T) {
 	}
 	if len(entries) == 0 {
 		t.Errorf("expected parquet files in %s, found 0", parquetDir)
+	}
+}
+
+func TestReplayCommandDecompressionBombRejected(t *testing.T) {
+	archiveDir := t.TempDir()
+	chkDir := filepath.Join(archiveDir, "history", "00", "00", "00")
+	if err := os.MkdirAll(chkDir, 0o755); err != nil {
+		t.Fatalf("creating archive dir: %v", err)
+	}
+
+	// Craft a small gzip payload whose framed XDR header declares a 1 GiB record
+	// (classic decompression-bomb / oversized-frame attack).
+	filePath := filepath.Join(chkDir, "history-0000003f.xdr.gz")
+	f, err := os.Create(filePath)
+	if err != nil {
+		t.Fatalf("creating bomb fixture: %v", err)
+	}
+	gz := gzip.NewWriter(f)
+	var hdr [4]byte
+	binary.BigEndian.PutUint32(hdr[:], 0x80000000|(1<<30))
+	if _, err := gz.Write(hdr[:]); err != nil {
+		t.Fatalf("writing bomb header: %v", err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatalf("closing gzip: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("closing file: %v", err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	err = cli.Execute([]string{
+		"replay",
+		"--archive-url", archiveDir,
+		"--start-ledger", "1",
+		"--end-ledger", "10",
+	}, &stdout, &stderr)
+	if err == nil {
+		t.Fatal("Execute(replay bomb) error = nil, want rejection")
+	}
+	if !strings.Contains(err.Error(), "exceeds maximum") {
+		t.Errorf("error = %q, want max-size error", err)
+	}
+	if !strings.Contains(err.Error(), "history-0000003f.xdr.gz") || !strings.Contains(err.Error(), "line 1") {
+		t.Errorf("error = %q, want file name and line number", err)
+	}
+}
+
+func TestReplayCommandMalformedLineReportsFileAndLine(t *testing.T) {
+	archiveDir := t.TempDir()
+	chkDir := filepath.Join(archiveDir, "history", "00", "00", "00")
+	if err := os.MkdirAll(chkDir, 0o755); err != nil {
+		t.Fatalf("creating archive dir: %v", err)
+	}
+
+	filePath := filepath.Join(chkDir, "history-0000003f.xdr.gz")
+	f, err := os.Create(filePath)
+	if err != nil {
+		t.Fatalf("creating malformed fixture: %v", err)
+	}
+	gz := gzip.NewWriter(f)
+	// Line 1: valid framed LedgerCloseMeta.
+	if err := xdr.MarshalFramed(gz, createSampleLedgerCloseMeta(10)); err != nil {
+		t.Fatalf("writing valid record: %v", err)
+	}
+	// Line 2: framed record with truncated/invalid XDR payload.
+	var hdr [4]byte
+	binary.BigEndian.PutUint32(hdr[:], 0x80000004)
+	if _, err := gz.Write(hdr[:]); err != nil {
+		t.Fatalf("writing malformed header: %v", err)
+	}
+	if _, err := gz.Write([]byte{0xff, 0xff, 0xff, 0xff}); err != nil {
+		t.Fatalf("writing malformed payload: %v", err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatalf("closing gzip: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("closing file: %v", err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	err = cli.Execute([]string{
+		"replay",
+		"--archive-url", archiveDir,
+		"--start-ledger", "10",
+		"--end-ledger", "10",
+	}, &stdout, &stderr)
+	if err == nil {
+		t.Fatal("Execute(replay malformed) error = nil, want error")
+	}
+	if !strings.Contains(err.Error(), "history-0000003f.xdr.gz") || !strings.Contains(err.Error(), "line 2") {
+		t.Errorf("error = %q, want file name and line 2", err)
 	}
 }

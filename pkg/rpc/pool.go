@@ -125,6 +125,20 @@ func WithPoolMaxLag(ledgers uint32) PoolOption {
 	}
 }
 
+// WithPoolSRVRefresh enables periodic SRV record refresh for the given domain.
+// The pool re-resolves the SRV records on the given interval and adds/removes
+// endpoints accordingly, preserving state for endpoints that remain.
+func WithPoolSRVRefresh(domain, scheme string, interval time.Duration, resolver SRVResolver) PoolOption {
+	return func(p *Pool) {
+		p.srvDomain = domain
+		p.srvScheme = scheme
+		p.srvRefreshInterval = interval
+		if resolver != nil {
+			p.srvResolver = resolver
+		}
+	}
+}
+
 // poolClock abstracts wall-clock sleeping for deterministic unit tests.
 type poolClock interface {
 	Now() time.Time
@@ -206,6 +220,12 @@ type Pool struct {
 	backoffJitter   bool
 	clock           poolClock
 
+	// SRV refresh state.
+	srvDomain          string
+	srvScheme          string
+	srvRefreshInterval time.Duration
+	srvResolver        SRVResolver
+
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -232,6 +252,7 @@ func NewPool(urls []string, opts ...PoolOption) (*Pool, error) {
 		backoffFactor:   DefaultPoolBackoffFactor,
 		backoffJitter:   DefaultPoolBackoffJitter,
 		clock:           realPoolClock{},
+		srvResolver:     DefaultSRVResolver,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -260,6 +281,10 @@ func NewPool(urls []string, opts ...PoolOption) (*Pool, error) {
 	if p.healthInterval > 0 {
 		p.wg.Add(1)
 		go p.healthLoop()
+	}
+	if p.srvDomain != "" && p.srvRefreshInterval > 0 {
+		p.wg.Add(1)
+		go p.srvRefreshLoop()
 	}
 	return p, nil
 }
@@ -352,6 +377,71 @@ func (p *Pool) RetainsLedger(ledger uint32) bool {
 			continue
 		}
 		if ep.oldestLedger == 0 || ep.oldestLedger <= ledger {
+			return true
+		}
+	}
+	return false
+}
+
+// RefreshEndpoints replaces all current endpoints with the given URLs.
+// It preserves health state for endpoints that appear in the new list and
+// closes endpoints that are removed.
+func (p *Pool) RefreshEndpoints(urls []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	seen := make(map[string]bool, len(urls))
+	for _, u := range urls {
+		seen[strings.TrimSpace(u)] = true
+	}
+
+	// Copy health state from old endpoints that are still present.
+	oldState := make(map[string]*endpoint)
+	for _, ep := range p.endpoints {
+		oldState[ep.url] = ep
+	}
+
+	// Build new endpoint list.
+	newEndpoints := make([]*endpoint, 0, len(urls))
+	for _, raw := range urls {
+		u := strings.TrimSpace(raw)
+		if u == "" || contains(newEndpoints, u) {
+			continue
+		}
+		ep := &endpoint{
+			url:     u,
+			client:  p.factory(u),
+			healthy: true,
+		}
+		// Preserve state for endpoints that remain.
+		if old, ok := oldState[u]; ok {
+			ep.healthy = old.healthy
+			ep.failures = old.failures
+			ep.cooldownUntil = old.cooldownUntil
+			ep.latestLedger = old.latestLedger
+			ep.oldestLedger = old.oldestLedger
+			// Reuse the existing client.
+			ep.client = old.client
+		}
+		newEndpoints = append(newEndpoints, ep)
+	}
+
+	// Close endpoints that are no longer in the set.
+	for _, oldEp := range p.endpoints {
+		if !seen[oldEp.url] {
+			if closer, ok := oldEp.client.(io.Closer); ok {
+				_ = closer.Close()
+			}
+		}
+	}
+
+	p.endpoints = newEndpoints
+}
+
+// contains checks if a slice of endpoints contains an endpoint with the given URL.
+func contains(eps []*endpoint, url string) bool {
+	for _, ep := range eps {
+		if ep.url == url {
 			return true
 		}
 	}
@@ -488,6 +578,26 @@ func (p *Pool) healthLoop() {
 			return
 		case <-ticker.C:
 			p.HealthCheck(p.ctx)
+		}
+	}
+}
+
+func (p *Pool) srvRefreshLoop() {
+	defer p.wg.Done()
+
+	ticker := time.NewTicker(p.srvRefreshInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-p.ctx.Done():
+			return
+		case <-ticker.C:
+			resolved, err := ResolveSRV(p.srvDomain, p.srvScheme)
+			if err != nil {
+				continue
+			}
+			p.RefreshEndpoints(resolved)
 		}
 	}
 }

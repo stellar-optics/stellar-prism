@@ -58,7 +58,22 @@ prism serve --serve-grpc 127.0.0.1:50051 \
 - A startup warning is printed when a gRPC listener is bound to a non-loopback
   address without TLS or token auth.
 
-Server reflection is not enabled. Clients need the `.proto` file.
+Server reflection is optional. Enable it with `--serve-reflection ADDR` for debugging with grpcurl.
+
+## Slow-client policy and configurable queue size
+
+Each subscriber has a bounded queue (default 128 records). When a client falls
+behind, the policy configured by `--grpc-slow-client` (default `disconnect`)
+determines what happens:
+
+- **`disconnect`** (default): the subscriber is disconnected with
+  `codes.ResourceExhausted` so it reconnects and resumes from `after_id`.
+  Other subscribers keep receiving.
+- **`drop`**: the record is dropped for that subscriber and the drop counter
+  `prism_grpc_dropped_records_total` is incremented.
+
+The queue size is configurable with `--grpc-queue-size` (0 uses the default of
+128).
 
 ---
 
@@ -245,11 +260,14 @@ leave the RPC or the prism process.
   continue live; if the ID has aged out the server returns
   `codes.FailedPrecondition`. For longer history, backfill with
   `prism events --from <ledger> --json` and drop duplicates by `id`.
-- **Bounded per-subscriber queue.** Each subscriber has a 128-record buffer.
-  If a client falls that far behind, **new records for that client are
-  dropped** rather than blocking the stream. A slow consumer can never stall
-  prism or the other subscribers. If you can't afford to lose records, keep
-  the receive loop fast (hand records to a local queue) or use a durable sink
+- **Bounded per-subscriber queue.** Each subscriber has a configurable buffer
+  (default 128 records). If a client falls that far behind, the slow-client
+  policy applies (see `--grpc-slow-client`): under the default `disconnect`
+  policy the subscriber is disconnected with `codes.ResourceExhausted`; under
+  `drop` the record is dropped for that subscriber and counted in
+  `prism_grpc_dropped_records_total`. A slow consumer can never stall prism or
+  the other subscribers. If you can't afford to lose records, keep the receive
+  loop fast (hand records to a local queue) or use a durable sink
   (`--kafka-*`, `--nats-*`, `--pg-dsn`).
 - **Ordering.** Records arrive in prism's emit order: ledger order, and within
   a ledger the RPC's event order. Compare `id`s to check.
@@ -512,9 +530,9 @@ from the [`stellar-sdk`](https://pypi.org/project/stellar-sdk/) package.
 # Terminal 1: serve testnet events over gRPC
 prism serve --network testnet --serve-grpc 127.0.0.1:50051 --follow
 
-# Terminal 2: inspect with grpcurl (no reflection, so pass the proto)
-grpcurl -plaintext -import-path proto -proto prism.proto \
-  -d '{"contract_id": ""}' 127.0.0.1:50051 prism.v1.PrismStream/StreamEvents
+# Terminal 2: inspect with grpcurl (enable reflection with --serve-reflection)
+grpcurl -plaintext localhost:50051 list
+grpcurl -plaintext -d '{"contract_id": ""}' 127.0.0.1:50051 prism.v1.PrismStream/StreamEvents
 ```
 
 grpcurl prints `recordJson` base64-encoded, since it is a `bytes` field.

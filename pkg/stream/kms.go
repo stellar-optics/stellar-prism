@@ -3,20 +3,20 @@ package stream
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"sort"
 	"strings"
 	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+
+	"github.com/stellar-optics/stellar-prism/internal/awssig"
 )
 
 // KMSClient is the part of a key management service that an encrypted state
@@ -51,14 +51,17 @@ type AWSKMSOptions struct {
 	KeyID string
 	// Region is the signing region. Empty uses us-east-1.
 	Region string
-	// AccessKey and SecretKey are the credentials the request is signed
-	// with. They are read from the environment by the CLI.
+	// AccessKey and SecretKey are optional static credentials. When both are
+	// empty and Credentials is nil, NewAWSKMSClient uses the AWS SDK default
+	// credential chain (environment, shared config, IRSA, IMDS, SSO).
 	AccessKey string
 	// SecretKey is the secret half of the credentials.
 	SecretKey string
-	// SessionToken is set for temporary credentials. It is signed as
+	// SessionToken is set for temporary static credentials. It is signed as
 	// x-amz-security-token.
 	SessionToken string
+	// Credentials overrides the AWS credential provider when set.
+	Credentials aws.CredentialsProvider
 	// Endpoint overrides the service URL. Empty uses the regional KMS
 	// endpoint. Tests point it at a local server.
 	Endpoint string
@@ -72,11 +75,11 @@ type AWSKMSOptions struct {
 
 // AWSKMSClient talks to AWS Key Management Service.
 //
-// It signs its requests with Signature Version 4 rather than pulling in the
-// AWS SDK: prism needs one key generated and one key unwrapped, and a
-// dependency that large is not worth carrying for that.
+// It signs its requests with Signature Version 4 using the shared internal
+// signer and AWS SDK default credential chain.
 type AWSKMSClient struct {
-	opts AWSKMSOptions
+	opts  AWSKMSOptions
+	creds aws.CredentialsProvider
 }
 
 // NewAWSKMSClient returns a client configured by opts.
@@ -84,12 +87,17 @@ func NewAWSKMSClient(opts AWSKMSOptions) (*AWSKMSClient, error) {
 	if opts.KeyID == "" {
 		return nil, errors.New("aws kms: a key id is required")
 	}
-	if opts.Region == "" {
-		opts.Region = "us-east-1"
+	creds, region, err := awssig.LoadCredentials(context.Background(), awssig.ConfigOptions{
+		Region:       opts.Region,
+		AccessKey:    opts.AccessKey,
+		SecretKey:    opts.SecretKey,
+		SessionToken: opts.SessionToken,
+		Credentials:  opts.Credentials,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("aws kms: %w", err)
 	}
-	if opts.AccessKey == "" || opts.SecretKey == "" {
-		return nil, errors.New("aws kms: credentials are required")
-	}
+	opts.Region = region
 	if opts.Endpoint == "" {
 		opts.Endpoint = fmt.Sprintf("https://kms.%s.amazonaws.com", opts.Region)
 	}
@@ -103,7 +111,7 @@ func NewAWSKMSClient(opts AWSKMSOptions) (*AWSKMSClient, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	return &AWSKMSClient{opts: opts}, nil
+	return &AWSKMSClient{opts: opts, creds: creds}, nil
 }
 
 // Name implements KMSClient.
@@ -172,10 +180,9 @@ func (c *AWSKMSClient) call(ctx context.Context, target string, body []byte, out
 	}
 	req.Header.Set("Content-Type", "application/x-amz-json-1.1")
 	req.Header.Set("X-Amz-Target", target)
-	if c.opts.SessionToken != "" {
-		req.Header.Set("X-Amz-Security-Token", c.opts.SessionToken)
+	if err := c.sign(ctx, req, body); err != nil {
+		return err
 	}
-	c.sign(req, body)
 
 	resp, err := c.opts.Client.Do(req)
 	if err != nil {
@@ -200,7 +207,11 @@ func (c *AWSKMSClient) call(ctx context.Context, target string, body []byte, out
 }
 
 // sign adds the SigV4 headers to a request.
-func (c *AWSKMSClient) sign(req *http.Request, payload []byte) {
+func (c *AWSKMSClient) sign(ctx context.Context, req *http.Request, payload []byte) error {
+	creds, err := c.creds.Retrieve(ctx)
+	if err != nil {
+		return fmt.Errorf("aws kms: retrieving AWS credentials: %w", err)
+	}
 	host := req.Host
 	if host == "" {
 		host = req.URL.Host
@@ -210,100 +221,24 @@ func (c *AWSKMSClient) sign(req *http.Request, payload []byte) {
 		"content-type": req.Header.Get("Content-Type"),
 		"x-amz-target": req.Header.Get("X-Amz-Target"),
 	}
-	if token := req.Header.Get("X-Amz-Security-Token"); token != "" {
-		headers["x-amz-security-token"] = token
-	}
-	authorization := awsAuthorizationV4(awsSigningInput{
-		method:       req.Method,
-		canonicalURI: req.URL.EscapedPath(),
-		headers:      headers,
-		payload:      payload,
-		accessKey:    c.opts.AccessKey,
-		secretKey:    c.opts.SecretKey,
-		region:       c.opts.Region,
-		service:      "kms",
-		now:          c.opts.Now(),
+	now := c.opts.Now()
+	authorization := awssig.Authorization(awssig.SigningInput{
+		Method:       req.Method,
+		CanonicalURI: req.URL.EscapedPath(),
+		Headers:      headers,
+		Payload:      payload,
+		Credentials:  creds,
+		Region:       c.opts.Region,
+		Service:      "kms",
+		Now:          now,
 	})
 	req.Header.Set("Authorization", authorization)
-	req.Header.Set("X-Amz-Date", c.opts.Now().UTC().Format("20060102T150405Z"))
-	req.Header.Set("X-Amz-Content-Sha256", sha256Hex(payload))
-}
-
-// awsSigningInput is everything SigV4 needs to sign one request.
-type awsSigningInput struct {
-	method       string
-	canonicalURI string
-	// canonicalQuery is empty for the requests this package makes; SigV4
-	// requires an empty line rather than omitting it.
-	canonicalQuery string
-	// headers are lowercase header names, including host. The signer adds
-	// x-amz-content-sha256 and x-amz-date.
-	headers   map[string]string
-	payload   []byte
-	accessKey string
-	secretKey string
-	region    string
-	service   string
-	now       time.Time
-}
-
-// awsAuthorizationV4 returns the Authorization header value for in.
-func awsAuthorizationV4(in awsSigningInput) string {
-	const algorithm = "AWS4-HMAC-SHA256"
-
-	amzDate := in.now.UTC().Format("20060102T150405Z")
-	date := in.now.UTC().Format("20060102")
-	payloadHash := sha256Hex(in.payload)
-
-	in.headers["x-amz-content-sha256"] = payloadHash
-	in.headers["x-amz-date"] = amzDate
-
-	names := make([]string, 0, len(in.headers))
-	for name := range in.headers {
-		names = append(names, strings.ToLower(name))
+	req.Header.Set("X-Amz-Date", headers["x-amz-date"])
+	req.Header.Set("X-Amz-Content-Sha256", headers["x-amz-content-sha256"])
+	if token := headers["x-amz-security-token"]; token != "" {
+		req.Header.Set("X-Amz-Security-Token", token)
 	}
-	sort.Strings(names)
-
-	headerLines := make([]string, 0, len(names))
-	for _, name := range names {
-		headerLines = append(headerLines, name+":"+strings.TrimSpace(in.headers[name]))
-	}
-	signedHeaders := strings.Join(names, ";")
-
-	// CanonicalHeaders itself ends with a newline and the format adds another
-	// before SignedHeaders, which is why there is a blank line between them.
-	canonicalRequest := in.method + "\n" +
-		in.canonicalURI + "\n" +
-		in.canonicalQuery + "\n" +
-		strings.Join(headerLines, "\n") + "\n\n" +
-		signedHeaders + "\n" +
-		payloadHash
-
-	scope := date + "/" + in.region + "/" + in.service + "/aws4_request"
-	stringToSign := algorithm + "\n" + amzDate + "\n" + scope + "\n" + sha256Hex([]byte(canonicalRequest))
-
-	signingKey := hmacSHA256([]byte("AWS4"+in.secretKey), date)
-	signingKey = hmacSHA256(signingKey, in.region)
-	signingKey = hmacSHA256(signingKey, in.service)
-	signingKey = hmacSHA256(signingKey, "aws4_request")
-	signature := hex.EncodeToString(hmacSHA256(signingKey, stringToSign))
-
-	return algorithm + " Credential=" + in.accessKey + "/" + scope +
-		",SignedHeaders=" + signedHeaders +
-		",Signature=" + signature
-}
-
-// sha256Hex returns the hex-encoded SHA-256 of data.
-func sha256Hex(data []byte) string {
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
-}
-
-// hmacSHA256 signs data with key.
-func hmacSHA256(key []byte, data string) []byte {
-	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte(data))
-	return mac.Sum(nil)
+	return nil
 }
 
 // GCPKMSOptions configures a GCPKMSClient.
