@@ -357,6 +357,33 @@ port only from the gateway/ingress-controller pods, and terminate TLS with
 `--tls-cert`/`--tls-key` or at the ingress. Do not expose `--ws`/`--serve-sse`
 or gRPC without authentication in front.
 
+For bearer-token authentication, prefer `--serve-auth-token-file` (or
+`PRISM_SERVE_AUTH_TOKEN_FILE`) over `--serve-auth-token`, so the token does
+not leak into `ps`, shell history, or process arguments. The token file must be
+owned by the prism user and readable only by its owner (mode `0600` or
+stricter); group- or world-readable files are refused. The token value is
+never printed in errors or logs.
+
+A bearer token does **not** make a plaintext listener on a non-loopback address
+safe: the token travels in cleartext. prism prints a startup warning for
+token-over-plaintext binds and refuses them unless
+`--insecure-allow-plaintext` is set. Prefer TLS, or bind to `127.0.0.1`.
+
+Broadcast listeners bound the resources a subscriber can consume:
+
+- `--serve-max-clients` (default 1024, `0` disables) returns HTTP `503` with
+  `Retry-After` when the client cap is reached.
+- `--serve-client-buffer` (default 64) sets each subscriber's live queue depth.
+- `--serve-history` (default 1024) sets the replay ring capacity. Emission is
+  O(1) in history size; history is a fixed-size ring, not a shifted slice.
+
+When a slow subscriber's queue overflows, it is disconnected with an explicit
+reason instead of being dropped silently: SSE receives a terminal
+`event: lagged` frame carrying `last_delivered_id`, and WebSocket closes with
+code `1013` and the same last delivered ID so clients can reconnect and resume.
+Drops, lost frames, and active clients are exposed through the broadcast
+metrics.
+
 Put credentials in a `Secret` named `prism-secrets` with keys such as
 `SOROBAN_RPC_URL`, `PRISM_HEADERS`, `PRISM_WEBHOOK_SECRET`,
 `PRISM_STATE_PASSPHRASE` (referenced by `--state-passphrase-env`), and AWS/GCP
@@ -372,8 +399,12 @@ variables. Do not put them in `args` or `env.value`.
       port is protected by a `NetworkPolicy`/firewall. `--metrics-port` and
       `--health-port` bind all interfaces, so protect them.
 - [ ] `--pprof-port` is only enabled temporarily and remains loopback-only.
-- [ ] Exposed SSE/WebSocket/gRPC listeners sit behind an authenticating proxy,
-      or are bound to a private interface. Inbound auth is not built in.
+- [ ] Exposed SSE/WebSocket/gRPC listeners sit behind an authenticating proxy
+      or TLS, or are bound to loopback/a private interface. If bearer auth is
+      used, the token comes from a `0600` token file, not a flag, and
+      `--insecure-allow-plaintext` is not set on non-loopback binds.
+- [ ] `--serve-max-clients`, `--serve-client-buffer` and `--serve-history` are
+      sized for the expected subscriber count and monitored for drops.
 - [ ] `--tls-cert` and `--tls-key` are both set for exposed broadcast listeners;
       `--tls-auto-reload` is considered for automated renewals.
 - [ ] Metrics/health/pprof TLS or loopback protection is in place (TLS flags do

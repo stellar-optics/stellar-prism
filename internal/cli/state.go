@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/stellar-optics/stellar-prism/pkg/rpc"
 	redisstate "github.com/stellar-optics/stellar-prism/pkg/state"
 	"github.com/stellar-optics/stellar-prism/pkg/stream"
 )
@@ -73,6 +74,7 @@ func isJournalState(sf *streamFlags) bool {
 		sf.statePassphraseFile != "" ||
 		sf.stateKMSProvider != "" ||
 		sf.stateKMSKeyID != "" ||
+		sf.stateAllowRewind ||
 		sf.haLeaseFile != "" ||
 		sf.haBackend != "" ||
 		strings.HasSuffix(sf.stateFile, ".jsonl")
@@ -115,7 +117,20 @@ var openRedisState = func(ctx context.Context, sf *streamFlags, redisURL, key st
 // The file is encrypted when a key was configured: the passphrase or the key
 // management service decides how the checkpoints are sealed, and the key
 // itself never reaches the disk.
-func openCursorState(ctx context.Context, sf *streamFlags, key string, stderr io.Writer) (*cursorState, error) {
+// stateNetworkPassphrase returns the passphrase identity bound into encrypted
+// state entries. An empty network keeps the legacy library default (empty
+// identity), which existing tests and library callers rely on.
+func stateNetworkPassphrase(network string) string {
+	if network == "" {
+		return ""
+	}
+	if pass, err := rpc.ExpectedPassphrase(network); err == nil {
+		return pass
+	}
+	return network
+}
+
+func openCursorState(ctx context.Context, sf *streamFlags, key, network string, stderr io.Writer) (*cursorState, error) {
 	if sf.stateRedisURL == "" && len(sf.stateRedisSentinels) == 0 && (sf.stateFile == "" || !isJournalState(sf)) {
 		return nil, nil
 	}
@@ -145,7 +160,10 @@ func openCursorState(ctx context.Context, sf *streamFlags, key string, stderr io
 			return nil, err
 		}
 		if source != nil {
-			encrypted, err := stream.NewEncryptedStateStore(sf.stateFile, source)
+			encrypted, err := stream.NewEncryptedStateStoreWithOptions(sf.stateFile, source, stream.EncryptedStateOptions{
+				NetworkPassphrase: stateNetworkPassphrase(network),
+				AllowRewind:       sf.stateAllowRewind,
+			})
 			if err != nil {
 				return nil, err
 			}

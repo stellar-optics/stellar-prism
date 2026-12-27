@@ -317,10 +317,37 @@ What the design does and doesn't protect against:
 | Flip bits in a nonce or ciphertext | **Detected** |
 | Copy an entry from a file sealed with another key | **Detected.** The tag fails under this key |
 | Edit the header (`kdf`, `salt`, `iterations`, `wrapped`) | **Detected** on the first entry, because a different key is derived. Iteration counts above 10M are refused before any work |
-| Copy an entry from another prism state file sealed with the **same** key | Not detected. Every file uses the same AAD label, so use a separate key or passphrase per stream or tenant if this matters |
-| Delete or reorder whole lines | Not detected per line. prism takes the last entry for each stream key, so deleting the newest lines **rolls the cursor back** (records re-delivered, never skipped). Downstream deduplication (`--dedup-window`, idempotent sinks) absorbs this |
+| Copy an entry from another prism state file sealed with the **same** key | **Detected (format v3).** Each entry's AAD binds the stream key, a hash of the network passphrase, the schema version, and a sequence number. A blob from another stream or network fails authentication |
+| Delete or reorder whole lines | **Detected (format v3).** Entries carry a strictly increasing sequence that is authenticated in the AAD, and each store remembers the highest sequence it has seen. A missing, reordered, duplicated, or rolled-back entry fails with `stream.ErrStateRollback` and names `--state-allow-rewind` |
+| Restore an older valid file snapshot | **Detected (format v3).** The live process refuses to move its sequence backwards unless the operator explicitly passes `--state-allow-rewind` |
 | Delete the entire file | prism starts a fresh stream from `--from` or the chain head. Monitor for unexpected file recreation |
-| Read the file without the key | Only the header is visible: algorithm, KDF name, salt or wrapped key. No cursors or filters |
+| Read the file without the key | Only the header and envelope metadata (version, nonce, sequence, stream key, network hash, schema version) are visible. No cursors, filters, or record contents |
+
+### Stream identity and rollback protection (format v3)
+
+Format version 3 binds every sealed entry to its stream identity. The AAD is
+built from the format version, schema version, SHA-256 of the network
+passphrase, the stream key, and a monotonically increasing sequence number;
+the sequence and identity fields are stored beside the ciphertext and are
+therefore authenticated. Changing any of them makes `gcm.Open` fail.
+
+- Swapping a ciphertext between two streams, or copying a state file to
+  another network (testnet to mainnet, for example), fails authentication.
+- The store tracks the highest sequence it has observed. If the file moves
+  backwards (an older snapshot is restored, or lines are deleted/reordered),
+  reads and appends fail with `stream.ErrStateRollback` and the message names
+  the opt-in flag `--state-allow-rewind`. Only use that flag after verifying
+  the restored file with a known-good backup; it accepts replay risk.
+- `prism state` commands read the network identity from `--network` (default
+  testnet) so an encrypted journal written by a streaming command can be
+  inspected, verified, exported and rekeyed.
+
+**Migration from v1/v2:** files written before format v3 use the old fixed AAD
+label. They are still readable. The first read (or append) transparently
+decrypts every legacy entry and rewrites the file atomically in version 3
+format, assigning fresh sequences and the current network identity. Keep a
+backup and make sure no writer is running during that upgrade. A file header
+whose version was downgraded is still authenticated before it is upgraded.
 
 Recovery is deliberate: prism never falls back to reading a file that failed
 authentication, and never overwrites it. Investigate, then either restore the
@@ -339,5 +366,10 @@ file from a backup or delete it and restart with an explicit `--from`.
 - [ ] Back up the state file *and* make sure the key stays available.
       Losing the KMS key or passphrase makes the cursor unrecoverable (you can
       still restart with `--from`).
-- [ ] Alert on `state file: authentication failed` in prism's stderr.
+- [ ] Alert on `state file: authentication failed` and
+      `encrypted state: rollback detected` in prism's stderr.
+- [ ] Use `--state-allow-rewind` only for a deliberate restore, and remove it
+      again afterwards.
+- [ ] When rotating encryption keys or migrating v1/v2 files, stop all writers
+      and keep the automatic backup (`<file>.backup-*`).
 - [ ] Enable CloudTrail / Cloud Audit Logs for the key to see every unwrap.

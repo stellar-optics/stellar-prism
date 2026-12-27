@@ -31,18 +31,9 @@ func newServeCmd(g *globalFlags, stdout, stderr io.Writer) *cobra.Command {
 	cmd.Flags().IntVar(&maxRestarts, "max-restarts", 0,
 		"maximum stream restarts after panics (0 means unlimited)")
 
-	cmd.Flags().StringVar(&g.tlsCert, "tls-cert", "", "path to TLS certificate file (PEM)")
-	cmd.Flags().StringVar(&g.tlsKey, "tls-key", "", "path to TLS private key file (PEM)")
-	cmd.Flags().BoolVar(&g.tlsAutoReload, "tls-auto-reload", false, "dynamically reload TLS certificate on file change")
-	cmd.Flags().StringVar(&g.tlsClientCA, "tls-client-ca", "", "require and verify client certificates signed by this CA (PEM); enables mTLS")
-	cmd.Flags().StringVar(&g.serveAuthToken, "serve-auth-token", "", "require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN)")
-	cmd.Flags().StringSliceVar(&g.serveAllowedOrigins, "serve-allowed-origins", nil, "allowed Origin headers for served SSE and WebSocket endpoints")
-	cmd.Flags().DurationVar(&g.serveTokenTTL, "serve-token-ttl", 15*time.Minute, "lifetime for minted browser URL tokens")
-	cmd.Flags().StringVar(&g.serveTokenScope, "serve-token-scope", "*", "scope for minted browser URL tokens (sse, ws, or *)")
-	cmd.Flags().StringVar(&g.serveTokenFile, "serve-token-file", "", "path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE)")
-	cmd.Flags().StringVar(&g.serveJWKSURL, "serve-jwks-url", "", "JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL)")
-	cmd.Flags().StringVar(&g.serveJWTIssuer, "serve-jwt-issuer", "", "expected JWT issuer (iss) claim")
-	cmd.Flags().StringVar(&g.serveJWTAudience, "serve-jwt-audience", "", "expected JWT audience (aud) claim")
+	// The TLS, auth and streaming flags live on the root persistent flag set
+	// (see root.go), so every command sees one definition and `serve` does not
+	// register duplicates.
 	cmd.AddCommand(newServeTokenCmd(g, stdout))
 	flag := cmd.Flags().Lookup("follow")
 	flag.DefValue = "true"
@@ -72,12 +63,16 @@ func newServeTokenCmd(g *globalFlags, stdout io.Writer) *cobra.Command {
 		Short: "Mint a short-lived scoped URL token for browser SSE/WebSocket clients",
 		Args:  cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
-			secret := g.serveAuthToken
-			if secret == "" {
-				secret = os.Getenv("PRISM_SERVE_AUTH_TOKEN")
+			secret, err := resolveServeAuthToken(g)
+			if err != nil {
+				return err
 			}
 			if secret == "" {
-				return fmt.Errorf("--serve-auth-token or PRISM_SERVE_AUTH_TOKEN is required")
+				return fmt.Errorf("--serve-auth-token, --serve-auth-token-file, PRISM_SERVE_AUTH_TOKEN or PRISM_SERVE_AUTH_TOKEN_FILE is required")
+			}
+			secret = strings.TrimSpace(secret)
+			if secret == "" {
+				return fmt.Errorf("serve auth token is empty")
 			}
 			tok, err := sink.SignServeToken(secret, g.serveTokenScope, g.serveTokenTTL, time.Now())
 			if err != nil {
@@ -189,9 +184,9 @@ func startBroadcasts(ctx context.Context, g *globalFlags, out stream.Sink, stder
 		output  stream.Sink
 		close   func() error
 	}
-	authToken := g.serveAuthToken
-	if authToken == "" {
-		authToken = os.Getenv("PRISM_SERVE_AUTH_TOKEN")
+	authToken, err := resolveServeAuthToken(g)
+	if err != nil {
+		return nil, nil, err
 	}
 	tokenFile := g.serveTokenFile
 	if tokenFile == "" {
@@ -240,6 +235,11 @@ func startBroadcasts(ctx context.Context, g *globalFlags, out stream.Sink, stder
 		s.SetAuth(authToken, g.onAuthReject)
 		s.SetAllowedOrigins(g.serveAllowedOrigins)
 		s.SetAuthenticator(authenticator)
+		s.SetMaxClients(g.serveMaxClients)
+		s.SetClientBuffer(g.serveClientBuffer)
+		if g.serveHistory > 0 {
+			s.SetReplayCapacity(g.serveHistory)
+		}
 		endpoints = append(endpoints, endpoint{g.serveSSE, s, s, s.Close})
 	}
 	if g.serveWS != "" {
@@ -247,6 +247,11 @@ func startBroadcasts(ctx context.Context, g *globalFlags, out stream.Sink, stder
 		s.SetAuth(authToken, g.onAuthReject)
 		s.SetAllowedOrigins(g.serveAllowedOrigins)
 		s.SetAuthenticator(authenticator)
+		s.SetMaxClients(g.serveMaxClients)
+		s.SetClientBuffer(g.serveClientBuffer)
+		if g.serveHistory > 0 {
+			s.SetReplayCapacity(g.serveHistory)
+		}
 		endpoints = append(endpoints, endpoint{g.serveWS, s, s, s.Close})
 	}
 	var servers []*http.Server
@@ -313,7 +318,10 @@ func startBroadcasts(ctx context.Context, g *globalFlags, out stream.Sink, stder
 
 	combined := &broadcastOutput{next: out}
 	for _, e := range endpoints {
-		warnInsecureBind(stderr, e.address, tlsCfg != nil, authEnabled)
+		if err := checkInsecureBind(stderr, e.address, tlsCfg != nil, authEnabled, g.insecureAllowPlaintext); err != nil {
+			cleanup()
+			return nil, nil, err
+		}
 		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", e.address)
 		if err != nil {
 			cleanup()
@@ -344,7 +352,10 @@ func startBroadcasts(ctx context.Context, g *globalFlags, out stream.Sink, stder
 		}()
 	}
 	if g.serveGRPC != "" {
-		warnInsecureBind(stderr, g.serveGRPC, tlsCfg != nil, authEnabled)
+		if err := checkInsecureBind(stderr, g.serveGRPC, tlsCfg != nil, authEnabled, g.insecureAllowPlaintext); err != nil {
+			cleanup()
+			return nil, nil, err
+		}
 		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", g.serveGRPC)
 		if err != nil {
 			cleanup()
@@ -402,13 +413,77 @@ func startBroadcasts(ctx context.Context, g *globalFlags, out stream.Sink, stder
 	return combined, cleanup, nil
 }
 
+// resolveServeAuthToken returns the bearer token from --serve-auth-token /
+// PRISM_SERVE_AUTH_TOKEN or from --serve-auth-token-file /
+// PRISM_SERVE_AUTH_TOKEN_FILE. Token files must be private to their owner
+// (mode 0600); group- or world-readable files are rejected. The token value is
+// never included in returned errors.
+func resolveServeAuthToken(g *globalFlags) (string, error) {
+	token := g.serveAuthToken
+	if token == "" {
+		token = os.Getenv("PRISM_SERVE_AUTH_TOKEN")
+	}
+	tokenFile := g.serveAuthTokenFile
+	if tokenFile == "" {
+		tokenFile = os.Getenv("PRISM_SERVE_AUTH_TOKEN_FILE")
+	}
+	if tokenFile != "" {
+		info, err := os.Stat(tokenFile)
+		if err != nil {
+			return "", fmt.Errorf("serve auth token file %s: %w", tokenFile, err)
+		}
+		if info.IsDir() {
+			return "", fmt.Errorf("serve auth token file %s is a directory", tokenFile)
+		}
+		if perm := info.Mode().Perm(); perm&0o077 != 0 {
+			return "", fmt.Errorf("serve auth token file %s has mode %04o; must be 0600 (readable only by its owner)", tokenFile, perm)
+		}
+		data, err := os.ReadFile(tokenFile)
+		if err != nil {
+			return "", fmt.Errorf("reading serve auth token file %s: %w", tokenFile, err)
+		}
+		token = strings.TrimSpace(string(data))
+		if token == "" {
+			return "", fmt.Errorf("serve auth token file %s is empty", tokenFile)
+		}
+	}
+	return strings.TrimSpace(token), nil
+}
+
+// redactServeToken hides a token in diagnostic output.
+func redactServeToken(token string) string {
+	if strings.TrimSpace(token) == "" {
+		return ""
+	}
+	return "<redacted>"
+}
+
 // warnInsecureBind prints a startup warning when a listener is reachable from
-// another host and neither TLS nor bearer-token authentication is configured.
+// another host without TLS. A bearer token without TLS travels in cleartext
+// and does not make the bind safe; checkInsecureBind refuses that combination
+// unless the operator explicitly opts in.
 func warnInsecureBind(stderr io.Writer, address string, tlsEnabled, authEnabled bool) {
-	if tlsEnabled || authEnabled || isLoopbackAddress(address) {
+	if tlsEnabled || isLoopbackAddress(address) {
+		return
+	}
+	if authEnabled {
+		fmt.Fprintf(stderr, "prism: warning: serving bearer-token authentication over plaintext on non-loopback address %s; the token travels in cleartext. Configure --tls-cert/--tls-key, bind to 127.0.0.1, or opt in with --insecure-allow-plaintext\n", address)
 		return
 	}
 	fmt.Fprintf(stderr, "prism: warning: serving on non-loopback address %s without TLS or authentication; add --tls-cert/--tls-key, --tls-client-ca or --serve-auth-token, or bind to 127.0.0.1\n", address)
+}
+
+// checkInsecureBind warns or refuses insecure non-loopback plaintext binds.
+// Token authentication without TLS is refused unless allowPlaintext is set.
+func checkInsecureBind(stderr io.Writer, address string, tlsEnabled, authEnabled, allowPlaintext bool) error {
+	if tlsEnabled || isLoopbackAddress(address) {
+		return nil
+	}
+	warnInsecureBind(stderr, address, tlsEnabled, authEnabled)
+	if authEnabled && !allowPlaintext {
+		return fmt.Errorf("refusing to serve bearer-token authentication over plaintext on non-loopback address %s: configure TLS (--tls-cert/--tls-key), bind to 127.0.0.1, or pass --insecure-allow-plaintext", address)
+	}
+	return nil
 }
 
 func isLoopbackAddress(address string) bool {

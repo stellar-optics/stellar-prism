@@ -47,13 +47,17 @@ const (
 )
 
 // stateFileVersion is the current version of the encrypted state file format.
-// Files written at version 1 remain readable for backward compatibility.
-const stateFileVersion = 2
-
-// stateAAD is the additional data every sealed entry is bound to.
 //
-// Binding the entries to a fixed label stops a ciphertext from one file
-// being moved into another and decrypted successfully.
+// Version 3 binds every sealed entry to its stream identity (network
+// passphrase hash, stream key and schema version) and to a monotonically
+// increasing sequence stored beside the ciphertext. Version 1 and 2 files
+// (which used the fixed legacy AAD) remain readable and are upgraded in place
+// when read.
+const stateFileVersion = 3
+
+// stateAAD is the legacy (version 1/2) additional data every sealed entry was
+// bound to. It is kept only to decrypt and upgrade old blobs; new entries use
+// stateAADFor with their stream identity and sequence.
 var stateAAD = []byte("prism.state.v1")
 
 // ErrStateAuthentication reports that a state file could not be
@@ -62,6 +66,33 @@ var stateAAD = []byte("prism.state.v1")
 // It means the file was tampered with, truncated, or written with a
 // different key: in every case the ciphertext is not what this key sealed.
 var ErrStateAuthentication = errors.New("state file: authentication failed")
+
+// ErrStateRollback reports that an encrypted state file moved backwards to an
+// older valid blob or snapshot. The operator can accept the rewind explicitly
+// with --state-allow-rewind.
+var ErrStateRollback = errors.New("encrypted state: rollback detected")
+
+// EncryptedStateOptions configures stream identity binding and rollback
+// handling for an EncryptedStateStore.
+type EncryptedStateOptions struct {
+	// NetworkPassphrase identifies the Stellar network this state belongs to.
+	// Its SHA-256 hash is bound into every entry's AAD, so a blob copied from
+	// another network fails authentication.
+	NetworkPassphrase string
+	// AllowRewind permits reading a sequence that moved backwards. It should
+	// only be set explicitly (the --state-allow-rewind flag).
+	AllowRewind bool
+}
+
+// EncryptedStateStoreOptions is kept as an alias for EncryptedStateOptions.
+type EncryptedStateStoreOptions = EncryptedStateOptions
+
+// stateAADFor builds the authenticated additional data for a version 3 entry.
+// Length-delimited fields keep stream keys and network hashes unambiguous.
+func stateAADFor(version, schemaVersion int, networkHash, streamKey string, sequence uint64) []byte {
+	return []byte(fmt.Sprintf("prism.state.v%d\x00schema=%d\x00network=%s\x00key=%s\x00seq=%d",
+		version, schemaVersion, networkHash, streamKey, sequence))
+}
 
 // KeyDescriptor records how the key of a state file was derived.
 //
@@ -360,10 +391,18 @@ type stateHeader struct {
 }
 
 // stateEnvelope is one encrypted entry of an encrypted state file.
+//
+// Sequence, StreamKey, NetworkHash and SchemaVersion are stored beside the
+// ciphertext so the AAD can be reconstructed before decryption. They are all
+// authenticated: changing any of them makes gcm.Open fail.
 type stateEnvelope struct {
-	Version    int    `json:"version"`
-	Nonce      string `json:"nonce"`
-	Ciphertext string `json:"ciphertext"`
+	Version       int    `json:"version"`
+	Nonce         string `json:"nonce"`
+	Ciphertext    string `json:"ciphertext"`
+	Sequence      uint64 `json:"sequence,omitempty"`
+	StreamKey     string `json:"stream_key,omitempty"`
+	NetworkHash   string `json:"network_hash,omitempty"`
+	SchemaVersion int    `json:"schema_version,omitempty"`
 }
 
 // EncryptedStateStore keeps cursor metadata in an encrypted file.
@@ -386,10 +425,21 @@ type EncryptedStateStore struct {
 	path   string
 	source KeySource
 
+	// NetworkPassphrase is hashed into each entry's AAD. Changing it makes
+	// existing entries fail authentication, which is what binds a state blob
+	// to its network.
+	NetworkPassphrase string
+	// AllowRewind accepts a sequence that moves backwards instead of
+	// refusing the read (the --state-allow-rewind flag).
+	AllowRewind bool
+
 	mu          sync.Mutex
 	key         []byte
 	desc        KeyDescriptor
 	initialised bool
+	// highWater is the highest sequence observed in this store instance. It
+	// catches a live process being handed an older snapshot.
+	highWater uint64
 }
 
 // NewEncryptedStateStore returns a store backed by the file at path and
@@ -399,6 +449,12 @@ type EncryptedStateStore struct {
 // already exist, for the same reason the plaintext store insists on it: a
 // typo in the path should be reported now, not hours into a run.
 func NewEncryptedStateStore(path string, source KeySource) (*EncryptedStateStore, error) {
+	return NewEncryptedStateStoreWithOptions(path, source, EncryptedStateOptions{})
+}
+
+// NewEncryptedStateStoreWithOptions returns an EncryptedStateStore configured
+// with stream identity and rollback options.
+func NewEncryptedStateStoreWithOptions(path string, source KeySource, opts EncryptedStateOptions) (*EncryptedStateStore, error) {
 	if path == "" {
 		return nil, errors.New("encrypted state: a file path is required")
 	}
@@ -413,11 +469,102 @@ func NewEncryptedStateStore(path string, source KeySource) (*EncryptedStateStore
 	if !info.IsDir() {
 		return nil, fmt.Errorf("encrypted state directory %s is not a directory", dir)
 	}
-	return &EncryptedStateStore{path: path, source: source}, nil
+	return &EncryptedStateStore{
+		path:              path,
+		source:            source,
+		NetworkPassphrase: opts.NetworkPassphrase,
+		AllowRewind:       opts.AllowRewind,
+	}, nil
 }
 
 // Path returns the file the store writes to.
 func (s *EncryptedStateStore) Path() string { return s.path }
+
+// SetNetworkPassphrase sets the network identity bound into entries.
+func (s *EncryptedStateStore) SetNetworkPassphrase(passphrase string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.NetworkPassphrase = passphrase
+}
+
+// SetAllowRewind controls whether a backwards sequence is accepted.
+func (s *EncryptedStateStore) SetAllowRewind(allow bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.AllowRewind = allow
+}
+
+func (s *EncryptedStateStore) networkHash() string {
+	sum := sha256.Sum256([]byte(s.NetworkPassphrase))
+	return fmt.Sprintf("%x", sum[:])
+}
+
+func (s *EncryptedStateStore) rollbackError(detail string) error {
+	return fmt.Errorf("%w: %s %s; pass --state-allow-rewind to accept an older state", ErrStateRollback, s.path, detail)
+}
+
+// prepareAppendSequenceLocked returns the next journal sequence. Legacy files
+// are upgraded first so their entries get sequences. If the file is older than
+// what this store has already observed, the append is refused as a rollback
+// unless rewinding was allowed.
+func (s *EncryptedStateStore) prepareAppendSequenceLocked() (uint64, error) {
+	info, err := os.Stat(s.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return 1, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("opening encrypted state file %s: %w", s.path, err)
+	}
+	if info.Size() == 0 {
+		return 1, nil
+	}
+	f, err := os.Open(s.path)
+	if err != nil {
+		return 0, fmt.Errorf("opening encrypted state file %s: %w", s.path, err)
+	}
+	defer func() { _ = f.Close() }()
+	reader := newLineReader(f)
+	headerLine, err := reader.next()
+	if errors.Is(err, errNoLine) || errors.Is(err, os.ErrNotExist) {
+		return 1, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("reading encrypted state file %s: %w", s.path, err)
+	}
+	var header stateHeader
+	if err := json.Unmarshal(headerLine, &header); err != nil {
+		return 0, fmt.Errorf("encrypted state file %s is not a prism state file: %w", s.path, err)
+	}
+	if header.Version < stateFileVersion {
+		// Read/upgrade the legacy entries so they receive fresh sequences.
+		if _, err := s.readEntries(); err != nil {
+			return 0, err
+		}
+		return s.highWater + 1, nil
+	}
+	var maxSeq uint64
+	for {
+		line, err := reader.next()
+		if errors.Is(err, errNoLine) || errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		if err != nil {
+			return 0, fmt.Errorf("reading encrypted state file %s: %w", s.path, err)
+		}
+		var env stateEnvelope
+		if err := json.Unmarshal(line, &env); err != nil {
+			return 0, fmt.Errorf("encrypted state file %s has an unreadable entry: %w", s.path, err)
+		}
+		if env.Sequence > maxSeq {
+			maxSeq = env.Sequence
+		}
+	}
+	if maxSeq < s.highWater && !s.AllowRewind {
+		return 0, s.rollbackError(fmt.Sprintf("moved backwards (highest seen %d, file has %d)", s.highWater, maxSeq))
+	}
+	s.highWater = maxSeq
+	return maxSeq + 1, nil
+}
 
 // Append records one checkpoint.
 //
@@ -441,7 +588,11 @@ func (s *EncryptedStateStore) Append(ctx context.Context, meta CursorMetadata) e
 	if err != nil {
 		return fmt.Errorf("encoding cursor metadata: %w", err)
 	}
-	sealed, err := s.seal(line)
+	sequence, err := s.prepareAppendSequenceLocked()
+	if err != nil {
+		return err
+	}
+	sealed, err := s.seal(line, meta.Key, sequence)
 	if err != nil {
 		return err
 	}
@@ -460,6 +611,7 @@ func (s *EncryptedStateStore) Append(ctx context.Context, meta CursorMetadata) e
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("closing encrypted state file %s: %w", s.path, err)
 	}
+	s.highWater = sequence
 	return nil
 }
 
@@ -653,6 +805,14 @@ func (s *EncryptedStateStore) rewrite(entries [][]byte) error {
 	if err := syncDirForRename(filepath.Dir(s.path)); err != nil {
 		return fmt.Errorf("syncing encrypted state directory for %s: %w", s.path, err)
 	}
+	var maxSeq uint64
+	for _, entry := range entries {
+		var env stateEnvelope
+		if err := json.Unmarshal(entry, &env); err == nil && env.Sequence > maxSeq {
+			maxSeq = env.Sequence
+		}
+	}
+	s.highWater = maxSeq
 	return nil
 }
 
@@ -801,7 +961,10 @@ func (s *EncryptedStateStore) writeHeader() error {
 // readEntries reads and decrypts every entry of the file.
 //
 // The header is skipped: it describes the file rather than being one of
-// its checkpoints.
+// its checkpoints. Version 1/2 files are decrypted with the legacy AAD and
+// upgraded in place to version 3. Version 3 entries are checked for their
+// stream identity and for a monotonically increasing sequence; a backward
+// move is reported as ErrStateRollback unless AllowRewind is set.
 func (s *EncryptedStateStore) readEntries() ([]stateEntry, error) {
 	f, err := os.Open(s.path)
 	if err != nil {
@@ -812,24 +975,38 @@ func (s *EncryptedStateStore) readEntries() ([]stateEntry, error) {
 	}()
 
 	reader := newLineReader(f)
-	// The header.
-	if _, err := reader.next(); err != nil {
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, errNoLine) {
-			return nil, nil
-		}
+	headerLine, err := reader.next()
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, errNoLine) {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, fmt.Errorf("reading encrypted state file %s: %w", s.path, err)
 	}
+	var header stateHeader
+	if err := json.Unmarshal(headerLine, &header); err != nil {
+		return nil, fmt.Errorf("encrypted state file %s is not a prism state file: %w", s.path, err)
+	}
+	if header.Version < 1 || header.Version > stateFileVersion {
+		return nil, fmt.Errorf("encrypted state file %s has version %d, want 1..%d", s.path, header.Version, stateFileVersion)
+	}
+	legacy := header.Version < stateFileVersion
 
-	var entries []stateEntry
+	var (
+		entries     []stateEntry
+		previousSeq uint64
+		maxSeq      uint64
+		lastKeySeq  = make(map[string]uint64)
+	)
+
 	for {
 		line, err := reader.next()
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, errNoLine) {
-			return entries, nil
+			break
 		}
 		if err != nil {
 			return nil, fmt.Errorf("reading encrypted state file %s: %w", s.path, err)
 		}
-		plain, err := s.open(line)
+		plain, env, err := s.openEnvelope(line, header.Version)
 		if err != nil {
 			return nil, err
 		}
@@ -837,12 +1014,60 @@ func (s *EncryptedStateStore) readEntries() ([]stateEntry, error) {
 		if err := json.Unmarshal(plain, &meta); err != nil {
 			return nil, fmt.Errorf("decoding cursor metadata in %s: %w", s.path, err)
 		}
+		if !legacy {
+			if env.Version != stateFileVersion {
+				return nil, fmt.Errorf("%w: %s was tampered with, truncated, or written with a different key: entry version %d, want %d",
+					ErrStateAuthentication, s.path, env.Version, stateFileVersion)
+			}
+			if env.StreamKey != meta.Key {
+				return nil, fmt.Errorf("%w: %s was tampered with, truncated, or written with a different key: entry bound to stream key %q but carrying key %q",
+					ErrStateAuthentication, s.path, env.StreamKey, meta.Key)
+			}
+			if env.Sequence == 0 {
+				return nil, s.rollbackError("has an entry with sequence 0")
+			}
+			if !s.AllowRewind {
+				if env.Sequence <= previousSeq {
+					return nil, s.rollbackError(fmt.Sprintf("sequence moved backwards (previous %d, got %d)", previousSeq, env.Sequence))
+				}
+				if previousForKey, ok := lastKeySeq[meta.Key]; ok && env.Sequence <= previousForKey {
+					return nil, s.rollbackError(fmt.Sprintf("sequence for key %q moved backwards (previous %d, got %d)", meta.Key, previousForKey, env.Sequence))
+				}
+			}
+			previousSeq = env.Sequence
+			lastKeySeq[meta.Key] = env.Sequence
+			if env.Sequence > maxSeq {
+				maxSeq = env.Sequence
+			}
+		}
 		entries = append(entries, stateEntry{meta: meta, line: line})
 	}
+
+	if legacy {
+		if len(entries) == 0 {
+			return entries, nil
+		}
+		metas := make([]CursorMetadata, len(entries))
+		for i, entry := range entries {
+			metas[i] = entry.meta
+		}
+		if err := s.writeSealed(metas); err != nil {
+			return nil, err
+		}
+		// Reload the upgraded file, now version 3 with fresh sequences.
+		return s.readEntries()
+	}
+
+	if maxSeq < s.highWater && !s.AllowRewind {
+		return nil, s.rollbackError(fmt.Sprintf("moved backwards (highest seen %d, file has %d)", s.highWater, maxSeq))
+	}
+	s.highWater = maxSeq
+	return entries, nil
 }
 
-// seal encrypts one entry under the store's key.
-func (s *EncryptedStateStore) seal(plaintext []byte) ([]byte, error) {
+// seal encrypts one entry under the store's key, bound to its stream key and
+// sequence.
+func (s *EncryptedStateStore) seal(plaintext []byte, streamKey string, sequence uint64) ([]byte, error) {
 	gcm, err := s.gcm()
 	if err != nil {
 		return nil, err
@@ -851,11 +1076,17 @@ func (s *EncryptedStateStore) seal(plaintext []byte) ([]byte, error) {
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
 		return nil, fmt.Errorf("generating a nonce: %w", err)
 	}
-	sealed := gcm.Seal(nil, nonce, plaintext, stateAAD)
+	networkHash := s.networkHash()
+	aad := stateAADFor(stateFileVersion, stateFileVersion, networkHash, streamKey, sequence)
+	sealed := gcm.Seal(nil, nonce, plaintext, aad)
 	envelope := stateEnvelope{
-		Version:    stateFileVersion,
-		Nonce:      base64.StdEncoding.EncodeToString(nonce),
-		Ciphertext: base64.StdEncoding.EncodeToString(sealed),
+		Version:       stateFileVersion,
+		Nonce:         base64.StdEncoding.EncodeToString(nonce),
+		Ciphertext:    base64.StdEncoding.EncodeToString(sealed),
+		Sequence:      sequence,
+		StreamKey:     streamKey,
+		NetworkHash:   networkHash,
+		SchemaVersion: stateFileVersion,
 	}
 	b, err := json.Marshal(envelope)
 	if err != nil {
@@ -864,35 +1095,67 @@ func (s *EncryptedStateStore) seal(plaintext []byte) ([]byte, error) {
 	return b, nil
 }
 
-// open decrypts one entry under the store's key.
-//
-// A failure to authenticate is reported as ErrStateAuthentication: the file
-// was tampered with, truncated, or written with a different key, and in
-// every case its contents cannot be trusted.
-func (s *EncryptedStateStore) open(line []byte) ([]byte, error) {
+// openEnvelope decrypts one entry and returns its plaintext and envelope.
+// Legacy entries (header version 1/2) authenticate with the old fixed AAD;
+// version 3 entries authenticate with their stream identity and sequence.
+func (s *EncryptedStateStore) openEnvelope(line []byte, headerVersion int) ([]byte, stateEnvelope, error) {
 	var envelope stateEnvelope
 	if err := json.Unmarshal(line, &envelope); err != nil {
-		return nil, fmt.Errorf("encrypted state file %s has an unreadable entry: %w", s.path, err)
+		return nil, envelope, fmt.Errorf("encrypted state file %s has an unreadable entry: %w", s.path, err)
 	}
 	nonce, err := base64.StdEncoding.DecodeString(envelope.Nonce)
 	if err != nil {
-		return nil, fmt.Errorf("encrypted state file %s has an unreadable nonce: %w", s.path, err)
+		return nil, envelope, fmt.Errorf("encrypted state file %s has an unreadable nonce: %w", s.path, err)
 	}
 	ciphertext, err := base64.StdEncoding.DecodeString(envelope.Ciphertext)
 	if err != nil {
-		return nil, fmt.Errorf("encrypted state file %s has unreadable ciphertext: %w", s.path, err)
+		return nil, envelope, fmt.Errorf("encrypted state file %s has unreadable ciphertext: %w", s.path, err)
 	}
 
 	gcm, err := s.gcm()
 	if err != nil {
-		return nil, err
+		return nil, envelope, err
 	}
-	plaintext, err := gcm.Open(nil, nonce, ciphertext, stateAAD)
+	if headerVersion < stateFileVersion {
+		// True legacy entries use the old constant AAD. A file whose header
+		// was downgraded from a newer version still carries version 3
+		// envelopes; try the authenticated v3 path as a fallback.
+		if plaintext, err := gcm.Open(nil, nonce, ciphertext, stateAAD); err == nil {
+			return plaintext, envelope, nil
+		}
+		if envelope.Version == stateFileVersion && envelope.SchemaVersion == stateFileVersion {
+			if envelope.NetworkHash != s.networkHash() {
+				return nil, envelope, fmt.Errorf("%w: %s was tampered with, truncated, or written with a different key or network identity",
+					ErrStateAuthentication, s.path)
+			}
+			aad := stateAADFor(envelope.Version, envelope.SchemaVersion, envelope.NetworkHash, envelope.StreamKey, envelope.Sequence)
+			if plaintext, err := gcm.Open(nil, nonce, ciphertext, aad); err == nil {
+				return plaintext, envelope, nil
+			}
+		}
+		return nil, envelope, fmt.Errorf("%w: %s was tampered with, truncated, or written with a different key: %w",
+			ErrStateAuthentication, s.path, errors.New("ciphertext authentication failed"))
+	}
+
+	if envelope.Version != stateFileVersion {
+		return nil, envelope, fmt.Errorf("%w: %s was tampered with, truncated, or written with a different key: entry version %d, want %d",
+			ErrStateAuthentication, s.path, envelope.Version, stateFileVersion)
+	}
+	if envelope.SchemaVersion != stateFileVersion {
+		return nil, envelope, fmt.Errorf("%w: %s was tampered with, truncated, or written with a different key: schema version %d, want %d",
+			ErrStateAuthentication, s.path, envelope.SchemaVersion, stateFileVersion)
+	}
+	if envelope.NetworkHash != s.networkHash() {
+		return nil, envelope, fmt.Errorf("%w: %s was tampered with, truncated, or written with a different key or network identity",
+			ErrStateAuthentication, s.path)
+	}
+	aad := stateAADFor(envelope.Version, envelope.SchemaVersion, envelope.NetworkHash, envelope.StreamKey, envelope.Sequence)
+	plaintext, err := gcm.Open(nil, nonce, ciphertext, aad)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s was tampered with, truncated, or written with a different key: %w",
+		return nil, envelope, fmt.Errorf("%w: %s was tampered with, truncated, or written with a different key: %w",
 			ErrStateAuthentication, s.path, err)
 	}
-	return plaintext, nil
+	return plaintext, envelope, nil
 }
 
 // gcm returns the AEAD the store encrypts with.

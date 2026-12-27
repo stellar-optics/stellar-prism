@@ -155,6 +155,9 @@ type streamFlags struct {
 	// stateKMSTokenEnv names the environment variable holding the token
 	// used to reach the GCP key service.
 	stateKMSTokenEnv string
+	// stateAllowRewind accepts an encrypted state file whose sequence moved
+	// backwards (an older valid blob or snapshot).
+	stateAllowRewind bool
 
 	// haBackend selects the leader election backend: file, postgres, redis or
 	// kubernetes. Empty defaults to file when haLeaseFile is set.
@@ -357,6 +360,8 @@ func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
 		`encrypt the state file with a key management service: "aws" or "gcp"`)
 	cmd.Flags().StringVar(&s.stateKMSKeyID, "state-kms-key-id", "",
 		"the key to use in the key management service (an ARN for AWS, a resource name for GCP)")
+	cmd.Flags().BoolVar(&s.stateAllowRewind, "state-allow-rewind", false,
+		"accept an encrypted state file whose sequence moved backwards (older valid blob or snapshot)")
 	cmd.Flags().StringVar(&s.kmsKeyID, "kms-key-id", "",
 		"alias for --state-kms-key-id: the key to use in the key management service")
 	cmd.Flags().StringVar(&s.stateKMSRegion, "state-kms-region", "",
@@ -794,6 +799,7 @@ func (s *streamFlags) validateStateEncryption(cmd *cobra.Command) error {
 		"state-kms-region",
 		"state-kms-endpoint",
 		"state-kms-token-env",
+		"state-allow-rewind",
 	} {
 		if cmd.Flags().Changed(name) {
 			return fmt.Errorf("--%s requires --state-file", name)
@@ -1892,7 +1898,7 @@ func runStream(
 	// The cursor metadata file is opened before the stream starts, so a
 	// recorded cursor is known before the first fetch and the pruner is
 	// running for the whole of the run.
-	state, err := openCursorState(ctx, sf, sf.stateKey, stderr)
+	state, err := openCursorState(ctx, sf, sf.stateKey, g.network, stderr)
 	if err != nil {
 		return err
 	}
