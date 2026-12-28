@@ -425,6 +425,12 @@ prism aggregate [flags]
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
+| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
@@ -933,6 +939,12 @@ prism benchmark [flags]
 | `--alert-telegram-token-file` | string | — | read the value of --alert-telegram-token from this file (keeps the secret off the command line) |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
+| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
@@ -1456,6 +1468,12 @@ prism contracts [flags]
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
+| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
@@ -1812,6 +1830,12 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
+| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
@@ -2154,6 +2178,12 @@ prism dlq replay <file|dir> [flags]
 | `--alert-telegram-token-file` | string | — | read the value of --alert-telegram-token from this file (keeps the secret off the command line) |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
+| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
@@ -2512,6 +2542,12 @@ prism events [flags]
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
+| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
@@ -2895,6 +2931,12 @@ prism fee-stats [flags]
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
+| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
@@ -3472,6 +3514,12 @@ prism ledgers [flags]
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
+| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
@@ -3808,6 +3856,12 @@ prism operations [flags]
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
+| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
@@ -4131,6 +4185,12 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--archive-url` | string | — | base URL or filesystem path of Stellar history archive |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
+| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
@@ -4457,6 +4517,12 @@ prism serve [flags]
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
+| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
@@ -4868,6 +4934,12 @@ prism simulate [flags]
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
+| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
@@ -5825,6 +5897,12 @@ prism storage [flags]
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
+| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
@@ -6171,6 +6249,12 @@ prism trades [flags]
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
+| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
@@ -6523,6 +6607,12 @@ prism transactions [flags]
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
+| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
@@ -7019,6 +7109,12 @@ prism wasm [flags]
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
+| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |

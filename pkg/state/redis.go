@@ -8,12 +8,14 @@
 package state
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"os"
@@ -967,6 +969,84 @@ type RedisOptions struct {
 	SentinelMasterName string
 	SentinelPassword   string
 	Cluster            bool
+	// Timeout bounds each dial and each Redis command read/write. Zero uses
+	// DefaultRedisTimeout.
+	Timeout time.Duration
+	// PoolSize is the maximum number of idle connections kept for reuse.
+	// Zero uses DefaultRedisPoolSize.
+	PoolSize int
+	// IdleTimeout closes pooled connections idle longer than this.
+	// Zero uses DefaultRedisIdleTimeout.
+	IdleTimeout time.Duration
+}
+
+const (
+	// DefaultRedisTimeout is the default I/O deadline for a Redis dial or command.
+	DefaultRedisTimeout = 5 * time.Second
+	// DefaultRedisPoolSize is the default maximum number of idle connections.
+	DefaultRedisPoolSize = 4
+	// DefaultRedisIdleTimeout is how long an idle connection is kept.
+	DefaultRedisIdleTimeout = 5 * time.Minute
+	// DefaultRESPMaxBulkBytes bounds a single bulk-string reply.
+	DefaultRESPMaxBulkBytes = 64 << 20
+	// DefaultRESPMaxArrayLen bounds the element count of an array reply.
+	DefaultRESPMaxArrayLen = 1 << 20
+	// DefaultRESPMaxNestingDepth bounds array nesting.
+	DefaultRESPMaxNestingDepth = 32
+	// DefaultRESPMaxLineBytes bounds a RESP header or simple-string line.
+	DefaultRESPMaxLineBytes = 64 << 10
+
+	redisHealthCheckInterval = 30 * time.Second
+	redisRESPBufferSize      = 16 << 10
+)
+
+// RESPLimits bounds the memory and recursion a RESP reply may use before the
+// decoder returns a protocol error.
+type RESPLimits struct {
+	MaxBulkBytes    int
+	MaxArrayLen     int
+	MaxNestingDepth int
+	MaxLineBytes    int
+}
+
+// DefaultRESPLimits returns the parser limits used by the bundled Redis client.
+func DefaultRESPLimits() RESPLimits {
+	return RESPLimits{
+		MaxBulkBytes:    DefaultRESPMaxBulkBytes,
+		MaxArrayLen:     DefaultRESPMaxArrayLen,
+		MaxNestingDepth: DefaultRESPMaxNestingDepth,
+		MaxLineBytes:    DefaultRESPMaxLineBytes,
+	}
+}
+
+func (l RESPLimits) withDefaults() RESPLimits {
+	if l.MaxBulkBytes <= 0 {
+		l.MaxBulkBytes = DefaultRESPMaxBulkBytes
+	}
+	if l.MaxArrayLen <= 0 {
+		l.MaxArrayLen = DefaultRESPMaxArrayLen
+	}
+	if l.MaxNestingDepth <= 0 {
+		l.MaxNestingDepth = DefaultRESPMaxNestingDepth
+	}
+	if l.MaxLineBytes <= 0 {
+		l.MaxLineBytes = DefaultRESPMaxLineBytes
+	}
+	return l
+}
+
+// redisServerError is an error reply sent by the server (RESP '-'). The
+// connection remains usable after it.
+type redisServerError struct {
+	msg string
+}
+
+func (e *redisServerError) Error() string { return e.msg }
+
+type pooledRedisConn struct {
+	rc        *redisConn
+	addr      string
+	idleSince time.Time
 }
 
 type redisTCPClient struct {
@@ -982,6 +1062,12 @@ type redisTCPClient struct {
 	sentinelPassword   string
 	cluster            bool
 	timeout            time.Duration
+	poolSize           int
+	idleTimeout        time.Duration
+	healthCheck        time.Duration
+	limits             RESPLimits
+	idle               []pooledRedisConn
+	closed             bool
 }
 
 // NewRedisClient parses rawURL (redis:// or rediss://) and returns a minimal
@@ -1078,6 +1164,18 @@ func NewRedisClientWithOptions(rawURL string, opts RedisOptions) (RedisClient, e
 		}
 	}
 
+	timeout := opts.Timeout
+	if timeout <= 0 {
+		timeout = DefaultRedisTimeout
+	}
+	poolSize := opts.PoolSize
+	if poolSize <= 0 {
+		poolSize = DefaultRedisPoolSize
+	}
+	idleTimeout := opts.IdleTimeout
+	if idleTimeout <= 0 {
+		idleTimeout = DefaultRedisIdleTimeout
+	}
 	c := &redisTCPClient{
 		address:            host,
 		password:           password,
@@ -1089,7 +1187,11 @@ func NewRedisClientWithOptions(rawURL string, opts RedisOptions) (RedisClient, e
 		sentinelMasterName: strings.TrimSpace(opts.SentinelMasterName),
 		sentinelPassword:   opts.SentinelPassword,
 		cluster:            opts.Cluster,
-		timeout:            5 * time.Second,
+		timeout:            timeout,
+		poolSize:           poolSize,
+		idleTimeout:        idleTimeout,
+		healthCheck:        redisHealthCheckInterval,
+		limits:             DefaultRESPLimits(),
 	}
 	if c.sentinelMasterName != "" {
 		if _, err := c.resolveSentinelMaster(context.Background()); err != nil {
@@ -1114,6 +1216,32 @@ func (c *redisTCPClient) tlsConfigFor(addr string) *tls.Config {
 	return cfg
 }
 
+// redisConn is a connection with a buffered RESP reader. The reader stays
+// with the connection so bytes already buffered survive across commands
+// when the connection is reused from the pool.
+type redisConn struct {
+	net.Conn
+	br  *bufio.Reader
+	dec *respDecoder
+}
+
+func newRedisConn(conn net.Conn, limits RESPLimits) *redisConn {
+	br := bufio.NewReaderSize(conn, redisRESPBufferSize)
+	return &redisConn{Conn: conn, br: br, dec: newRESPDecoder(br, limits)}
+}
+
+// setConnDeadline always applies a deadline: the earlier of the caller's
+// context deadline and the client's default I/O timeout.
+func (c *redisTCPClient) setConnDeadline(conn net.Conn, ctx context.Context) error {
+	d := time.Now().Add(c.timeout)
+	if ctx != nil {
+		if cd, ok := ctx.Deadline(); ok && cd.Before(d) {
+			d = cd
+		}
+	}
+	return conn.SetDeadline(d)
+}
+
 func (c *redisTCPClient) dialRaw(addr string) (net.Conn, error) {
 	if c.tls {
 		rawConn, err := net.DialTimeout("tcp", addr, c.timeout)
@@ -1123,7 +1251,11 @@ func (c *redisTCPClient) dialRaw(addr string) (net.Conn, error) {
 		if err := rawConn.SetDeadline(time.Now().Add(c.timeout)); err != nil {
 			return nil, errors.Join(err, rawConn.Close())
 		}
-		return tls.Client(rawConn, c.tlsConfigFor(addr)), nil
+		tlsConn := tls.Client(rawConn, c.tlsConfigFor(addr))
+		if err := tlsConn.Handshake(); err != nil {
+			return nil, errors.Join(err, tlsConn.Close())
+		}
+		return tlsConn, nil
 	}
 	conn, err := net.DialTimeout("tcp", addr, c.timeout)
 	if err != nil {
@@ -1135,42 +1267,44 @@ func (c *redisTCPClient) dialRaw(addr string) (net.Conn, error) {
 	return conn, nil
 }
 
-func (c *redisTCPClient) dialAddr(addr string) (net.Conn, error) {
-	conn, err := c.dialRaw(addr)
+func (c *redisTCPClient) dialAddr(addr string) (*redisConn, error) {
+	raw, err := c.dialRaw(addr)
 	if err != nil {
 		return nil, err
 	}
+	rc := newRedisConn(raw, c.limits)
 	if c.password != "" {
 		if c.username != "" {
-			if _, err := c.doConn(conn, "AUTH", c.username, c.password); err != nil {
-				return nil, errors.Join(err, conn.Close())
+			if _, err := c.doConn(rc, "AUTH", c.username, c.password); err != nil {
+				return nil, errors.Join(err, rc.Close())
 			}
 		} else {
-			if _, err := c.doConn(conn, "AUTH", c.password); err != nil {
-				return nil, errors.Join(err, conn.Close())
+			if _, err := c.doConn(rc, "AUTH", c.password); err != nil {
+				return nil, errors.Join(err, rc.Close())
 			}
 		}
 	}
 	if c.db != 0 {
-		if _, err := c.doConn(conn, "SELECT", strconv.Itoa(c.db)); err != nil {
-			return nil, errors.Join(err, conn.Close())
+		if _, err := c.doConn(rc, "SELECT", strconv.Itoa(c.db)); err != nil {
+			return nil, errors.Join(err, rc.Close())
 		}
 	}
-	return conn, nil
+	return rc, nil
 }
 
 func (c *redisTCPClient) resolveSentinelMaster(ctx context.Context) (string, error) {
 	var errs []error
 	for _, saddr := range c.sentinelAddrs {
-		conn, err := c.dialRaw(saddr)
+		raw, err := c.dialRaw(saddr)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("sentinel %s: %w", saddr, err))
 			continue
 		}
-		if ctx != nil {
-			if d, ok := ctx.Deadline(); ok {
-				_ = conn.SetDeadline(d)
-			}
+		conn := newRedisConn(raw, c.limits)
+		if err := c.setConnDeadline(conn.Conn, ctx); err != nil {
+			_ = conn.Close()
+			errs = append(errs, fmt.Errorf("sentinel %s: %w", saddr, err))
+			continue
 		}
 		if c.sentinelPassword != "" {
 			if _, err := c.doConn(conn, "AUTH", c.sentinelPassword); err != nil {
@@ -1212,6 +1346,89 @@ func (c *redisTCPClient) currentAddress() string {
 	return addr
 }
 
+// acquireConn returns an idle connection for addr when one is available and
+// healthy, otherwise it dials a new one. The bool reports whether the
+// connection came from the pool.
+func (c *redisTCPClient) acquireConn(ctx context.Context, addr string) (*redisConn, bool, error) {
+	for {
+		now := time.Now()
+		c.mu.Lock()
+		var pc *pooledRedisConn
+		for len(c.idle) > 0 {
+			last := c.idle[len(c.idle)-1]
+			c.idle = c.idle[:len(c.idle)-1]
+			if last.addr != addr || now.Sub(last.idleSince) > c.idleTimeout {
+				_ = last.rc.Close()
+				continue
+			}
+			pc = &last
+			break
+		}
+		c.mu.Unlock()
+		if pc == nil {
+			rc, err := c.dialAddr(addr)
+			if err != nil {
+				return nil, false, err
+			}
+			return rc, false, nil
+		}
+		if c.healthCheck > 0 && now.Sub(pc.idleSince) > c.healthCheck && !c.pingConn(ctx, pc.rc) {
+			_ = pc.rc.Close()
+			continue
+		}
+		return pc.rc, true, nil
+	}
+}
+
+func (c *redisTCPClient) pingConn(ctx context.Context, rc *redisConn) bool {
+	res, err := c.runOnConn(ctx, rc, false, "PING")
+	if err != nil {
+		return false
+	}
+	s, ok := res.(string)
+	return ok && strings.EqualFold(s, "PONG")
+}
+
+// releaseConn returns a connection to the pool, or closes it when it is
+// unhealthy, the pool is full, or the client is closed.
+func (c *redisTCPClient) releaseConn(rc *redisConn, addr string, healthy bool) {
+	if rc == nil {
+		return
+	}
+	if !healthy {
+		_ = rc.Close()
+		return
+	}
+	_ = rc.SetDeadline(time.Time{})
+	c.mu.Lock()
+	if c.closed || len(c.idle) >= c.poolSize {
+		c.mu.Unlock()
+		_ = rc.Close()
+		return
+	}
+	c.idle = append(c.idle, pooledRedisConn{rc: rc, addr: addr, idleSince: time.Now()})
+	c.mu.Unlock()
+}
+
+func isRedisServerError(err error) bool {
+	var se *redisServerError
+	return errors.As(err, &se)
+}
+
+// runOnConn applies the I/O deadline (default timeout or the caller's
+// context deadline, whichever is sooner) and runs one command.
+func (c *redisTCPClient) runOnConn(ctx context.Context, rc *redisConn, asking bool, args ...string) (any, error) {
+	if err := c.setConnDeadline(rc.Conn, ctx); err != nil {
+		return nil, err
+	}
+	if asking {
+		if _, err := c.doConn(rc, "ASKING"); err != nil {
+			return nil, err
+		}
+	}
+	return c.doConn(rc, args...)
+}
+
 func (c *redisTCPClient) do(ctx context.Context, args ...string) (res any, err error) {
 	const maxHops = 5
 	addr := c.currentAddress()
@@ -1219,7 +1436,7 @@ func (c *redisTCPClient) do(ctx context.Context, args ...string) (res any, err e
 	sentinelRefreshed := false
 
 	for hop := 0; hop <= maxHops; hop++ {
-		conn, derr := c.dialAddr(addr)
+		rc, reused, derr := c.acquireConn(ctx, addr)
 		if derr != nil {
 			if c.sentinelMasterName != "" && !sentinelRefreshed {
 				sentinelRefreshed = true
@@ -1230,25 +1447,20 @@ func (c *redisTCPClient) do(ctx context.Context, args ...string) (res any, err e
 			}
 			return nil, derr
 		}
-		if ctx != nil {
-			if d, ok := ctx.Deadline(); ok {
-				if serr := conn.SetDeadline(d); serr != nil {
-					_ = conn.Close()
-					return nil, serr
-				}
+		sendAsking := asking
+		asking = false
+		res, err = c.runOnConn(ctx, rc, sendAsking, args...)
+		if err != nil && reused && ctx.Err() == nil && !isRedisServerError(err) {
+			// The pooled connection was closed or went stale. Replace it and
+			// retry once on a fresh connection before reporting the error.
+			_ = rc.Close()
+			rc = nil
+			if fresh, ferr := c.dialAddr(addr); ferr == nil {
+				rc = fresh
+				res, err = c.runOnConn(ctx, rc, sendAsking, args...)
 			}
 		}
-		if asking {
-			if _, aerr := c.doConn(conn, "ASKING"); aerr != nil {
-				_ = conn.Close()
-				return nil, aerr
-			}
-			asking = false
-		}
-		res, err = c.doConn(conn, args...)
-		if cerr := conn.Close(); cerr != nil && err == nil {
-			err = cerr
-		}
+		c.releaseConn(rc, addr, err == nil || isRedisServerError(err))
 		if err == nil {
 			return res, nil
 		}
@@ -1290,11 +1502,11 @@ func parseClusterRedirect(errMsg string) (addr string, asking bool, ok bool) {
 	}
 }
 
-func (c *redisTCPClient) doConn(conn net.Conn, args ...string) (any, error) {
-	if _, err := conn.Write(encodeRESPCommand(args...)); err != nil {
+func (c *redisTCPClient) doConn(rc *redisConn, args ...string) (any, error) {
+	if _, err := rc.Write(encodeRESPCommand(args...)); err != nil {
 		return nil, err
 	}
-	return readRESP(conn)
+	return rc.dec.read()
 }
 
 func encodeRESPCommand(args ...string) []byte {
@@ -1312,62 +1524,88 @@ func (c *redisTCPClient) Pipeline(ctx context.Context, cmds [][]string) ([]any, 
 	if len(cmds) == 0 {
 		return nil, nil
 	}
-	conn, err := c.dialAddr(c.address)
-	if err != nil {
+	addr := c.currentAddress()
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		rc, reused, err := c.acquireConn(ctx, addr)
+		if err != nil {
+			return nil, err
+		}
+		results, err := c.pipelineOnConn(ctx, rc, cmds)
+		if err == nil {
+			c.releaseConn(rc, addr, true)
+			return results, nil
+		}
+		lastErr = err
+		c.releaseConn(rc, addr, false)
+		if attempt == 0 && reused && ctx.Err() == nil {
+			continue
+		}
 		return nil, err
 	}
-	defer func() {
-		if cerr := conn.Close(); cerr != nil && err == nil {
-			err = cerr
-		}
-	}()
-	if ctx != nil {
-		if d, ok := ctx.Deadline(); ok {
-			if err := conn.SetDeadline(d); err != nil {
-				return nil, err
-			}
-		}
+	return nil, lastErr
+}
+
+func (c *redisTCPClient) pipelineOnConn(ctx context.Context, rc *redisConn, cmds [][]string) ([]any, error) {
+	if err := c.setConnDeadline(rc.Conn, ctx); err != nil {
+		return nil, err
 	}
 	var buf strings.Builder
 	for _, cmd := range cmds {
 		buf.Write(encodeRESPCommand(cmd...))
 	}
-	if _, err := conn.Write([]byte(buf.String())); err != nil {
+	if _, err := rc.Write([]byte(buf.String())); err != nil {
 		return nil, err
 	}
 	results := make([]any, len(cmds))
 	for i := range cmds {
-		res, rerr := readRESP(conn)
+		res, rerr := rc.dec.read()
 		if rerr != nil {
-			results[i] = rerr
-		} else {
-			results[i] = res
+			if isRedisServerError(rerr) {
+				results[i] = rerr
+				continue
+			}
+			return nil, rerr
 		}
+		results[i] = res
 	}
 	return results, nil
 }
 
-func readRESP(conn net.Conn) (any, error) {
-	buf := make([]byte, 1)
-	// read first byte
-	if _, err := conn.Read(buf); err != nil {
+// respDecoder reads RESP values through a buffered reader with hard limits on
+// the sizes and nesting depth a server may ask the client to allocate.
+type respDecoder struct {
+	br     *bufio.Reader
+	limits RESPLimits
+}
+
+func newRESPDecoder(br *bufio.Reader, limits RESPLimits) *respDecoder {
+	return &respDecoder{br: br, limits: limits.withDefaults()}
+}
+
+func (d *respDecoder) read() (any, error) {
+	return d.readValue(0)
+}
+
+func (d *respDecoder) readValue(depth int) (any, error) {
+	if depth > d.limits.MaxNestingDepth {
+		return nil, fmt.Errorf("resp: nesting depth exceeds limit %d", d.limits.MaxNestingDepth)
+	}
+	prefix, err := d.br.ReadByte()
+	if err != nil {
 		return nil, err
 	}
-	switch buf[0] {
+	switch prefix {
 	case '+':
-		line, err := readLine(conn)
-		if err != nil {
-			return nil, err
-		}
-		return line, nil
+		return d.readLine()
 	case '-':
-		line, err := readLine(conn)
+		line, err := d.readLine()
 		if err != nil {
 			return nil, err
 		}
-		return nil, errors.New(line)
+		return nil, &redisServerError{msg: line}
 	case ':':
-		line, err := readLine(conn)
+		line, err := d.readLine()
 		if err != nil {
 			return nil, err
 		}
@@ -1377,7 +1615,7 @@ func readRESP(conn net.Conn) (any, error) {
 		}
 		return n, nil
 	case '$':
-		line, err := readLine(conn)
+		line, err := d.readLine()
 		if err != nil {
 			return nil, err
 		}
@@ -1385,20 +1623,29 @@ func readRESP(conn net.Conn) (any, error) {
 		if err != nil {
 			return nil, fmt.Errorf("invalid RESP bulk length %q: %w", line, err)
 		}
-		if n < 0 {
+		if n == -1 {
 			return nil, nil
 		}
+		if n < 0 {
+			return nil, fmt.Errorf("invalid RESP bulk length %d", n)
+		}
+		if n > d.limits.MaxBulkBytes {
+			return nil, fmt.Errorf("resp: bulk length %d exceeds limit %d", n, d.limits.MaxBulkBytes)
+		}
 		data := make([]byte, n)
-		if _, err := readFull(conn, data); err != nil {
+		if _, err := io.ReadFull(d.br, data); err != nil {
 			return nil, err
 		}
-		// consume trailing \r\n
-		if _, err := readLine(conn); err != nil {
+		var term [2]byte
+		if _, err := io.ReadFull(d.br, term[:]); err != nil {
 			return nil, err
+		}
+		if term[0] != '\r' || term[1] != '\n' {
+			return nil, errors.New("resp: bulk string missing CRLF terminator")
 		}
 		return string(data), nil
 	case '*':
-		line, err := readLine(conn)
+		line, err := d.readLine()
 		if err != nil {
 			return nil, err
 		}
@@ -1406,12 +1653,22 @@ func readRESP(conn net.Conn) (any, error) {
 		if err != nil {
 			return nil, fmt.Errorf("invalid RESP array length %q: %w", line, err)
 		}
-		if n < 0 {
+		if n == -1 {
 			return nil, nil
 		}
-		out := make([]any, 0, n)
+		if n < 0 {
+			return nil, fmt.Errorf("invalid RESP array length %d", n)
+		}
+		if n > d.limits.MaxArrayLen {
+			return nil, fmt.Errorf("resp: array length %d exceeds limit %d", n, d.limits.MaxArrayLen)
+		}
+		capHint := n
+		if capHint > 64 {
+			capHint = 64
+		}
+		out := make([]any, 0, capHint)
 		for i := 0; i < n; i++ {
-			v, err := readRESP(conn)
+			v, err := d.readValue(depth + 1)
 			if err != nil {
 				return nil, err
 			}
@@ -1419,35 +1676,29 @@ func readRESP(conn net.Conn) (any, error) {
 		}
 		return out, nil
 	default:
-		return nil, fmt.Errorf("unknown RESP type %q", buf[0])
+		return nil, fmt.Errorf("unknown RESP type %q", prefix)
 	}
 }
 
-func readLine(conn net.Conn) (string, error) {
-	var b []byte
-	buf := make([]byte, 1)
+func (d *respDecoder) readLine() (string, error) {
+	var line []byte
 	for {
-		_, err := conn.Read(buf)
-		if err != nil {
-			return string(b), err
+		chunk, err := d.br.ReadSlice('\n')
+		line = append(line, chunk...)
+		if len(line) > d.limits.MaxLineBytes {
+			return "", fmt.Errorf("resp: line exceeds limit %d bytes", d.limits.MaxLineBytes)
 		}
-		b = append(b, buf[0])
-		if len(b) >= 2 && b[len(b)-2] == '\r' && b[len(b)-1] == '\n' {
-			return string(b[:len(b)-2]), nil
+		if err == nil {
+			break
 		}
-	}
-}
-
-func readFull(conn net.Conn, data []byte) (int, error) {
-	total := 0
-	for total < len(data) {
-		n, err := conn.Read(data[total:])
-		total += n
-		if err != nil {
-			return total, err
+		if err != bufio.ErrBufferFull {
+			return "", err
 		}
 	}
-	return total, nil
+	if len(line) < 2 || line[len(line)-2] != '\r' {
+		return "", errors.New("resp: malformed line terminator")
+	}
+	return string(line[:len(line)-2]), nil
 }
 
 // RedisClient methods for tcp client.
@@ -1505,7 +1756,20 @@ func (c *redisTCPClient) Del(ctx context.Context, key string) error {
 	return err
 }
 
-func (c *redisTCPClient) Close() error { return nil }
+func (c *redisTCPClient) Close() error {
+	c.mu.Lock()
+	c.closed = true
+	idle := c.idle
+	c.idle = nil
+	c.mu.Unlock()
+	var errs []error
+	for _, pc := range idle {
+		if err := pc.rc.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
 
 // ---------------------------------------------------------------------------
 // Compatibility aliases
