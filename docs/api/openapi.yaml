@@ -101,6 +101,13 @@ paths:
               schema:
                 type: string
                 example: broadcast sink closed
+    options:
+      tags: [stream]
+      operationId: eventsOptions
+      summary: CORS preflight for the event stream
+      responses:
+        "204":
+          description: No content; CORS headers are set.
   /healthz:
     servers:
       - url: http://127.0.0.1:{port}

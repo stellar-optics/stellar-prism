@@ -1225,6 +1225,22 @@ func (s *sinkFlags) addTo(base stream.Sink, decode bool, onAsyncError func(error
 		s.constructedSinks = append(s.constructedSinks, execSink)
 		sinks = append(sinks, execSink)
 	}
+	if s.sqlitePath != "" {
+		sqliteSink, sqliteErr := sink.NewSQLite(context.Background(), sink.SQLiteConfig{
+			Path:                s.sqlitePath,
+			Table:               s.sqliteTable,
+			BatchSize:           s.sqliteBatchSize,
+			FlushInterval:       s.sqliteFlushInterval,
+			FlushTimeout:        s.sqliteFlushTimeout,
+			RetentionMaxAge:     s.sqliteRetentionMaxAge,
+			RetentionMaxRecords: s.sqliteRetentionRecords,
+		})
+		if sqliteErr != nil {
+			return nil, sqliteErr
+		}
+		s.constructedSinks = append(s.constructedSinks, sqliteSink)
+		sinks = append(sinks, sqliteSink)
+	}
 	if dsn := s.resolvedTimescaleDSN(); dsn != "" {
 		tsSink, tsErr := newTimescaleSink(context.Background(), dsn, sink.TimescaleConfig{
 			Table:               s.timescaleTable,
