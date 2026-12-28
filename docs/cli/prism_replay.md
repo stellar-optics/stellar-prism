@@ -47,6 +47,12 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
       --clickhouse-db string                             ClickHouse database name (default "default")
       --clickhouse-password string                       ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file)
       --clickhouse-password-file string                  read the value of --clickhouse-password from this file (keeps the secret off the command line)
+      --clickhouse-tls                                   Use TLS for the ClickHouse native connection (or prefix --clickhouse-addr with tls://)
+      --clickhouse-tls-ca string                         PEM CA bundle used to verify the ClickHouse TLS certificate
+      --clickhouse-tls-cert string                       PEM client certificate for ClickHouse mTLS
+      --clickhouse-tls-insecure-skip-verify              Skip ClickHouse TLS certificate verification (testing only)
+      --clickhouse-tls-key string                        PEM client key for ClickHouse mTLS (requires --clickhouse-tls-cert)
+      --clickhouse-tls-server-name string                Override the SNI/verification host name for ClickHouse TLS
       --clickhouse-user string                           ClickHouse user (default "default")
       --cloud-batch-bytes int                            archive a chunk before it exceeds this many bytes (default 8388608)
       --cloud-batch-records int                          archive a chunk after this many records (default 1000)
@@ -112,6 +118,7 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
       --sink-es-batch-size int                           records per Elasticsearch bulk request (default 100)
       --sink-es-flush-interval duration                  flush a partial Elasticsearch bulk request after this interval (default 1s)
       --sink-es-index string                             base Elasticsearch index; records roll over daily (default "stellar-events")
+      --sink-es-max-response-bytes int                   maximum Elasticsearch bulk response size in bytes (default 16777216)
       --sink-es-password string                          Elasticsearch basic-auth password (default $PRISM_SINK_ES_PASSWORD; also @/path/to/file or --sink-es-password-file; prefer an API key)
       --sink-es-password-file string                     read the value of --sink-es-password from this file (keeps the secret off the command line)
       --sink-es-url string                               Elasticsearch or OpenSearch endpoint for bulk ingestion
@@ -204,6 +211,7 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
   -H, --header stringArray                      custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS)
       --highlight string                        alias for --highlight-regex
       --highlight-regex string                  highlight terminal text matching this regular expression
+      --insecure-allow-plaintext                allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS)
       --insecure-skip-network-check             skip RPC network passphrase validation
       --metrics-port int                        serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence)
       --network string                          expected Stellar network: testnet, mainnet, futurenet, or standalone (default "testnet")
@@ -218,7 +226,9 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
       --rpc-url stringArray                     Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org)
       --rules string                            load dynamic event alert rules from a YAML file
       --serve-allowed-origins strings           allowed Origin headers for served SSE and WebSocket endpoints
-      --serve-auth-token string                 require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN)
+      --serve-auth-token string                 require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file)
+      --serve-auth-token-file string            path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE)
+      --serve-client-buffer int                 per-client SSE/WebSocket live queue depth (default 64)
       --serve-grpc string                       serve gRPC PrismStream at this listen address
       --serve-grpc-keepalive-time duration      gRPC server keepalive ping interval (default 2m0s)
       --serve-grpc-keepalive-timeout duration   gRPC server keepalive ping acknowledgement timeout (default 20s)
@@ -228,9 +238,11 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
       --serve-grpc-max-send-bytes int           maximum gRPC send message size in bytes (default 16777216)
       --serve-grpc-max-streams uint32           maximum concurrent gRPC streams per connection (default 128)
       --serve-grpc-reflection                   enable gRPC server reflection (for grpcurl/debugging)
+      --serve-history int                       number of recent records retained for SSE/WebSocket replay (default 1024)
       --serve-jwks-url string                   JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL)
       --serve-jwt-audience string               expected JWT audience (aud) claim
       --serve-jwt-issuer string                 expected JWT issuer (iss) claim
+      --serve-max-clients int                   maximum concurrent SSE/WebSocket subscribers (0 disables the cap) (default 1024)
       --serve-reflection string                 enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable)
       --serve-sse string                        broadcast SSE at this listen address (/events); retains 1024 records for replay
       --serve-token-file string                 path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE)

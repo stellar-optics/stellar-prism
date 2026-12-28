@@ -15,6 +15,7 @@ Accepted by every command.
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -29,7 +30,9 @@ Accepted by every command.
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -39,9 +42,11 @@ Accepted by every command.
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -93,6 +98,7 @@ prism abi <contract-id> [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -107,7 +113,9 @@ prism abi <contract-id> [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -117,9 +125,11 @@ prism abi <contract-id> [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -179,6 +189,7 @@ prism abi diff <old> <new> [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit the diff as JSON |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
@@ -194,7 +205,9 @@ prism abi diff <old> <new> [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -204,9 +217,11 @@ prism abi diff <old> <new> [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -251,6 +266,7 @@ prism abi encode <contract-id> <function> [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -265,7 +281,9 @@ prism abi encode <contract-id> <function> [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -275,9 +293,11 @@ prism abi encode <contract-id> <function> [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -327,6 +347,7 @@ prism abi inspect <contract-id> [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit the ABI inspection as JSON |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
@@ -342,7 +363,9 @@ prism abi inspect <contract-id> [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -352,9 +375,11 @@ prism abi inspect <contract-id> [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -425,15 +450,15 @@ prism aggregate [flags]
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
-| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
-| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
-| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
-| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
-| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
-| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
+| `--clickhouse-tls` | bool | — | Use TLS for the ClickHouse native connection (or prefix --clickhouse-addr with tls://) |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | — | Skip ClickHouse TLS certificate verification (testing only) |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS (requires --clickhouse-tls-cert) |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
 | `--clickhouse-user` | string | `default` | ClickHouse user |
 | `--cloud-batch-bytes` | int | `8388608` | archive a chunk before it exceeds this many bytes |
 | `--cloud-batch-records` | int | `1000` | archive a chunk after this many records |
@@ -479,6 +504,7 @@ prism aggregate [flags]
 | `--heartbeat` | duration | — | print a line on stderr after this long waiting in silence (with --follow; 0 disables) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
@@ -544,7 +570,9 @@ prism aggregate [flags]
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -554,9 +582,11 @@ prism aggregate [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -603,6 +633,7 @@ prism aggregate [flags]
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
 | `--sink-es-flush-interval` | duration | `1s` | flush a partial Elasticsearch bulk request after this interval |
 | `--sink-es-index` | string | `stellar-events` | base Elasticsearch index; records roll over daily |
+| `--sink-es-max-response-bytes` | int64 | `16777216` | maximum Elasticsearch bulk response size in bytes |
 | `--sink-es-password` | string | — | Elasticsearch basic-auth password (default $PRISM_SINK_ES_PASSWORD; also @/path/to/file or --sink-es-password-file; prefer an API key) |
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
@@ -660,6 +691,7 @@ prism aggregate [flags]
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
+| `--state-allow-rewind` | bool | — | accept an encrypted state file whose sequence moved backwards (older valid blob or snapshot) |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
 | `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
@@ -674,10 +706,13 @@ prism aggregate [flags]
 | `--state-redis-cert` | string | — | path to PEM client certificate for Redis mTLS |
 | `--state-redis-cert-key` | string | — | alias for --state-redis-key-file |
 | `--state-redis-cluster` | bool | — | enable Redis Cluster MOVED/ASK redirect handling |
+| `--state-redis-idle-timeout` | duration | — | close pooled Redis connections idle longer than this (0 uses 5m) |
 | `--state-redis-key` | string | — | Redis key for durable cursor metadata (default prism:cursor:<stream_name>) |
 | `--state-redis-key-file` | string | — | path to PEM client private key for Redis mTLS (also --state-redis-cert-key) |
+| `--state-redis-pool-size` | int | — | maximum idle Redis connections kept for reuse (0 uses 4) |
 | `--state-redis-sentinel` | stringSlice | — | Redis Sentinel address(es) (host:port) for master discovery |
 | `--state-redis-sentinel-master` | string | — | Redis Sentinel master name |
+| `--state-redis-timeout` | duration | — | default I/O timeout for each Redis command and dial (0 uses 5s) |
 | `--state-redis-url` | string | — | Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
 | `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
@@ -771,6 +806,7 @@ prism audit [file|--] [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -785,7 +821,9 @@ prism audit [file|--] [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -795,9 +833,11 @@ prism audit [file|--] [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -858,6 +898,7 @@ prism audit-verify [file|--] [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -874,7 +915,9 @@ prism audit-verify [file|--] [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -884,9 +927,11 @@ prism audit-verify [file|--] [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -939,15 +984,15 @@ prism benchmark [flags]
 | `--alert-telegram-token-file` | string | — | read the value of --alert-telegram-token from this file (keeps the secret off the command line) |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
-| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
-| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
-| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
-| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
-| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
-| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
+| `--clickhouse-tls` | bool | — | Use TLS for the ClickHouse native connection (or prefix --clickhouse-addr with tls://) |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | — | Skip ClickHouse TLS certificate verification (testing only) |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS (requires --clickhouse-tls-cert) |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
 | `--clickhouse-user` | string | `default` | ClickHouse user |
 | `--cloud-batch-bytes` | int | `8388608` | archive a chunk before it exceeds this many bytes |
 | `--cloud-batch-records` | int | `1000` | archive a chunk after this many records |
@@ -969,6 +1014,7 @@ prism benchmark [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--max-backups` | int | `5` | keep at most this many rotated --sink-file-rotate archives, oldest deleted first (0 keeps all) |
 | `--max-size-mb` | int64 | `100` | rotate --sink-file-rotate before the active file exceeds this many megabytes (0 disables size rotation) |
@@ -995,7 +1041,9 @@ prism benchmark [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -1005,9 +1053,11 @@ prism benchmark [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -1053,6 +1103,7 @@ prism benchmark [flags]
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
 | `--sink-es-flush-interval` | duration | `1s` | flush a partial Elasticsearch bulk request after this interval |
 | `--sink-es-index` | string | `stellar-events` | base Elasticsearch index; records roll over daily |
+| `--sink-es-max-response-bytes` | int64 | `16777216` | maximum Elasticsearch bulk response size in bytes |
 | `--sink-es-password` | string | — | Elasticsearch basic-auth password (default $PRISM_SINK_ES_PASSWORD; also @/path/to/file or --sink-es-password-file; prefer an API key) |
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
@@ -1180,6 +1231,7 @@ prism completion [bash|zsh|fish|powershell]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -1194,7 +1246,9 @@ prism completion [bash|zsh|fish|powershell]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -1204,9 +1258,11 @@ prism completion [bash|zsh|fish|powershell]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -1255,6 +1311,7 @@ prism config [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -1269,7 +1326,9 @@ prism config [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -1279,9 +1338,11 @@ prism config [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -1324,6 +1385,7 @@ prism config show [command] [-- <flags>] [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -1338,7 +1400,9 @@ prism config show [command] [-- <flags>] [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -1348,9 +1412,11 @@ prism config show [command] [-- <flags>] [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -1391,6 +1457,7 @@ prism config validate [file] [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -1405,7 +1472,9 @@ prism config validate [file] [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -1415,9 +1484,11 @@ prism config validate [file] [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -1468,15 +1539,15 @@ prism contracts [flags]
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
-| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
-| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
-| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
-| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
-| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
-| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
+| `--clickhouse-tls` | bool | — | Use TLS for the ClickHouse native connection (or prefix --clickhouse-addr with tls://) |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | — | Skip ClickHouse TLS certificate verification (testing only) |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS (requires --clickhouse-tls-cert) |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
 | `--clickhouse-user` | string | `default` | ClickHouse user |
 | `--cloud-batch-bytes` | int | `8388608` | archive a chunk before it exceeds this many bytes |
 | `--cloud-batch-records` | int | `1000` | archive a chunk after this many records |
@@ -1521,6 +1592,7 @@ prism contracts [flags]
 | `--heartbeat` | duration | — | print a line on stderr after this long waiting in silence (with --follow; 0 disables) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
@@ -1586,7 +1658,9 @@ prism contracts [flags]
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -1596,9 +1670,11 @@ prism contracts [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -1645,6 +1721,7 @@ prism contracts [flags]
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
 | `--sink-es-flush-interval` | duration | `1s` | flush a partial Elasticsearch bulk request after this interval |
 | `--sink-es-index` | string | `stellar-events` | base Elasticsearch index; records roll over daily |
+| `--sink-es-max-response-bytes` | int64 | `16777216` | maximum Elasticsearch bulk response size in bytes |
 | `--sink-es-password` | string | — | Elasticsearch basic-auth password (default $PRISM_SINK_ES_PASSWORD; also @/path/to/file or --sink-es-password-file; prefer an API key) |
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
@@ -1702,6 +1779,7 @@ prism contracts [flags]
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
+| `--state-allow-rewind` | bool | — | accept an encrypted state file whose sequence moved backwards (older valid blob or snapshot) |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
 | `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
@@ -1716,10 +1794,13 @@ prism contracts [flags]
 | `--state-redis-cert` | string | — | path to PEM client certificate for Redis mTLS |
 | `--state-redis-cert-key` | string | — | alias for --state-redis-key-file |
 | `--state-redis-cluster` | bool | — | enable Redis Cluster MOVED/ASK redirect handling |
+| `--state-redis-idle-timeout` | duration | — | close pooled Redis connections idle longer than this (0 uses 5m) |
 | `--state-redis-key` | string | — | Redis key for durable cursor metadata (default prism:cursor:<stream_name>) |
 | `--state-redis-key-file` | string | — | path to PEM client private key for Redis mTLS (also --state-redis-cert-key) |
+| `--state-redis-pool-size` | int | — | maximum idle Redis connections kept for reuse (0 uses 4) |
 | `--state-redis-sentinel` | stringSlice | — | Redis Sentinel address(es) (host:port) for master discovery |
 | `--state-redis-sentinel-master` | string | — | Redis Sentinel master name |
+| `--state-redis-timeout` | duration | — | default I/O timeout for each Redis command and dial (0 uses 5s) |
 | `--state-redis-url` | string | — | Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
 | `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
@@ -1830,15 +1911,15 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
-| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
-| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
-| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
-| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
-| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
-| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
+| `--clickhouse-tls` | bool | — | Use TLS for the ClickHouse native connection (or prefix --clickhouse-addr with tls://) |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | — | Skip ClickHouse TLS certificate verification (testing only) |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS (requires --clickhouse-tls-cert) |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
 | `--clickhouse-user` | string | `default` | ClickHouse user |
 | `--cloud-batch-bytes` | int | `8388608` | archive a chunk before it exceeds this many bytes |
 | `--cloud-batch-records` | int | `1000` | archive a chunk after this many records |
@@ -1885,6 +1966,7 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--heartbeat` | duration | — | print a line on stderr after this long waiting in silence (with --follow; 0 disables) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
@@ -1950,7 +2032,9 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -1960,9 +2044,11 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -2009,6 +2095,7 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
 | `--sink-es-flush-interval` | duration | `1s` | flush a partial Elasticsearch bulk request after this interval |
 | `--sink-es-index` | string | `stellar-events` | base Elasticsearch index; records roll over daily |
+| `--sink-es-max-response-bytes` | int64 | `16777216` | maximum Elasticsearch bulk response size in bytes |
 | `--sink-es-password` | string | — | Elasticsearch basic-auth password (default $PRISM_SINK_ES_PASSWORD; also @/path/to/file or --sink-es-password-file; prefer an API key) |
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
@@ -2066,6 +2153,7 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
+| `--state-allow-rewind` | bool | — | accept an encrypted state file whose sequence moved backwards (older valid blob or snapshot) |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
 | `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
@@ -2080,10 +2168,13 @@ prism diff [<txHash1> <txHash2>] [flags]
 | `--state-redis-cert` | string | — | path to PEM client certificate for Redis mTLS |
 | `--state-redis-cert-key` | string | — | alias for --state-redis-key-file |
 | `--state-redis-cluster` | bool | — | enable Redis Cluster MOVED/ASK redirect handling |
+| `--state-redis-idle-timeout` | duration | — | close pooled Redis connections idle longer than this (0 uses 5m) |
 | `--state-redis-key` | string | — | Redis key for durable cursor metadata (default prism:cursor:<stream_name>) |
 | `--state-redis-key-file` | string | — | path to PEM client private key for Redis mTLS (also --state-redis-cert-key) |
+| `--state-redis-pool-size` | int | — | maximum idle Redis connections kept for reuse (0 uses 4) |
 | `--state-redis-sentinel` | stringSlice | — | Redis Sentinel address(es) (host:port) for master discovery |
 | `--state-redis-sentinel-master` | string | — | Redis Sentinel master name |
+| `--state-redis-timeout` | duration | — | default I/O timeout for each Redis command and dial (0 uses 5s) |
 | `--state-redis-url` | string | — | Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
 | `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
@@ -2178,15 +2269,15 @@ prism dlq replay <file|dir> [flags]
 | `--alert-telegram-token-file` | string | — | read the value of --alert-telegram-token from this file (keeps the secret off the command line) |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
-| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
-| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
-| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
-| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
-| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
-| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
+| `--clickhouse-tls` | bool | — | Use TLS for the ClickHouse native connection (or prefix --clickhouse-addr with tls://) |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | — | Skip ClickHouse TLS certificate verification (testing only) |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS (requires --clickhouse-tls-cert) |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
 | `--clickhouse-user` | string | `default` | ClickHouse user |
 | `--cloud-batch-bytes` | int | `8388608` | archive a chunk before it exceeds this many bytes |
 | `--cloud-batch-records` | int | `1000` | archive a chunk after this many records |
@@ -2209,6 +2300,7 @@ prism dlq replay <file|dir> [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--max-backups` | int | `5` | keep at most this many rotated --sink-file-rotate archives, oldest deleted first (0 keeps all) |
@@ -2236,7 +2328,9 @@ prism dlq replay <file|dir> [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -2246,9 +2340,11 @@ prism dlq replay <file|dir> [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -2295,6 +2391,7 @@ prism dlq replay <file|dir> [flags]
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
 | `--sink-es-flush-interval` | duration | `1s` | flush a partial Elasticsearch bulk request after this interval |
 | `--sink-es-index` | string | `stellar-events` | base Elasticsearch index; records roll over daily |
+| `--sink-es-max-response-bytes` | int64 | `16777216` | maximum Elasticsearch bulk response size in bytes |
 | `--sink-es-password` | string | — | Elasticsearch basic-auth password (default $PRISM_SINK_ES_PASSWORD; also @/path/to/file or --sink-es-password-file; prefer an API key) |
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
@@ -2408,6 +2505,7 @@ prism doctor [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (host:port) to test connectivity |
 | `--kafka-topic` | string | — | Kafka topic for sink connectivity |
@@ -2426,7 +2524,9 @@ prism doctor [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -2436,9 +2536,11 @@ prism doctor [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -2542,15 +2644,15 @@ prism events [flags]
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
-| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
-| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
-| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
-| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
-| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
-| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
+| `--clickhouse-tls` | bool | — | Use TLS for the ClickHouse native connection (or prefix --clickhouse-addr with tls://) |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | — | Skip ClickHouse TLS certificate verification (testing only) |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS (requires --clickhouse-tls-cert) |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
 | `--clickhouse-user` | string | `default` | ClickHouse user |
 | `--cloud-batch-bytes` | int | `8388608` | archive a chunk before it exceeds this many bytes |
 | `--cloud-batch-records` | int | `1000` | archive a chunk after this many records |
@@ -2605,6 +2707,7 @@ prism events [flags]
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--include-fee-events` | bool | — | include CAP-67 transaction-level fee events (off by default) |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
@@ -2671,7 +2774,9 @@ prism events [flags]
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--sample-rate` | float64 | — | fraction of matching events to emit deterministically (0.0 to 1.0; 0 disables) |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -2681,9 +2786,11 @@ prism events [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -2730,6 +2837,7 @@ prism events [flags]
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
 | `--sink-es-flush-interval` | duration | `1s` | flush a partial Elasticsearch bulk request after this interval |
 | `--sink-es-index` | string | `stellar-events` | base Elasticsearch index; records roll over daily |
+| `--sink-es-max-response-bytes` | int64 | `16777216` | maximum Elasticsearch bulk response size in bytes |
 | `--sink-es-password` | string | — | Elasticsearch basic-auth password (default $PRISM_SINK_ES_PASSWORD; also @/path/to/file or --sink-es-password-file; prefer an API key) |
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
@@ -2788,6 +2896,7 @@ prism events [flags]
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--spec` | string | — | decode matching events with a local contract spec (.wasm or .json) instead of an RPC lookup |
 | `--sse` | string | — | alias for --serve-sse |
+| `--state-allow-rewind` | bool | — | accept an encrypted state file whose sequence moved backwards (older valid blob or snapshot) |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
 | `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
@@ -2802,10 +2911,13 @@ prism events [flags]
 | `--state-redis-cert` | string | — | path to PEM client certificate for Redis mTLS |
 | `--state-redis-cert-key` | string | — | alias for --state-redis-key-file |
 | `--state-redis-cluster` | bool | — | enable Redis Cluster MOVED/ASK redirect handling |
+| `--state-redis-idle-timeout` | duration | — | close pooled Redis connections idle longer than this (0 uses 5m) |
 | `--state-redis-key` | string | — | Redis key for durable cursor metadata (default prism:cursor:<stream_name>) |
 | `--state-redis-key-file` | string | — | path to PEM client private key for Redis mTLS (also --state-redis-cert-key) |
+| `--state-redis-pool-size` | int | — | maximum idle Redis connections kept for reuse (0 uses 4) |
 | `--state-redis-sentinel` | stringSlice | — | Redis Sentinel address(es) (host:port) for master discovery |
 | `--state-redis-sentinel-master` | string | — | Redis Sentinel master name |
+| `--state-redis-timeout` | duration | — | default I/O timeout for each Redis command and dial (0 uses 5s) |
 | `--state-redis-url` | string | — | Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
 | `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
@@ -2931,15 +3043,15 @@ prism fee-stats [flags]
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
-| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
-| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
-| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
-| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
-| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
-| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
+| `--clickhouse-tls` | bool | — | Use TLS for the ClickHouse native connection (or prefix --clickhouse-addr with tls://) |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | — | Skip ClickHouse TLS certificate verification (testing only) |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS (requires --clickhouse-tls-cert) |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
 | `--clickhouse-user` | string | `default` | ClickHouse user |
 | `--cloud-batch-bytes` | int | `8388608` | archive a chunk before it exceeds this many bytes |
 | `--cloud-batch-records` | int | `1000` | archive a chunk after this many records |
@@ -2984,6 +3096,7 @@ prism fee-stats [flags]
 | `--heartbeat` | duration | — | print a line on stderr after this long waiting in silence (with --follow; 0 disables) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
@@ -3048,7 +3161,9 @@ prism fee-stats [flags]
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -3058,9 +3173,11 @@ prism fee-stats [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -3107,6 +3224,7 @@ prism fee-stats [flags]
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
 | `--sink-es-flush-interval` | duration | `1s` | flush a partial Elasticsearch bulk request after this interval |
 | `--sink-es-index` | string | `stellar-events` | base Elasticsearch index; records roll over daily |
+| `--sink-es-max-response-bytes` | int64 | `16777216` | maximum Elasticsearch bulk response size in bytes |
 | `--sink-es-password` | string | — | Elasticsearch basic-auth password (default $PRISM_SINK_ES_PASSWORD; also @/path/to/file or --sink-es-password-file; prefer an API key) |
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
@@ -3164,6 +3282,7 @@ prism fee-stats [flags]
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
+| `--state-allow-rewind` | bool | — | accept an encrypted state file whose sequence moved backwards (older valid blob or snapshot) |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
 | `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
@@ -3178,10 +3297,13 @@ prism fee-stats [flags]
 | `--state-redis-cert` | string | — | path to PEM client certificate for Redis mTLS |
 | `--state-redis-cert-key` | string | — | alias for --state-redis-key-file |
 | `--state-redis-cluster` | bool | — | enable Redis Cluster MOVED/ASK redirect handling |
+| `--state-redis-idle-timeout` | duration | — | close pooled Redis connections idle longer than this (0 uses 5m) |
 | `--state-redis-key` | string | — | Redis key for durable cursor metadata (default prism:cursor:<stream_name>) |
 | `--state-redis-key-file` | string | — | path to PEM client private key for Redis mTLS (also --state-redis-cert-key) |
+| `--state-redis-pool-size` | int | — | maximum idle Redis connections kept for reuse (0 uses 4) |
 | `--state-redis-sentinel` | stringSlice | — | Redis Sentinel address(es) (host:port) for master discovery |
 | `--state-redis-sentinel-master` | string | — | Redis Sentinel master name |
+| `--state-redis-timeout` | duration | — | default I/O timeout for each Redis command and dial (0 uses 5s) |
 | `--state-redis-url` | string | — | Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
 | `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
@@ -3255,6 +3377,7 @@ prism gendocs [man|markdown]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -3269,7 +3392,9 @@ prism gendocs [man|markdown]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -3279,9 +3404,11 @@ prism gendocs [man|markdown]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -3336,6 +3463,7 @@ prism generate-types --contract CDLZF... --out ./events_gen.go [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -3351,7 +3479,9 @@ prism generate-types --contract CDLZF... --out ./events_gen.go [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -3361,9 +3491,11 @@ prism generate-types --contract CDLZF... --out ./events_gen.go [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -3412,6 +3544,7 @@ prism health [flags]
 | `--health-timeout` | duration | `5s` | timeout for a single getHealth request |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--interval` | duration | `30s` | how long to wait between checks with --follow |
 | `--json` | bool | — | emit one JSON object per check, one per line |
@@ -3429,7 +3562,9 @@ prism health [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -3439,9 +3574,11 @@ prism health [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -3514,15 +3651,15 @@ prism ledgers [flags]
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
-| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
-| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
-| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
-| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
-| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
-| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
+| `--clickhouse-tls` | bool | — | Use TLS for the ClickHouse native connection (or prefix --clickhouse-addr with tls://) |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | — | Skip ClickHouse TLS certificate verification (testing only) |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS (requires --clickhouse-tls-cert) |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
 | `--clickhouse-user` | string | `default` | ClickHouse user |
 | `--cloud-batch-bytes` | int | `8388608` | archive a chunk before it exceeds this many bytes |
 | `--cloud-batch-records` | int | `1000` | archive a chunk after this many records |
@@ -3569,6 +3706,7 @@ prism ledgers [flags]
 | `--heartbeat` | duration | — | print a line on stderr after this long waiting in silence (with --follow; 0 disables) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
@@ -3633,7 +3771,9 @@ prism ledgers [flags]
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -3643,9 +3783,11 @@ prism ledgers [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -3692,6 +3834,7 @@ prism ledgers [flags]
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
 | `--sink-es-flush-interval` | duration | `1s` | flush a partial Elasticsearch bulk request after this interval |
 | `--sink-es-index` | string | `stellar-events` | base Elasticsearch index; records roll over daily |
+| `--sink-es-max-response-bytes` | int64 | `16777216` | maximum Elasticsearch bulk response size in bytes |
 | `--sink-es-password` | string | — | Elasticsearch basic-auth password (default $PRISM_SINK_ES_PASSWORD; also @/path/to/file or --sink-es-password-file; prefer an API key) |
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
@@ -3749,6 +3892,7 @@ prism ledgers [flags]
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
+| `--state-allow-rewind` | bool | — | accept an encrypted state file whose sequence moved backwards (older valid blob or snapshot) |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
 | `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
@@ -3763,10 +3907,13 @@ prism ledgers [flags]
 | `--state-redis-cert` | string | — | path to PEM client certificate for Redis mTLS |
 | `--state-redis-cert-key` | string | — | alias for --state-redis-key-file |
 | `--state-redis-cluster` | bool | — | enable Redis Cluster MOVED/ASK redirect handling |
+| `--state-redis-idle-timeout` | duration | — | close pooled Redis connections idle longer than this (0 uses 5m) |
 | `--state-redis-key` | string | — | Redis key for durable cursor metadata (default prism:cursor:<stream_name>) |
 | `--state-redis-key-file` | string | — | path to PEM client private key for Redis mTLS (also --state-redis-cert-key) |
+| `--state-redis-pool-size` | int | — | maximum idle Redis connections kept for reuse (0 uses 4) |
 | `--state-redis-sentinel` | stringSlice | — | Redis Sentinel address(es) (host:port) for master discovery |
 | `--state-redis-sentinel-master` | string | — | Redis Sentinel master name |
+| `--state-redis-timeout` | duration | — | default I/O timeout for each Redis command and dial (0 uses 5s) |
 | `--state-redis-url` | string | — | Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
 | `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
@@ -3856,15 +4003,15 @@ prism operations [flags]
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
-| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
-| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
-| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
-| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
-| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
-| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
+| `--clickhouse-tls` | bool | — | Use TLS for the ClickHouse native connection (or prefix --clickhouse-addr with tls://) |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | — | Skip ClickHouse TLS certificate verification (testing only) |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS (requires --clickhouse-tls-cert) |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
 | `--clickhouse-user` | string | `default` | ClickHouse user |
 | `--cloud-batch-bytes` | int | `8388608` | archive a chunk before it exceeds this many bytes |
 | `--cloud-batch-records` | int | `1000` | archive a chunk after this many records |
@@ -3910,6 +4057,7 @@ prism operations [flags]
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--horizon-url` | string | — | Horizon base URL for --source horizon (default $PRISM_HORIZON_URL or https://horizon.stellar.org) |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
@@ -3974,7 +4122,9 @@ prism operations [flags]
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -3984,9 +4134,11 @@ prism operations [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -4033,6 +4185,7 @@ prism operations [flags]
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
 | `--sink-es-flush-interval` | duration | `1s` | flush a partial Elasticsearch bulk request after this interval |
 | `--sink-es-index` | string | `stellar-events` | base Elasticsearch index; records roll over daily |
+| `--sink-es-max-response-bytes` | int64 | `16777216` | maximum Elasticsearch bulk response size in bytes |
 | `--sink-es-password` | string | — | Elasticsearch basic-auth password (default $PRISM_SINK_ES_PASSWORD; also @/path/to/file or --sink-es-password-file; prefer an API key) |
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
@@ -4092,6 +4245,7 @@ prism operations [flags]
 | `--source` | string | `rpc` | record source: "rpc" (Soroban RPC) or "horizon" (Horizon operations SSE) |
 | `--source-account` | stringSlice | — | operation source account to include; repeatable |
 | `--sse` | string | — | alias for --serve-sse |
+| `--state-allow-rewind` | bool | — | accept an encrypted state file whose sequence moved backwards (older valid blob or snapshot) |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
 | `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
@@ -4106,10 +4260,13 @@ prism operations [flags]
 | `--state-redis-cert` | string | — | path to PEM client certificate for Redis mTLS |
 | `--state-redis-cert-key` | string | — | alias for --state-redis-key-file |
 | `--state-redis-cluster` | bool | — | enable Redis Cluster MOVED/ASK redirect handling |
+| `--state-redis-idle-timeout` | duration | — | close pooled Redis connections idle longer than this (0 uses 5m) |
 | `--state-redis-key` | string | — | Redis key for durable cursor metadata (default prism:cursor:<stream_name>) |
 | `--state-redis-key-file` | string | — | path to PEM client private key for Redis mTLS (also --state-redis-cert-key) |
+| `--state-redis-pool-size` | int | — | maximum idle Redis connections kept for reuse (0 uses 4) |
 | `--state-redis-sentinel` | stringSlice | — | Redis Sentinel address(es) (host:port) for master discovery |
 | `--state-redis-sentinel-master` | string | — | Redis Sentinel master name |
+| `--state-redis-timeout` | duration | — | default I/O timeout for each Redis command and dial (0 uses 5s) |
 | `--state-redis-url` | string | — | Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
 | `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
@@ -4185,15 +4342,15 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--archive-url` | string | — | base URL or filesystem path of Stellar history archive |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
-| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
-| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
-| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
-| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
-| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
-| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
+| `--clickhouse-tls` | bool | — | Use TLS for the ClickHouse native connection (or prefix --clickhouse-addr with tls://) |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | — | Skip ClickHouse TLS certificate verification (testing only) |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS (requires --clickhouse-tls-cert) |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
 | `--clickhouse-user` | string | `default` | ClickHouse user |
 | `--cloud-batch-bytes` | int | `8388608` | archive a chunk before it exceeds this many bytes |
 | `--cloud-batch-records` | int | `1000` | archive a chunk after this many records |
@@ -4215,6 +4372,7 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--max-backups` | int | `5` | keep at most this many rotated --sink-file-rotate archives, oldest deleted first (0 keeps all) |
@@ -4241,7 +4399,9 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -4251,9 +4411,11 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -4299,6 +4461,7 @@ prism replay --archive-url <url> --start-ledger <N> --end-ledger <M> [sink_flags
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
 | `--sink-es-flush-interval` | duration | `1s` | flush a partial Elasticsearch bulk request after this interval |
 | `--sink-es-index` | string | `stellar-events` | base Elasticsearch index; records roll over daily |
+| `--sink-es-max-response-bytes` | int64 | `16777216` | maximum Elasticsearch bulk response size in bytes |
 | `--sink-es-password` | string | — | Elasticsearch basic-auth password (default $PRISM_SINK_ES_PASSWORD; also @/path/to/file or --sink-es-password-file; prefer an API key) |
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
@@ -4423,6 +4586,7 @@ prism rewind [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -4437,7 +4601,9 @@ prism rewind [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -4447,9 +4613,11 @@ prism rewind [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -4517,15 +4685,15 @@ prism serve [flags]
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
-| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
-| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
-| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
-| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
-| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
-| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
+| `--clickhouse-tls` | bool | — | Use TLS for the ClickHouse native connection (or prefix --clickhouse-addr with tls://) |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | — | Skip ClickHouse TLS certificate verification (testing only) |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS (requires --clickhouse-tls-cert) |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
 | `--clickhouse-user` | string | `default` | ClickHouse user |
 | `--cloud-batch-bytes` | int | `8388608` | archive a chunk before it exceeds this many bytes |
 | `--cloud-batch-records` | int | `1000` | archive a chunk after this many records |
@@ -4580,6 +4748,7 @@ prism serve [flags]
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--include-fee-events` | bool | — | include CAP-67 transaction-level fee events (off by default) |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
@@ -4647,7 +4816,9 @@ prism serve [flags]
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--sample-rate` | float64 | — | fraction of matching events to emit deterministically (0.0 to 1.0; 0 disables) |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -4657,9 +4828,11 @@ prism serve [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -4706,6 +4879,7 @@ prism serve [flags]
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
 | `--sink-es-flush-interval` | duration | `1s` | flush a partial Elasticsearch bulk request after this interval |
 | `--sink-es-index` | string | `stellar-events` | base Elasticsearch index; records roll over daily |
+| `--sink-es-max-response-bytes` | int64 | `16777216` | maximum Elasticsearch bulk response size in bytes |
 | `--sink-es-password` | string | — | Elasticsearch basic-auth password (default $PRISM_SINK_ES_PASSWORD; also @/path/to/file or --sink-es-password-file; prefer an API key) |
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
@@ -4764,6 +4938,7 @@ prism serve [flags]
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--spec` | string | — | decode matching events with a local contract spec (.wasm or .json) instead of an RPC lookup |
 | `--sse` | string | — | alias for --serve-sse |
+| `--state-allow-rewind` | bool | — | accept an encrypted state file whose sequence moved backwards (older valid blob or snapshot) |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
 | `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
@@ -4778,10 +4953,13 @@ prism serve [flags]
 | `--state-redis-cert` | string | — | path to PEM client certificate for Redis mTLS |
 | `--state-redis-cert-key` | string | — | alias for --state-redis-key-file |
 | `--state-redis-cluster` | bool | — | enable Redis Cluster MOVED/ASK redirect handling |
+| `--state-redis-idle-timeout` | duration | — | close pooled Redis connections idle longer than this (0 uses 5m) |
 | `--state-redis-key` | string | — | Redis key for durable cursor metadata (default prism:cursor:<stream_name>) |
 | `--state-redis-key-file` | string | — | path to PEM client private key for Redis mTLS (also --state-redis-cert-key) |
+| `--state-redis-pool-size` | int | — | maximum idle Redis connections kept for reuse (0 uses 4) |
 | `--state-redis-sentinel` | stringSlice | — | Redis Sentinel address(es) (host:port) for master discovery |
 | `--state-redis-sentinel-master` | string | — | Redis Sentinel master name |
+| `--state-redis-timeout` | duration | — | default I/O timeout for each Redis command and dial (0 uses 5s) |
 | `--state-redis-url` | string | — | Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
 | `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
@@ -4855,6 +5033,7 @@ prism serve token [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -4869,7 +5048,9 @@ prism serve token [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -4879,9 +5060,11 @@ prism serve token [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -4934,15 +5117,15 @@ prism simulate [flags]
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
-| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
-| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
-| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
-| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
-| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
-| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
+| `--clickhouse-tls` | bool | — | Use TLS for the ClickHouse native connection (or prefix --clickhouse-addr with tls://) |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | — | Skip ClickHouse TLS certificate verification (testing only) |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS (requires --clickhouse-tls-cert) |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
 | `--clickhouse-user` | string | `default` | ClickHouse user |
 | `--cloud-batch-bytes` | int | `8388608` | archive a chunk before it exceeds this many bytes |
 | `--cloud-batch-records` | int | `1000` | archive a chunk after this many records |
@@ -4988,6 +5171,7 @@ prism simulate [flags]
 | `--heartbeat` | duration | — | print a line on stderr after this long waiting in silence (with --follow; 0 disables) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
@@ -5052,7 +5236,9 @@ prism simulate [flags]
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -5062,9 +5248,11 @@ prism simulate [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -5111,6 +5299,7 @@ prism simulate [flags]
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
 | `--sink-es-flush-interval` | duration | `1s` | flush a partial Elasticsearch bulk request after this interval |
 | `--sink-es-index` | string | `stellar-events` | base Elasticsearch index; records roll over daily |
+| `--sink-es-max-response-bytes` | int64 | `16777216` | maximum Elasticsearch bulk response size in bytes |
 | `--sink-es-password` | string | — | Elasticsearch basic-auth password (default $PRISM_SINK_ES_PASSWORD; also @/path/to/file or --sink-es-password-file; prefer an API key) |
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
@@ -5168,6 +5357,7 @@ prism simulate [flags]
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
+| `--state-allow-rewind` | bool | — | accept an encrypted state file whose sequence moved backwards (older valid blob or snapshot) |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
 | `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
@@ -5182,10 +5372,13 @@ prism simulate [flags]
 | `--state-redis-cert` | string | — | path to PEM client certificate for Redis mTLS |
 | `--state-redis-cert-key` | string | — | alias for --state-redis-key-file |
 | `--state-redis-cluster` | bool | — | enable Redis Cluster MOVED/ASK redirect handling |
+| `--state-redis-idle-timeout` | duration | — | close pooled Redis connections idle longer than this (0 uses 5m) |
 | `--state-redis-key` | string | — | Redis key for durable cursor metadata (default prism:cursor:<stream_name>) |
 | `--state-redis-key-file` | string | — | path to PEM client private key for Redis mTLS (also --state-redis-cert-key) |
+| `--state-redis-pool-size` | int | — | maximum idle Redis connections kept for reuse (0 uses 4) |
 | `--state-redis-sentinel` | stringSlice | — | Redis Sentinel address(es) (host:port) for master discovery |
 | `--state-redis-sentinel-master` | string | — | Redis Sentinel master name |
+| `--state-redis-timeout` | duration | — | default I/O timeout for each Redis command and dial (0 uses 5s) |
 | `--state-redis-url` | string | — | Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
 | `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
@@ -5269,6 +5462,7 @@ prism state [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -5283,7 +5477,9 @@ prism state [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -5293,9 +5489,11 @@ prism state [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -5335,6 +5533,7 @@ prism state export [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--k8s-api-server` | string | — | Kubernetes API server URL (default the in-cluster service) |
 | `--k8s-ca-file` | string | — | CA bundle of the Kubernetes API (default the in-cluster service account CA) |
@@ -5355,7 +5554,9 @@ prism state export [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -5365,9 +5566,11 @@ prism state export [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -5424,6 +5627,7 @@ prism state import FILE [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--k8s-api-server` | string | — | Kubernetes API server URL (default the in-cluster service) |
 | `--k8s-ca-file` | string | — | CA bundle of the Kubernetes API (default the in-cluster service account CA) |
@@ -5444,7 +5648,9 @@ prism state import FILE [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -5454,9 +5660,11 @@ prism state import FILE [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -5507,6 +5715,7 @@ prism state inspect [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | print the summary as JSON |
 | `--k8s-api-server` | string | — | Kubernetes API server URL (default the in-cluster service) |
@@ -5527,7 +5736,9 @@ prism state inspect [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -5537,9 +5748,11 @@ prism state inspect [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -5594,6 +5807,7 @@ prism state rekey [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--k8s-api-server` | string | — | Kubernetes API server URL (default the in-cluster service) |
 | `--k8s-ca-file` | string | — | CA bundle of the Kubernetes API (default the in-cluster service account CA) |
@@ -5620,7 +5834,9 @@ prism state rekey [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -5630,9 +5846,11 @@ prism state rekey [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -5692,6 +5910,7 @@ prism state reset [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--k8s-api-server` | string | — | Kubernetes API server URL (default the in-cluster service) |
 | `--k8s-ca-file` | string | — | CA bundle of the Kubernetes API (default the in-cluster service account CA) |
@@ -5713,7 +5932,9 @@ prism state reset [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -5723,9 +5944,11 @@ prism state reset [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -5781,6 +6004,7 @@ prism state verify [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | print the findings as JSON |
 | `--k8s-api-server` | string | — | Kubernetes API server URL (default the in-cluster service) |
@@ -5801,7 +6025,9 @@ prism state verify [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -5811,9 +6037,11 @@ prism state verify [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -5897,15 +6125,15 @@ prism storage [flags]
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
-| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
-| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
-| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
-| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
-| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
-| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
+| `--clickhouse-tls` | bool | — | Use TLS for the ClickHouse native connection (or prefix --clickhouse-addr with tls://) |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | — | Skip ClickHouse TLS certificate verification (testing only) |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS (requires --clickhouse-tls-cert) |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
 | `--clickhouse-user` | string | `default` | ClickHouse user |
 | `--cloud-batch-bytes` | int | `8388608` | archive a chunk before it exceeds this many bytes |
 | `--cloud-batch-records` | int | `1000` | archive a chunk after this many records |
@@ -5952,6 +6180,7 @@ prism storage [flags]
 | `--heartbeat` | duration | — | print a line on stderr after this long waiting in silence (with --follow; 0 disables) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
@@ -6017,7 +6246,9 @@ prism storage [flags]
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -6027,9 +6258,11 @@ prism storage [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -6076,6 +6309,7 @@ prism storage [flags]
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
 | `--sink-es-flush-interval` | duration | `1s` | flush a partial Elasticsearch bulk request after this interval |
 | `--sink-es-index` | string | `stellar-events` | base Elasticsearch index; records roll over daily |
+| `--sink-es-max-response-bytes` | int64 | `16777216` | maximum Elasticsearch bulk response size in bytes |
 | `--sink-es-password` | string | — | Elasticsearch basic-auth password (default $PRISM_SINK_ES_PASSWORD; also @/path/to/file or --sink-es-password-file; prefer an API key) |
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
@@ -6134,6 +6368,7 @@ prism storage [flags]
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--skip-unknown-meta` | bool | — | skip transactions whose result meta uses an unknown future TransactionMeta version instead of failing |
 | `--sse` | string | — | alias for --serve-sse |
+| `--state-allow-rewind` | bool | — | accept an encrypted state file whose sequence moved backwards (older valid blob or snapshot) |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
 | `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
@@ -6148,10 +6383,13 @@ prism storage [flags]
 | `--state-redis-cert` | string | — | path to PEM client certificate for Redis mTLS |
 | `--state-redis-cert-key` | string | — | alias for --state-redis-key-file |
 | `--state-redis-cluster` | bool | — | enable Redis Cluster MOVED/ASK redirect handling |
+| `--state-redis-idle-timeout` | duration | — | close pooled Redis connections idle longer than this (0 uses 5m) |
 | `--state-redis-key` | string | — | Redis key for durable cursor metadata (default prism:cursor:<stream_name>) |
 | `--state-redis-key-file` | string | — | path to PEM client private key for Redis mTLS (also --state-redis-cert-key) |
+| `--state-redis-pool-size` | int | — | maximum idle Redis connections kept for reuse (0 uses 4) |
 | `--state-redis-sentinel` | stringSlice | — | Redis Sentinel address(es) (host:port) for master discovery |
 | `--state-redis-sentinel-master` | string | — | Redis Sentinel master name |
+| `--state-redis-timeout` | duration | — | default I/O timeout for each Redis command and dial (0 uses 5s) |
 | `--state-redis-url` | string | — | Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
 | `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
@@ -6249,15 +6487,15 @@ prism trades [flags]
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
-| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
-| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
-| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
-| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
-| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
-| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
+| `--clickhouse-tls` | bool | — | Use TLS for the ClickHouse native connection (or prefix --clickhouse-addr with tls://) |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | — | Skip ClickHouse TLS certificate verification (testing only) |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS (requires --clickhouse-tls-cert) |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
 | `--clickhouse-user` | string | `default` | ClickHouse user |
 | `--cloud-batch-bytes` | int | `8388608` | archive a chunk before it exceeds this many bytes |
 | `--cloud-batch-records` | int | `1000` | archive a chunk after this many records |
@@ -6302,6 +6540,7 @@ prism trades [flags]
 | `--heartbeat` | duration | — | print a line on stderr after this long waiting in silence (with --follow; 0 disables) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
@@ -6367,7 +6606,9 @@ prism trades [flags]
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -6377,9 +6618,11 @@ prism trades [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -6426,6 +6669,7 @@ prism trades [flags]
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
 | `--sink-es-flush-interval` | duration | `1s` | flush a partial Elasticsearch bulk request after this interval |
 | `--sink-es-index` | string | `stellar-events` | base Elasticsearch index; records roll over daily |
+| `--sink-es-max-response-bytes` | int64 | `16777216` | maximum Elasticsearch bulk response size in bytes |
 | `--sink-es-password` | string | — | Elasticsearch basic-auth password (default $PRISM_SINK_ES_PASSWORD; also @/path/to/file or --sink-es-password-file; prefer an API key) |
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
@@ -6483,6 +6727,7 @@ prism trades [flags]
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
+| `--state-allow-rewind` | bool | — | accept an encrypted state file whose sequence moved backwards (older valid blob or snapshot) |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
 | `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
@@ -6497,10 +6742,13 @@ prism trades [flags]
 | `--state-redis-cert` | string | — | path to PEM client certificate for Redis mTLS |
 | `--state-redis-cert-key` | string | — | alias for --state-redis-key-file |
 | `--state-redis-cluster` | bool | — | enable Redis Cluster MOVED/ASK redirect handling |
+| `--state-redis-idle-timeout` | duration | — | close pooled Redis connections idle longer than this (0 uses 5m) |
 | `--state-redis-key` | string | — | Redis key for durable cursor metadata (default prism:cursor:<stream_name>) |
 | `--state-redis-key-file` | string | — | path to PEM client private key for Redis mTLS (also --state-redis-cert-key) |
+| `--state-redis-pool-size` | int | — | maximum idle Redis connections kept for reuse (0 uses 4) |
 | `--state-redis-sentinel` | stringSlice | — | Redis Sentinel address(es) (host:port) for master discovery |
 | `--state-redis-sentinel-master` | string | — | Redis Sentinel master name |
+| `--state-redis-timeout` | duration | — | default I/O timeout for each Redis command and dial (0 uses 5s) |
 | `--state-redis-url` | string | — | Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
 | `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
@@ -6607,15 +6855,15 @@ prism transactions [flags]
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
-| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
-| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
-| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
-| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
-| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
-| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
+| `--clickhouse-tls` | bool | — | Use TLS for the ClickHouse native connection (or prefix --clickhouse-addr with tls://) |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | — | Skip ClickHouse TLS certificate verification (testing only) |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS (requires --clickhouse-tls-cert) |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
 | `--clickhouse-user` | string | `default` | ClickHouse user |
 | `--cloud-batch-bytes` | int | `8388608` | archive a chunk before it exceeds this many bytes |
 | `--cloud-batch-records` | int | `1000` | archive a chunk after this many records |
@@ -6663,6 +6911,7 @@ prism transactions [flags]
 | `--heartbeat` | duration | — | print a line on stderr after this long waiting in silence (with --follow; 0 disables) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
@@ -6728,7 +6977,9 @@ prism transactions [flags]
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -6738,9 +6989,11 @@ prism transactions [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -6787,6 +7040,7 @@ prism transactions [flags]
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
 | `--sink-es-flush-interval` | duration | `1s` | flush a partial Elasticsearch bulk request after this interval |
 | `--sink-es-index` | string | `stellar-events` | base Elasticsearch index; records roll over daily |
+| `--sink-es-max-response-bytes` | int64 | `16777216` | maximum Elasticsearch bulk response size in bytes |
 | `--sink-es-password` | string | — | Elasticsearch basic-auth password (default $PRISM_SINK_ES_PASSWORD; also @/path/to/file or --sink-es-password-file; prefer an API key) |
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
@@ -6844,6 +7098,7 @@ prism transactions [flags]
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
+| `--state-allow-rewind` | bool | — | accept an encrypted state file whose sequence moved backwards (older valid blob or snapshot) |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
 | `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
@@ -6858,10 +7113,13 @@ prism transactions [flags]
 | `--state-redis-cert` | string | — | path to PEM client certificate for Redis mTLS |
 | `--state-redis-cert-key` | string | — | alias for --state-redis-key-file |
 | `--state-redis-cluster` | bool | — | enable Redis Cluster MOVED/ASK redirect handling |
+| `--state-redis-idle-timeout` | duration | — | close pooled Redis connections idle longer than this (0 uses 5m) |
 | `--state-redis-key` | string | — | Redis key for durable cursor metadata (default prism:cursor:<stream_name>) |
 | `--state-redis-key-file` | string | — | path to PEM client private key for Redis mTLS (also --state-redis-cert-key) |
+| `--state-redis-pool-size` | int | — | maximum idle Redis connections kept for reuse (0 uses 4) |
 | `--state-redis-sentinel` | stringSlice | — | Redis Sentinel address(es) (host:port) for master discovery |
 | `--state-redis-sentinel-master` | string | — | Redis Sentinel master name |
+| `--state-redis-timeout` | duration | — | default I/O timeout for each Redis command and dial (0 uses 5s) |
 | `--state-redis-url` | string | — | Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
 | `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
@@ -6947,6 +7205,7 @@ prism tx <hash> [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit the summary as JSON |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
@@ -6962,7 +7221,9 @@ prism tx <hash> [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -6972,9 +7233,11 @@ prism tx <hash> [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -7016,6 +7279,7 @@ prism version [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | print build metadata as JSON |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
@@ -7031,7 +7295,9 @@ prism version [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -7041,9 +7307,11 @@ prism version [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -7109,15 +7377,15 @@ prism wasm [flags]
 | `--checkpoint-interval` | duration | `5s` | flush and checkpoint emitted progress at least this often when no page boundary arrives |
 | `--clickhouse-addr` | string | — | ClickHouse native TCP endpoint (host:port, default port 9000) |
 | `--clickhouse-batch-size` | int | `5000` | ClickHouse bulk insert batch size |
-| `--clickhouse-tls` | bool | `false` | Use TLS for the ClickHouse native connection |
-| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
-| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
-| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS |
-| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
-| `--clickhouse-tls-insecure-skip-verify` | bool | `false` | Skip ClickHouse TLS certificate verification (testing only) |
 | `--clickhouse-db` | string | `default` | ClickHouse database name |
 | `--clickhouse-password` | string | — | ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file) |
 | `--clickhouse-password-file` | string | — | read the value of --clickhouse-password from this file (keeps the secret off the command line) |
+| `--clickhouse-tls` | bool | — | Use TLS for the ClickHouse native connection (or prefix --clickhouse-addr with tls://) |
+| `--clickhouse-tls-ca` | string | — | PEM CA bundle used to verify the ClickHouse TLS certificate |
+| `--clickhouse-tls-cert` | string | — | PEM client certificate for ClickHouse mTLS |
+| `--clickhouse-tls-insecure-skip-verify` | bool | — | Skip ClickHouse TLS certificate verification (testing only) |
+| `--clickhouse-tls-key` | string | — | PEM client key for ClickHouse mTLS (requires --clickhouse-tls-cert) |
+| `--clickhouse-tls-server-name` | string | — | Override the SNI/verification host name for ClickHouse TLS |
 | `--clickhouse-user` | string | `default` | ClickHouse user |
 | `--cloud-batch-bytes` | int | `8388608` | archive a chunk before it exceeds this many bytes |
 | `--cloud-batch-records` | int | `1000` | archive a chunk after this many records |
@@ -7163,6 +7431,7 @@ prism wasm [flags]
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
 | `--include-failed` | bool | — | include uploads and creations from failed transactions |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--json` | bool | — | emit NDJSON, one record per line |
 | `--kafka-brokers` | stringSlice | — | Kafka broker addresses (comma-separated); requires --kafka-topic |
@@ -7228,7 +7497,9 @@ prism wasm [flags]
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--sample` | float64 | — | fraction of records to emit deterministically (0.0 < ratio <= 1.0; 0 disables) |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -7238,9 +7509,11 @@ prism wasm [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -7287,6 +7560,7 @@ prism wasm [flags]
 | `--sink-es-batch-size` | int | `100` | records per Elasticsearch bulk request |
 | `--sink-es-flush-interval` | duration | `1s` | flush a partial Elasticsearch bulk request after this interval |
 | `--sink-es-index` | string | `stellar-events` | base Elasticsearch index; records roll over daily |
+| `--sink-es-max-response-bytes` | int64 | `16777216` | maximum Elasticsearch bulk response size in bytes |
 | `--sink-es-password` | string | — | Elasticsearch basic-auth password (default $PRISM_SINK_ES_PASSWORD; also @/path/to/file or --sink-es-password-file; prefer an API key) |
 | `--sink-es-password-file` | string | — | read the value of --sink-es-password from this file (keeps the secret off the command line) |
 | `--sink-es-url` | string | — | Elasticsearch or OpenSearch endpoint for bulk ingestion |
@@ -7344,6 +7618,7 @@ prism wasm [flags]
 | `--sink-zmq` | string | — | deprecated alias for --sink-zmq-pub |
 | `--sink-zmq-pub` | string | — | bind a ZeroMQ PUB socket here (tcp://127.0.0.1:5556 or ipc:///tmp/prism.ipc) |
 | `--sse` | string | — | alias for --serve-sse |
+| `--state-allow-rewind` | bool | — | accept an encrypted state file whose sequence moved backwards (older valid blob or snapshot) |
 | `--state-file` | string | — | record cursor metadata in this file, so a later run can resume from it |
 | `--state-kms-endpoint` | string | — | override the KMS endpoint URL |
 | `--state-kms-key-id` | string | — | the key to use in the key management service (an ARN for AWS, a resource name for GCP) |
@@ -7358,10 +7633,13 @@ prism wasm [flags]
 | `--state-redis-cert` | string | — | path to PEM client certificate for Redis mTLS |
 | `--state-redis-cert-key` | string | — | alias for --state-redis-key-file |
 | `--state-redis-cluster` | bool | — | enable Redis Cluster MOVED/ASK redirect handling |
+| `--state-redis-idle-timeout` | duration | — | close pooled Redis connections idle longer than this (0 uses 5m) |
 | `--state-redis-key` | string | — | Redis key for durable cursor metadata (default prism:cursor:<stream_name>) |
 | `--state-redis-key-file` | string | — | path to PEM client private key for Redis mTLS (also --state-redis-cert-key) |
+| `--state-redis-pool-size` | int | — | maximum idle Redis connections kept for reuse (0 uses 4) |
 | `--state-redis-sentinel` | stringSlice | — | Redis Sentinel address(es) (host:port) for master discovery |
 | `--state-redis-sentinel-master` | string | — | Redis Sentinel master name |
+| `--state-redis-timeout` | duration | — | default I/O timeout for each Redis command and dial (0 uses 5s) |
 | `--state-redis-url` | string | — | Redis URL for durable cursor metadata, e.g. redis://user:password@localhost:6379/0 (default $PRISM_STATE_REDIS_URL; credentials can come from @/path/to/file or --state-redis-url-file) |
 | `--state-redis-url-file` | string | — | read the value of --state-redis-url from this file (keeps the secret off the command line) |
 | `--stats` | bool | — | print a run summary on exit: records processed, duplicates dropped, retries and elapsed time |
@@ -7446,6 +7724,7 @@ prism wasm disasm <contract-id> [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -7460,7 +7739,9 @@ prism wasm disasm <contract-id> [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -7470,9 +7751,11 @@ prism wasm disasm <contract-id> [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
@@ -7516,6 +7799,7 @@ prism wasm dump <contract-id> [flags]
 | `--header` | stringArray | — | custom HTTP header ("Key: Value") attached to RPC requests; repeat for multiple headers (env $PRISM_HEADERS) |
 | `--highlight` | string | — | alias for --highlight-regex |
 | `--highlight-regex` | string | — | highlight terminal text matching this regular expression |
+| `--insecure-allow-plaintext` | bool | — | allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS) |
 | `--insecure-skip-network-check` | bool | — | skip RPC network passphrase validation |
 | `--metrics-port` | int | — | serve Prometheus metrics at /metrics on 127.0.0.1:PORT, e.g. 9090 (0 disables; --metrics-addr takes precedence) |
 | `--network` | string | `testnet` | expected Stellar network: testnet, mainnet, futurenet, or standalone |
@@ -7531,7 +7815,9 @@ prism wasm dump <contract-id> [flags]
 | `--rpc-url` | stringArray | — | Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org) |
 | `--rules` | string | — | load dynamic event alert rules from a YAML file |
 | `--serve-allowed-origins` | stringSlice | — | allowed Origin headers for served SSE and WebSocket endpoints |
-| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN) |
+| `--serve-auth-token` | string | — | require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file) |
+| `--serve-auth-token-file` | string | — | path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE) |
+| `--serve-client-buffer` | int | `64` | per-client SSE/WebSocket live queue depth |
 | `--serve-grpc` | string | — | serve gRPC PrismStream at this listen address |
 | `--serve-grpc-keepalive-time` | duration | `2m0s` | gRPC server keepalive ping interval |
 | `--serve-grpc-keepalive-timeout` | duration | `20s` | gRPC server keepalive ping acknowledgement timeout |
@@ -7541,9 +7827,11 @@ prism wasm dump <contract-id> [flags]
 | `--serve-grpc-max-send-bytes` | int | `16777216` | maximum gRPC send message size in bytes |
 | `--serve-grpc-max-streams` | uint32 | `128` | maximum concurrent gRPC streams per connection |
 | `--serve-grpc-reflection` | bool | — | enable gRPC server reflection (for grpcurl/debugging) |
+| `--serve-history` | int | `1024` | number of recent records retained for SSE/WebSocket replay |
 | `--serve-jwks-url` | string | — | JWKS URL or file path for JWT bearer verification (default $PRISM_SERVE_JWKS_URL) |
 | `--serve-jwt-audience` | string | — | expected JWT audience (aud) claim |
 | `--serve-jwt-issuer` | string | — | expected JWT issuer (iss) claim |
+| `--serve-max-clients` | int | `1024` | maximum concurrent SSE/WebSocket subscribers (0 disables the cap) |
 | `--serve-reflection` | string | — | enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable) |
 | `--serve-sse` | string | — | broadcast SSE at this listen address (/events); retains 1024 records for replay |
 | `--serve-token-file` | string | — | path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE) |
