@@ -2,7 +2,7 @@
 // versions:
 // 	protoc-gen-go v1.36.12
 // 	protoc        (unknown)
-// source: proto/prism.proto
+// source: prism.proto
 
 package prismpb
 
@@ -50,7 +50,7 @@ type EventRequest struct {
 
 func (x *EventRequest) Reset() {
 	*x = EventRequest{}
-	mi := &file_proto_prism_proto_msgTypes[0]
+	mi := &file_prism_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -62,7 +62,7 @@ func (x *EventRequest) String() string {
 func (*EventRequest) ProtoMessage() {}
 
 func (x *EventRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_prism_proto_msgTypes[0]
+	mi := &file_prism_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -75,7 +75,7 @@ func (x *EventRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventRequest.ProtoReflect.Descriptor instead.
 func (*EventRequest) Descriptor() ([]byte, []int) {
-	return file_proto_prism_proto_rawDescGZIP(), []int{0}
+	return file_prism_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *EventRequest) GetContractId() string {
@@ -141,7 +141,7 @@ type LedgerRequest struct {
 
 func (x *LedgerRequest) Reset() {
 	*x = LedgerRequest{}
-	mi := &file_proto_prism_proto_msgTypes[1]
+	mi := &file_prism_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -153,7 +153,7 @@ func (x *LedgerRequest) String() string {
 func (*LedgerRequest) ProtoMessage() {}
 
 func (x *LedgerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_prism_proto_msgTypes[1]
+	mi := &file_prism_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -166,7 +166,7 @@ func (x *LedgerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LedgerRequest.ProtoReflect.Descriptor instead.
 func (*LedgerRequest) Descriptor() ([]byte, []int) {
-	return file_proto_prism_proto_rawDescGZIP(), []int{1}
+	return file_prism_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *LedgerRequest) GetFromLedger() uint32 {
@@ -194,7 +194,7 @@ type EventResponse struct {
 
 func (x *EventResponse) Reset() {
 	*x = EventResponse{}
-	mi := &file_proto_prism_proto_msgTypes[2]
+	mi := &file_prism_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -206,7 +206,7 @@ func (x *EventResponse) String() string {
 func (*EventResponse) ProtoMessage() {}
 
 func (x *EventResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_prism_proto_msgTypes[2]
+	mi := &file_prism_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -219,7 +219,7 @@ func (x *EventResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventResponse.ProtoReflect.Descriptor instead.
 func (*EventResponse) Descriptor() ([]byte, []int) {
-	return file_proto_prism_proto_rawDescGZIP(), []int{2}
+	return file_prism_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *EventResponse) GetId() string {
@@ -290,7 +290,7 @@ type LedgerResponse struct {
 
 func (x *LedgerResponse) Reset() {
 	*x = LedgerResponse{}
-	mi := &file_proto_prism_proto_msgTypes[3]
+	mi := &file_prism_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -302,7 +302,7 @@ func (x *LedgerResponse) String() string {
 func (*LedgerResponse) ProtoMessage() {}
 
 func (x *LedgerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_prism_proto_msgTypes[3]
+	mi := &file_prism_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -315,7 +315,7 @@ func (x *LedgerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LedgerResponse.ProtoReflect.Descriptor instead.
 func (*LedgerResponse) Descriptor() ([]byte, []int) {
-	return file_proto_prism_proto_rawDescGZIP(), []int{3}
+	return file_prism_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *LedgerResponse) GetId() string {
@@ -346,11 +346,11 @@ func (x *LedgerResponse) GetRecordJson() []byte {
 	return nil
 }
 
-var File_proto_prism_proto protoreflect.FileDescriptor
+var File_prism_proto protoreflect.FileDescriptor
 
-const file_proto_prism_proto_rawDesc = "" +
+const file_prism_proto_rawDesc = "" +
 	"\n" +
-	"\x11proto/prism.proto\x12\bprism.v1\"\xf7\x01\n" +
+	"\vprism.proto\x12\bprism.v1\"\xf7\x01\n" +
 	"\fEventRequest\x12\x1f\n" +
 	"\vcontract_id\x18\x01 \x01(\tR\n" +
 	"contractId\x12!\n" +
@@ -389,25 +389,25 @@ const file_proto_prism_proto_rawDesc = "" +
 	"\rStreamLedgers\x12\x17.prism.v1.LedgerRequest\x1a\x18.prism.v1.LedgerResponse0\x01B7Z5github.com/stellar-optics/stellar-prism/proto;prismpbb\x06proto3"
 
 var (
-	file_proto_prism_proto_rawDescOnce sync.Once
-	file_proto_prism_proto_rawDescData []byte
+	file_prism_proto_rawDescOnce sync.Once
+	file_prism_proto_rawDescData []byte
 )
 
-func file_proto_prism_proto_rawDescGZIP() []byte {
-	file_proto_prism_proto_rawDescOnce.Do(func() {
-		file_proto_prism_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_proto_prism_proto_rawDesc), len(file_proto_prism_proto_rawDesc)))
+func file_prism_proto_rawDescGZIP() []byte {
+	file_prism_proto_rawDescOnce.Do(func() {
+		file_prism_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_prism_proto_rawDesc), len(file_prism_proto_rawDesc)))
 	})
-	return file_proto_prism_proto_rawDescData
+	return file_prism_proto_rawDescData
 }
 
-var file_proto_prism_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
-var file_proto_prism_proto_goTypes = []any{
+var file_prism_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_prism_proto_goTypes = []any{
 	(*EventRequest)(nil),   // 0: prism.v1.EventRequest
 	(*LedgerRequest)(nil),  // 1: prism.v1.LedgerRequest
 	(*EventResponse)(nil),  // 2: prism.v1.EventResponse
 	(*LedgerResponse)(nil), // 3: prism.v1.LedgerResponse
 }
-var file_proto_prism_proto_depIdxs = []int32{
+var file_prism_proto_depIdxs = []int32{
 	0, // 0: prism.v1.PrismStream.StreamEvents:input_type -> prism.v1.EventRequest
 	1, // 1: prism.v1.PrismStream.StreamLedgers:input_type -> prism.v1.LedgerRequest
 	2, // 2: prism.v1.PrismStream.StreamEvents:output_type -> prism.v1.EventResponse
@@ -419,26 +419,26 @@ var file_proto_prism_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for field type_name
 }
 
-func init() { file_proto_prism_proto_init() }
-func file_proto_prism_proto_init() {
-	if File_proto_prism_proto != nil {
+func init() { file_prism_proto_init() }
+func file_prism_proto_init() {
+	if File_prism_proto != nil {
 		return
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_prism_proto_rawDesc), len(file_proto_prism_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_prism_proto_rawDesc), len(file_prism_proto_rawDesc)),
 			NumEnums:      0,
 			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
-		GoTypes:           file_proto_prism_proto_goTypes,
-		DependencyIndexes: file_proto_prism_proto_depIdxs,
-		MessageInfos:      file_proto_prism_proto_msgTypes,
+		GoTypes:           file_prism_proto_goTypes,
+		DependencyIndexes: file_prism_proto_depIdxs,
+		MessageInfos:      file_prism_proto_msgTypes,
 	}.Build()
-	File_proto_prism_proto = out.File
-	file_proto_prism_proto_goTypes = nil
-	file_proto_prism_proto_depIdxs = nil
+	File_prism_proto = out.File
+	file_prism_proto_goTypes = nil
+	file_prism_proto_depIdxs = nil
 }

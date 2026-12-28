@@ -2,7 +2,7 @@
 // versions:
 // - protoc-gen-go-grpc v1.5.1
 // - protoc             (unknown)
-// source: proto/prism.proto
+// source: prism.proto
 
 package prismpb
 
@@ -187,5 +187,5 @@ var PrismStream_ServiceDesc = grpc.ServiceDesc{
 			ServerStreams: true,
 		},
 	},
-	Metadata: "proto/prism.proto",
+	Metadata: "prism.proto",
 }
