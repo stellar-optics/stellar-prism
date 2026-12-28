@@ -56,6 +56,7 @@ prism state [flags]
       --rpc-timeout duration                    timeout for a single RPC call (default 30s)
       --rpc-url stringArray                     Soroban RPC endpoint; repeat for a failover pool (default $SOROBAN_RPC_URL, else https://soroban-testnet.stellar.org)
       --rules string                            load dynamic event alert rules from a YAML file
+      --serve-allowed-origins strings           allowed Origin headers for served SSE and WebSocket endpoints
       --serve-auth-token string                 require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN)
       --serve-grpc string                       serve gRPC PrismStream at this listen address
       --serve-grpc-keepalive-time duration      gRPC server keepalive ping interval (default 2m0s)
@@ -72,6 +73,8 @@ prism state [flags]
       --serve-reflection string                 enable gRPC server reflection for debugging with grpcurl (empty disables, or set to an address to enable)
       --serve-sse string                        broadcast SSE at this listen address (/events); retains 1024 records for replay
       --serve-token-file string                 path to YAML/JSON multi-token file with per-client scopes and rate limits (default $PRISM_SERVE_TOKEN_FILE)
+      --serve-token-scope string                scope for minted browser URL tokens (sse, ws, or *) (default "*")
+      --serve-token-ttl duration                lifetime for minted browser URL tokens (default 15m0s)
       --serve-ws string                         broadcast WebSocket events at this listen address (/events or /ws)
       --sse string                              alias for --serve-sse
       --strict-protocol                         exit with an error before streaming if the RPC reports a protocol version newer than the supported range

@@ -1,7 +1,10 @@
 package stream
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -282,4 +285,121 @@ func (c *RewindController) Taken() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.taken
+}
+
+// RewindCursor rewinds the persisted cursor in statePath by either a ledger
+// count or a wall-clock duration, updating the state file atomically.
+//
+// Exactly one of deltaLedgers or deltaDuration must be positive; durations are
+// converted to ledgers using NominalLedgerInterval (5s per ledger, so 1h = 720
+// ledgers). Rewinding past FirstLedger clamps at FirstLedger.
+//
+// For a version 2 shared state file holding a single stream, that stream is
+// rewound automatically. If the file holds multiple streams, use
+// RewindCursorForStream to specify which stream to rewind.
+func RewindCursor(statePath string, deltaLedgers uint32, deltaDuration time.Duration) error {
+	_, _, err := RewindCursorForStream(statePath, "", deltaLedgers, deltaDuration)
+	return err
+}
+
+// RewindCursorForStream rewinds the persisted cursor for streamID in statePath
+// by either a ledger count or a wall-clock duration, returning the computed
+// RewindTarget and the path to the backup file written before the atomic
+// update. When streamID is empty, a single-stream file or a shared file with
+// exactly one stream is rewound automatically.
+func RewindCursorForStream(
+	statePath, streamID string,
+	deltaLedgers uint32,
+	deltaDuration time.Duration,
+) (RewindTarget, string, error) {
+	if strings.TrimSpace(statePath) == "" {
+		return RewindTarget{}, "", errors.New("state file path is empty")
+	}
+	if deltaDuration < 0 {
+		return RewindTarget{}, "", errors.New("rewind duration must be positive")
+	}
+	if deltaLedgers == 0 && deltaDuration == 0 {
+		return RewindTarget{}, "", errors.New("rewind requires a positive ledger count or duration")
+	}
+	if deltaLedgers > 0 && deltaDuration > 0 {
+		return RewindTarget{}, "", errors.New("specify either ledger count or duration, not both")
+	}
+
+	if _, err := os.Stat(statePath); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return RewindTarget{}, "", fmt.Errorf("state file %q does not exist: %w", statePath, err)
+		}
+		return RewindTarget{}, "", fmt.Errorf("stat state file %q: %w", statePath, err)
+	}
+
+	var distance RewindDistance
+	if deltaLedgers > 0 {
+		distance = RewindDistance{LedgerCount: deltaLedgers, Unit: RewindLedgers}
+	} else {
+		distance = RewindDistance{Duration: deltaDuration, Unit: RewindDuration}
+	}
+
+	resolvedID, err := resolveRewindStreamID(statePath, streamID)
+	if err != nil {
+		return RewindTarget{}, "", err
+	}
+
+	state, err := OpenStateFileWithOptions(statePath, StateFileOptions{
+		StreamID:  resolvedID,
+		Retention: DefaultStateRetention,
+	})
+	if err != nil {
+		return RewindTarget{}, "", err
+	}
+
+	current, err := state.Load()
+	if err != nil {
+		return RewindTarget{}, "", err
+	}
+	if current.Source == "" || current.Ledger == 0 {
+		return RewindTarget{}, "", errors.New("cannot rewind an empty state file")
+	}
+
+	target, err := distance.Target(current.Ledger)
+	if err != nil {
+		return RewindTarget{}, "", err
+	}
+
+	backup, err := state.Rewind(target.Ledger)
+	if err != nil {
+		return RewindTarget{}, "", err
+	}
+	return target, backup, nil
+}
+
+// resolveRewindStreamID selects the stream partition to rewind in statePath.
+func resolveRewindStreamID(statePath, explicit string) (string, error) {
+	ids, partitioned, err := StateFileStreams(statePath)
+	if err != nil {
+		return "", err
+	}
+	if explicit != "" {
+		if !partitioned && ids == nil {
+			return explicit, nil
+		}
+		for _, id := range ids {
+			if id == explicit {
+				return explicit, nil
+			}
+		}
+		return "", fmt.Errorf("state file %s has no stream %q; it holds: %s",
+			statePath, explicit, strings.Join(ids, ", "))
+	}
+	if !partitioned {
+		return "", nil
+	}
+	switch len(ids) {
+	case 0:
+		return "", errors.New("cannot rewind an empty state file")
+	case 1:
+		return ids[0], nil
+	default:
+		return "", fmt.Errorf("state file %s is shared by %d streams; pass --stream-id with one of: %s",
+			statePath, len(ids), strings.Join(ids, ", "))
+	}
 }

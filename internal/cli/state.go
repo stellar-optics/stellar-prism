@@ -66,10 +66,12 @@ func eventsStateKey(contractIDs, topics, eventTypes []string, extraFilters ...st
 }
 
 // isJournalState reports whether the flags ask for a journal-style state
-// file: resuming, pruning by age, encryption, a lease, or a .jsonl file.
+// file: resuming a journal, pruning by age, encryption, a lease, or a .jsonl
+// file. When --resume is passed against an existing structured StateFile JSON
+// document (e.g. state.json), keep using StateFile so rewound state files
+// resume seamlessly.
 func isJournalState(sf *streamFlags) bool {
-	return sf.resume ||
-		sf.pruneMaxAge > 0 ||
+	if sf.pruneMaxAge > 0 ||
 		sf.statePassphraseEnv != "" ||
 		sf.statePassphraseFile != "" ||
 		sf.stateKMSProvider != "" ||
@@ -77,7 +79,13 @@ func isJournalState(sf *streamFlags) bool {
 		sf.stateAllowRewind ||
 		sf.haLeaseFile != "" ||
 		sf.haBackend != "" ||
-		strings.HasSuffix(sf.stateFile, ".jsonl")
+		strings.HasSuffix(sf.stateFile, ".jsonl") {
+		return true
+	}
+	if sf.resume {
+		return !stream.IsStateFileDocument(sf.stateFile)
+	}
+	return false
 }
 
 func redisClientOptions(sf *streamFlags) redisstate.RedisOptions {
@@ -91,6 +99,9 @@ func redisClientOptions(sf *streamFlags) redisstate.RedisOptions {
 		SentinelAddrs:      sf.stateRedisSentinels,
 		SentinelMasterName: sf.stateRedisSentinelMaster,
 		Cluster:            sf.stateRedisCluster,
+		Timeout:            sf.stateRedisTimeout,
+		PoolSize:           sf.stateRedisPoolSize,
+		IdleTimeout:        sf.stateRedisIdleTimeout,
 	}
 }
 

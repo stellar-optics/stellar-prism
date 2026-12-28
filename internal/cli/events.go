@@ -152,6 +152,15 @@ type streamFlags struct {
 	stateRedisSentinels      []string
 	stateRedisSentinelMaster string
 	stateRedisCluster        bool
+	// stateRedisTimeout is the default I/O timeout for each Redis command
+	// and dial. Zero uses the client default.
+	stateRedisTimeout time.Duration
+	// stateRedisPoolSize is the maximum number of idle Redis connections
+	// kept for reuse. Zero uses the client default.
+	stateRedisPoolSize int
+	// stateRedisIdleTimeout closes pooled Redis connections idle longer
+	// than this. Zero uses the client default.
+	stateRedisIdleTimeout time.Duration
 	// stateKMSTokenEnv names the environment variable holding the token
 	// used to reach the GCP key service.
 	stateKMSTokenEnv string
@@ -388,6 +397,12 @@ func (s *streamFlags) register(cmd *cobra.Command, defaultPage uint) {
 		"Redis Sentinel master name")
 	cmd.Flags().BoolVar(&s.stateRedisCluster, "state-redis-cluster", false,
 		"enable Redis Cluster MOVED/ASK redirect handling")
+	cmd.Flags().DurationVar(&s.stateRedisTimeout, "state-redis-timeout", 0,
+		"default I/O timeout for each Redis command and dial (0 uses 5s)")
+	cmd.Flags().IntVar(&s.stateRedisPoolSize, "state-redis-pool-size", 0,
+		"maximum idle Redis connections kept for reuse (0 uses 4)")
+	cmd.Flags().DurationVar(&s.stateRedisIdleTimeout, "state-redis-idle-timeout", 0,
+		"close pooled Redis connections idle longer than this (0 uses 5m)")
 	cmd.Flags().StringVar(&s.haBackend, "ha-backend", "",
 		`leader election backend: "file", "postgres", "redis", or "kubernetes" (defaults to "file" when --ha-lease-file is set)`)
 	cmd.Flags().StringVar(&s.haLeaseFile, "ha-lease-file", "",
@@ -2177,8 +2192,12 @@ func runStream(
 	if startFrom == 0 && opts.StartCursor == "" {
 		if opts.State != nil {
 			saved, err := opts.State.Load()
-			if err == nil && saved.PagingToken != "" && saved.Ledger != 0 {
+			if err == nil && saved.Ledger != 0 && (saved.PagingToken != "" || saved.Source == cmd.Name()) {
 				startFrom = saved.Ledger
+				if sf.resume && !sf.quiet {
+					fmt.Fprintf(stderr, "prism: resuming %s from %s (ledger %d)\n",
+						cmd.Name(), sf.stateFile, saved.Ledger)
+				}
 			}
 		}
 		if startFrom == 0 {

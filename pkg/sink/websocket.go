@@ -42,8 +42,8 @@ type WebSocketServerSink struct {
 	closed         bool
 	authToken      string
 	onAuthReject   func()
-	allowedOrigins []string
 	auth           *Authenticator
+	allowedOrigins []string
 }
 
 // WebSocket is kept as an alias for the original exported name.
@@ -453,7 +453,7 @@ func (s *WebSocketServerSink) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	principal, ok := authenticateHTTP(w, r, s.authToken, s.onAuthReject, s.auth, "ws")
+	principal, subprotocol, ok := authenticateWS(w, r, s.authToken, s.onAuthReject, s.auth)
 	if !ok {
 		return
 	}
@@ -491,7 +491,11 @@ func (s *WebSocketServerSink) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 			return OriginAllowed(r.Header.Get("Origin"), allowed)
 		}
 	}
-	conn, err := u.Upgrade(w, r, nil)
+	var respHeader http.Header
+	if subprotocol != "" {
+		respHeader = http.Header{"Sec-WebSocket-Protocol": []string{subprotocol}}
+	}
+	conn, err := u.Upgrade(w, r, respHeader)
 	if err != nil {
 		s.hub.remove(c)
 		return

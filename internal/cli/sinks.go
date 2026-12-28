@@ -75,6 +75,7 @@ type sinkFlags struct {
 	esAPIKey                  string
 	esBatchSize               int
 	esFlushInterval           time.Duration
+	esMaxResponseBytes        int64
 	natsURL                   string
 	natsSubject               string
 	natsJetStream             bool
@@ -104,6 +105,12 @@ type sinkFlags struct {
 	clickhouseUser            string
 	clickhousePassword        string
 	clickhouseBatchSize       int
+	clickhouseTLS             bool
+	clickhouseTLSCA           string
+	clickhouseTLSCert         string
+	clickhouseTLSKey          string
+	clickhouseTLSServerName   string
+	clickhouseTLSInsecure     bool
 	sqsQueue                  string
 	snsTopic                  string
 	awsRegion                 string
@@ -275,6 +282,7 @@ func (s *sinkFlags) register(cmd *cobra.Command) {
 	flags.StringVar(&s.esAPIKey, "sink-es-api-key", "", "Elasticsearch API key (default $PRISM_SINK_ES_API_KEY, else $"+esAPIKeyEnvVar+"; also @/path/to/file or --sink-es-api-key-file)")
 	flags.IntVar(&s.esBatchSize, "sink-es-batch-size", 100, "records per Elasticsearch bulk request")
 	flags.DurationVar(&s.esFlushInterval, "sink-es-flush-interval", time.Second, "flush a partial Elasticsearch bulk request after this interval")
+	flags.Int64Var(&s.esMaxResponseBytes, "sink-es-max-response-bytes", sink.DefaultElasticsearchMaxResponseBytes, "maximum Elasticsearch bulk response size in bytes")
 	flags.StringVar(&s.natsURL, "sink-nats", "", "NATS server URL (default $PRISM_SINK_NATS; credentials can come from @/path/to/file or --sink-nats-file)")
 	flags.StringVar(&s.natsURL, "sink-nats-url", "", "alias for --sink-nats")
 	flags.StringVar(&s.natsSubject, "nats-subject", "stellar.events.{{.ContractID}}.{{.Topic0}}", "NATS subject template using .ContractID, .Topic0, .ID or .Ledger")
@@ -321,6 +329,12 @@ func (s *sinkFlags) register(cmd *cobra.Command) {
 	flags.StringVar(&s.clickhouseUser, "clickhouse-user", "default", "ClickHouse user")
 	flags.StringVar(&s.clickhousePassword, "clickhouse-password", "", "ClickHouse password (default $PRISM_CLICKHOUSE_PASSWORD; also @/path/to/file or --clickhouse-password-file)")
 	flags.IntVar(&s.clickhouseBatchSize, "clickhouse-batch-size", 5000, "ClickHouse bulk insert batch size")
+	flags.BoolVar(&s.clickhouseTLS, "clickhouse-tls", false, "Use TLS for the ClickHouse native connection (or prefix --clickhouse-addr with tls://)")
+	flags.StringVar(&s.clickhouseTLSCA, "clickhouse-tls-ca", "", "PEM CA bundle used to verify the ClickHouse TLS certificate")
+	flags.StringVar(&s.clickhouseTLSCert, "clickhouse-tls-cert", "", "PEM client certificate for ClickHouse mTLS")
+	flags.StringVar(&s.clickhouseTLSKey, "clickhouse-tls-key", "", "PEM client key for ClickHouse mTLS (requires --clickhouse-tls-cert)")
+	flags.StringVar(&s.clickhouseTLSServerName, "clickhouse-tls-server-name", "", "Override the SNI/verification host name for ClickHouse TLS")
+	flags.BoolVar(&s.clickhouseTLSInsecure, "clickhouse-tls-insecure-skip-verify", false, "Skip ClickHouse TLS certificate verification (testing only)")
 	flags.StringVar(&s.sqsQueue, "sink-sqs-queue", "", "AWS SQS queue URL")
 	flags.StringVar(&s.snsTopic, "sink-sns-topic", "", "AWS SNS topic ARN")
 	flags.StringVar(&s.awsRegion, "sink-region", "", "AWS region (uses SDK defaults when empty)")
@@ -994,7 +1008,7 @@ func (s *sinkFlags) addTo(base stream.Sink, decode bool, onAsyncError func(error
 		if apiKey == "" {
 			apiKey = os.Getenv(esAPIKeyEnvVar)
 		}
-		es, esErr := sink.NewElasticsearchSink(sink.ElasticsearchOptions{URL: s.esURL, Index: s.esIndex, Username: s.esUsername, Password: s.esPassword, APIKey: apiKey, BatchSize: s.esBatchSize, MaxDelay: s.esFlushInterval, Decode: decode})
+		es, esErr := sink.NewElasticsearchSink(sink.ElasticsearchOptions{URL: s.esURL, Index: s.esIndex, Username: s.esUsername, Password: s.esPassword, APIKey: apiKey, BatchSize: s.esBatchSize, MaxDelay: s.esFlushInterval, Decode: decode, MaxResponseBytes: s.esMaxResponseBytes})
 		if esErr != nil {
 			return nil, esErr
 		}
@@ -1057,11 +1071,17 @@ func (s *sinkFlags) addTo(base stream.Sink, decode bool, onAsyncError func(error
 	}
 	if s.clickhouseAddr != "" {
 		chSink, chErr := sink.NewClickHouse(context.Background(), sink.ClickHouseConfig{
-			Addr:      s.clickhouseAddr,
-			Database:  s.clickhouseDB,
-			User:      s.clickhouseUser,
-			Password:  s.clickhousePassword,
-			BatchSize: s.clickhouseBatchSize,
+			Addr:                  s.clickhouseAddr,
+			Database:              s.clickhouseDB,
+			User:                  s.clickhouseUser,
+			Password:              s.clickhousePassword,
+			BatchSize:             s.clickhouseBatchSize,
+			TLS:                   s.clickhouseTLS,
+			TLSCAFile:             s.clickhouseTLSCA,
+			TLSCertFile:           s.clickhouseTLSCert,
+			TLSKeyFile:            s.clickhouseTLSKey,
+			TLSServerName:         s.clickhouseTLSServerName,
+			TLSInsecureSkipVerify: s.clickhouseTLSInsecure,
 			OnDrop: func(kind stream.Kind) {
 				if s.metrics != nil {
 					s.metrics.RecordDropped(string(kind))

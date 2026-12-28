@@ -31,6 +31,7 @@ type fakeRESPServer struct {
 	mu      sync.Mutex
 	handler func(conn net.Conn, args []string)
 	wg      sync.WaitGroup
+	conns   map[net.Conn]struct{}
 }
 
 func startFakeRESPServer(t *testing.T, tlsCfg *tls.Config, handler func(conn net.Conn, args []string)) *fakeRESPServer {
@@ -45,7 +46,7 @@ func startFakeRESPServer(t *testing.T, tlsCfg *tls.Config, handler func(conn net
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &fakeRESPServer{lis: lis, handler: handler}
+	s := &fakeRESPServer{lis: lis, handler: handler, conns: make(map[net.Conn]struct{})}
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -54,10 +55,18 @@ func startFakeRESPServer(t *testing.T, tlsCfg *tls.Config, handler func(conn net
 			if err != nil {
 				return
 			}
+			s.mu.Lock()
+			s.conns[conn] = struct{}{}
+			s.mu.Unlock()
 			s.wg.Add(1)
 			go func(c net.Conn) {
 				defer s.wg.Done()
-				defer func() { _ = c.Close() }()
+				defer func() {
+					_ = c.Close()
+					s.mu.Lock()
+					delete(s.conns, c)
+					s.mu.Unlock()
+				}()
 				r := bufio.NewReader(c)
 				for {
 					args, err := readRESPCommand(r)
@@ -74,6 +83,11 @@ func startFakeRESPServer(t *testing.T, tlsCfg *tls.Config, handler func(conn net
 	}()
 	t.Cleanup(func() {
 		_ = lis.Close()
+		s.mu.Lock()
+		for c := range s.conns {
+			_ = c.Close()
+		}
+		s.mu.Unlock()
 		s.wg.Wait()
 	})
 	return s

@@ -2,7 +2,17 @@ package sink_test
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
+	"math/big"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -179,8 +189,8 @@ func TestClickHouseSinkBulkBufferingAndFlush(t *testing.T) {
 	}
 
 	// Should not have inserted yet
-	if len(mock.GetInserts("default.stellar_events")) != 0 {
-		t.Errorf("expected 0 inserted events before batch fills, got %d", len(mock.GetInserts("default.stellar_events")))
+	if len(mock.GetInserts("`default`.`stellar_events`")) != 0 {
+		t.Errorf("expected 0 inserted events before batch fills, got %d", len(mock.GetInserts("`default`.`stellar_events`")))
 	}
 
 	// Emit 5th record -> triggers bulk insert
@@ -188,8 +198,8 @@ func TestClickHouseSinkBulkBufferingAndFlush(t *testing.T) {
 		t.Fatalf("Emit(event) error = %v", err)
 	}
 
-	events := mock.GetInserts("default.stellar_events")
-	txs := mock.GetInserts("default.stellar_transactions")
+	events := mock.GetInserts("`default`.`stellar_events`")
+	txs := mock.GetInserts("`default`.`stellar_transactions`")
 
 	if len(events) != 3 {
 		t.Errorf("expected 3 events inserted, got %d", len(events))
@@ -199,7 +209,7 @@ func TestClickHouseSinkBulkBufferingAndFlush(t *testing.T) {
 	}
 
 	// Verify columns
-	eventCols := mock.GetColumns("default.stellar_events")
+	eventCols := mock.GetColumns("`default`.`stellar_events`")
 	expectedEventCols := []string{"id", "timestamp", "ledger", "contract_id", "tx_hash", "op_index", "event_index", "topics", "data"}
 	for i, c := range expectedEventCols {
 		if i >= len(eventCols) || eventCols[i] != c {
@@ -210,7 +220,7 @@ func TestClickHouseSinkBulkBufferingAndFlush(t *testing.T) {
 		t.Errorf("unexpected event row values: %#v", events[0])
 	}
 
-	txCols := mock.GetColumns("default.stellar_transactions")
+	txCols := mock.GetColumns("`default`.`stellar_transactions`")
 	expectedTxCols := []string{"timestamp", "ledger", "tx_hash", "status", "successful", "fee", "ops_count", "fee_bump", "source_account"}
 	for i, c := range expectedTxCols {
 		if i >= len(txCols) || txCols[i] != c {
@@ -274,7 +284,7 @@ func TestClickHouseSinkFeeBumpStoresInnerOpsAndChargedFee(t *testing.T) {
 	if err := s.Flush(); err != nil {
 		t.Fatalf("Flush() error = %v", err)
 	}
-	rows := mock.GetInserts("default.stellar_transactions")
+	rows := mock.GetInserts("`default`.`stellar_transactions`")
 	if len(rows) != 1 {
 		t.Fatalf("inserted %d rows, want 1", len(rows))
 	}
@@ -339,7 +349,7 @@ func TestClickHouseSinkFlushAndClose(t *testing.T) {
 		t.Fatalf("Emit() error = %v", err)
 	}
 
-	if len(mock.GetInserts("default.stellar_events")) != 0 {
+	if len(mock.GetInserts("`default`.`stellar_events`")) != 0 {
 		t.Fatalf("expected 0 inserts before flush")
 	}
 
@@ -347,8 +357,8 @@ func TestClickHouseSinkFlushAndClose(t *testing.T) {
 		t.Fatalf("Flush() error = %v", err)
 	}
 
-	if len(mock.GetInserts("default.stellar_events")) != 1 {
-		t.Errorf("expected 1 insert after flush, got %d", len(mock.GetInserts("default.stellar_events")))
+	if len(mock.GetInserts("`default`.`stellar_events`")) != 1 {
+		t.Errorf("expected 1 insert after flush, got %d", len(mock.GetInserts("`default`.`stellar_events`")))
 	}
 
 	if err := s.Close(); err != nil {
@@ -433,7 +443,7 @@ func TestClickHouseSinkDistinctEventsInSameLedgerHaveDistinctSortKeys(t *testing
 		t.Fatalf("Flush() error = %v", err)
 	}
 
-	rows := mock.GetInserts("default.stellar_events")
+	rows := mock.GetInserts("`default`.`stellar_events`")
 	if len(rows) != 3 {
 		t.Fatalf("inserted %d rows, want 3", len(rows))
 	}
@@ -449,5 +459,127 @@ func TestClickHouseSinkDistinctEventsInSameLedgerHaveDistinctSortKeys(t *testing
 	}
 	if len(dedup) != 2 {
 		t.Fatalf("after ReplacingMergeTree dedup on (ledger, id): got %d rows, want 2", len(dedup))
+	}
+}
+
+func TestClickHouseSinkRejectsInvalidDatabaseIdentifier(t *testing.T) {
+	mock := newMockClickHouseClient()
+	_, err := sink.NewClickHouseWithClient(context.Background(), mock, sink.ClickHouseConfig{
+		Addr:     "127.0.0.1:9000",
+		Database: "default; DROP TABLE stellar_events",
+	})
+	if err == nil || !strings.Contains(err.Error(), "invalid identifier") {
+		t.Fatalf("NewClickHouseWithClient() error = %v, want invalid identifier", err)
+	}
+	if mock.closed {
+		t.Fatal("client was not closed after validation failure")
+	}
+}
+
+func TestClickHouseSinkQuotesIdentifiersInDDLAndInsert(t *testing.T) {
+	mock := newMockClickHouseClient()
+	s, err := sink.NewClickHouseWithClient(context.Background(), mock, sink.ClickHouseConfig{
+		Addr: "127.0.0.1:9000", Database: "prism_warehouse", BatchSize: 1, FlushInterval: time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range mock.GetQueries() {
+		if !strings.Contains(q, "`prism_warehouse`.`stellar_") {
+			t.Fatalf("DDL does not use quoted database and table identifiers: %s", q)
+		}
+	}
+	if err := s.Emit(stream.Record{ID: "e1", Sequence: 1, Time: time.Now(), Kind: stream.KindEvent, Event: &stream.Event{ContractID: "C1", TxHash: "tx"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(mock.GetInserts("`prism_warehouse`.`stellar_events`")) != 1 {
+		t.Fatalf("insert tables = %v", mock.GetInserts("`prism_warehouse`.`stellar_events`"))
+	}
+}
+
+func TestClickHouseSinkConnectsOverTLS(t *testing.T) {
+	// Self-signed cert for localhost served by a TLS-only listener.
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "localhost"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment | x509.KeyUsageCertSign,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		DNSNames:              []string{"localhost"},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+	caFile := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(caFile, certPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cert, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	tlsOK := make(chan bool, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			tlsOK <- false
+			return
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+		if tc, ok := conn.(*tls.Conn); ok {
+			err = tc.Handshake()
+		}
+		tlsOK <- err == nil
+		// Read the native ClientHello then close so the test does not need a
+		// full ClickHouse server.
+		buf := make([]byte, 1024)
+		_, _ = conn.Read(buf)
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	s, err := sink.NewClickHouse(ctx, sink.ClickHouseConfig{
+		Addr:          "tls://" + ln.Addr().String(),
+		Database:      "default",
+		TLSCAFile:     caFile,
+		TLSServerName: "localhost",
+	})
+	if s != nil {
+		_ = s.Close()
+	}
+	if err == nil {
+		t.Fatal("NewClickHouse() succeeded against a server that closes before the native handshake")
+	}
+	if strings.Contains(err.Error(), "TLS handshake") {
+		t.Fatalf("TLS handshake failed against TLS-only listener: %v", err)
+	}
+	select {
+	case ok := <-tlsOK:
+		if !ok {
+			t.Fatal("server did not complete TLS handshake")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for TLS handshake")
 	}
 }
