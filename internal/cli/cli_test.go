@@ -26,7 +26,7 @@ import (
 func withFake(t *testing.T, srv *fakerpc.Server) {
 	t.Helper()
 	original := newClient
-	newClient = func([]string, time.Duration) (rpc.Client, error) { return srv, nil }
+	newClient = func([]string, time.Duration, ...rpc.PoolOption) (rpc.Client, error) { return srv, nil }
 	t.Cleanup(func() { newClient = original })
 }
 

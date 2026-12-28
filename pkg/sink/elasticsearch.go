@@ -21,11 +21,11 @@ const DefaultElasticsearchMaxResponseBytes int64 = 16 << 20
 
 // ElasticsearchItemError describes one failed item in a bulk response.
 type ElasticsearchItemError struct {
-	Record     stream.Record
-	Status     int
-	Type       string
-	Reason     string
-	Retriable  bool
+	Record    stream.Record
+	Status    int
+	Type      string
+	Reason    string
+	Retriable bool
 	// DeadLettered is true for permanent (non-retriable) failures.
 	DeadLettered bool
 }
@@ -184,6 +184,7 @@ func (s *ElasticsearchSink) flushLocked() error {
 	}
 	return nil
 }
+
 // maxBytesReader fails once more than n bytes have been read, so an
 // oversized bulk response is detected instead of silently truncated.
 type maxBytesReader struct {

@@ -22,7 +22,7 @@ func withFakeCapturingURLs(t *testing.T, srv *fakerpc.Server) *[]string {
 	t.Helper()
 	var got []string
 	original := newClient
-	newClient = func(urls []string, _ time.Duration) (rpc.Client, error) {
+	newClient = func(urls []string, _ time.Duration, _ ...rpc.PoolOption) (rpc.Client, error) {
 		got = append([]string(nil), urls...)
 		return srv, nil
 	}

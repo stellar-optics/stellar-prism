@@ -56,7 +56,7 @@ func (c *doctorFakeClient) GetLatestLedger(ctx context.Context) (protocol.GetLat
 func withDoctorFake(t *testing.T, client *doctorFakeClient) {
 	t.Helper()
 	orig := newClient
-	newClient = func(urls []string, timeout time.Duration) (rpc.Client, error) {
+	newClient = func(urls []string, timeout time.Duration, _ ...rpc.PoolOption) (rpc.Client, error) {
 		return client, nil
 	}
 	t.Cleanup(func() {
@@ -217,7 +217,7 @@ func TestDoctorReportsPerEndpointHeadLagAndState(t *testing.T) {
 	stateDir := t.TempDir()
 	orig := newClient
 	t.Cleanup(func() { newClient = orig })
-	newClient = func(urls []string, _ time.Duration) (rpc.Client, error) {
+	newClient = func(urls []string, _ time.Duration, _ ...rpc.PoolOption) (rpc.Client, error) {
 		switch urls[0] {
 		case "https://current.example":
 			return &doctorFakeClient{

@@ -1200,7 +1200,7 @@ func TestABIInspectRequiresContractID(t *testing.T) {
 func TestABIInspectValidatesContractIDBeforeClient(t *testing.T) {
 	original := newClient
 	clientCalled := false
-	newClient = func([]string, time.Duration) (rpc.Client, error) {
+	newClient = func([]string, time.Duration, ...rpc.PoolOption) (rpc.Client, error) {
 		clientCalled = true
 		return nil, errors.New("unexpected client construction")
 	}

@@ -22,7 +22,7 @@ func TestStartupVersionInfoWarnsOnFutureProtocol(t *testing.T) {
 	)
 
 	orig := newClient
-	newClient = func(urls []string, timeout time.Duration) (rpc.Client, error) {
+	newClient = func(urls []string, timeout time.Duration, _ ...rpc.PoolOption) (rpc.Client, error) {
 		return srv, nil
 	}
 	t.Cleanup(func() { newClient = orig })
@@ -58,7 +58,7 @@ func TestStartupVersionInfoStrictProtocolFailsBeforeStreaming(t *testing.T) {
 	)
 
 	orig := newClient
-	newClient = func(urls []string, timeout time.Duration) (rpc.Client, error) {
+	newClient = func(urls []string, timeout time.Duration, _ ...rpc.PoolOption) (rpc.Client, error) {
 		return srv, nil
 	}
 	t.Cleanup(func() { newClient = orig })

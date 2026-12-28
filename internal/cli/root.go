@@ -66,8 +66,8 @@ func currentBuildInfo() buildinfo.Info {
 // without knowing about it. It is a variable so tests can substitute an
 // in-memory fake and exercise the commands end to end without a network.
 // Production code never reassigns it.
-var newClient = func(urls []string, timeout time.Duration) (rpc.Client, error) {
-	return newClientWithTransport(urls, timeout, nil)
+var newClient = func(urls []string, timeout time.Duration, poolOpts ...rpc.PoolOption) (rpc.Client, error) {
+	return newClientWithTransport(urls, timeout, nil, poolOpts...)
 }
 
 // newClientWithTransport builds the client when a transport wrapper must be
@@ -130,8 +130,8 @@ func client(g *globalFlags, stderr io.Writer) (rpc.Client, func(), error) {
 	if g.rpcSRVDomain != "" {
 		poolOpts = append(poolOpts, rpc.WithPoolSRVRefresh(g.rpcSRVDomain, "https", g.rpcSRVRefresh, rpc.DefaultSRVResolver))
 	}
-	if transport == nil && len(poolOpts) == 0 {
-		c, err = newClient(urls, g.timeout)
+	if transport == nil {
+		c, err = newClient(urls, g.timeout, poolOpts...)
 	} else {
 		c, err = newClientWithTransport(urls, g.timeout, transport, poolOpts...)
 	}

@@ -231,7 +231,7 @@ type noHealthClient struct {
 
 func TestHealthCommandRejectsClientWithoutCapability(t *testing.T) {
 	original := newClient
-	newClient = func([]string, time.Duration) (rpc.Client, error) {
+	newClient = func([]string, time.Duration, ...rpc.PoolOption) (rpc.Client, error) {
 		return &noHealthClient{}, nil
 	}
 	t.Cleanup(func() { newClient = original })

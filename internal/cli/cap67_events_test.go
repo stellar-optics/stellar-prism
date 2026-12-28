@@ -122,7 +122,7 @@ func TestEventsCLIAssetNativeAndIncludeFeeEvents(t *testing.T) {
 	}
 
 	original := newClient
-	newClient = func([]string, time.Duration) (rpc.Client, error) { return client, nil }
+	newClient = func([]string, time.Duration, ...rpc.PoolOption) (rpc.Client, error) { return client, nil }
 	t.Cleanup(func() { newClient = original })
 
 	// Without --include-fee-events: only the XLM transfer is emitted.
