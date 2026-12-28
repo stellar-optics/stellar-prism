@@ -119,8 +119,8 @@ type SseServerSink struct {
 	pingInterval   time.Duration
 	authToken      string
 	onAuthReject   func()
-	allowedOrigins []string
 	auth           *Authenticator
+	allowedOrigins []string
 }
 
 // SSE is kept as an alias for the original exported name.
@@ -216,7 +216,7 @@ func (s *SseServerSink) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	principal, ok := authenticateHTTP(w, r, s.authToken, s.onAuthReject, s.auth, "sse")
+	principal, ok := authenticateSSE(w, r, s.authToken, s.onAuthReject, s.auth)
 	if !ok {
 		return
 	}

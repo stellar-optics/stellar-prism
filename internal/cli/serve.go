@@ -240,6 +240,7 @@ func startBroadcasts(ctx context.Context, g *globalFlags, out stream.Sink, stder
 		s.SetAuth(authToken, g.onAuthReject)
 		s.SetAllowedOrigins(g.serveAllowedOrigins)
 		s.SetAuthenticator(authenticator)
+		s.SetAllowedOrigins(g.serveAllowedOrigins)
 		endpoints = append(endpoints, endpoint{g.serveSSE, s, s, s.Close})
 	}
 	if g.serveWS != "" {
@@ -247,6 +248,7 @@ func startBroadcasts(ctx context.Context, g *globalFlags, out stream.Sink, stder
 		s.SetAuth(authToken, g.onAuthReject)
 		s.SetAllowedOrigins(g.serveAllowedOrigins)
 		s.SetAuthenticator(authenticator)
+		s.SetAllowedOrigins(g.serveAllowedOrigins)
 		endpoints = append(endpoints, endpoint{g.serveWS, s, s, s.Close})
 	}
 	var servers []*http.Server

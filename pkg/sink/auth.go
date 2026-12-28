@@ -210,3 +210,27 @@ func authenticateHTTP(w http.ResponseWriter, r *http.Request, legacyToken string
 	}
 	return nil, true
 }
+
+func authenticateSSE(w http.ResponseWriter, r *http.Request, legacyToken string, onReject func(), auth *Authenticator) (*AuthPrincipal, bool) {
+	if auth != nil && auth.Enabled() {
+		return authenticateHTTP(w, r, legacyToken, onReject, auth, "sse")
+	}
+	if !authorizedSSE(r, legacyToken, time.Now()) {
+		rejectHTTP(w, onReject)
+		return nil, false
+	}
+	return nil, true
+}
+
+func authenticateWS(w http.ResponseWriter, r *http.Request, legacyToken string, onReject func(), auth *Authenticator) (*AuthPrincipal, string, bool) {
+	if auth != nil && auth.Enabled() {
+		p, ok := authenticateHTTP(w, r, legacyToken, onReject, auth, "ws")
+		return p, "", ok
+	}
+	ok, subprotocol := authorizedWS(r, legacyToken, time.Now())
+	if !ok {
+		rejectHTTP(w, onReject)
+		return nil, "", false
+	}
+	return nil, subprotocol, true
+}

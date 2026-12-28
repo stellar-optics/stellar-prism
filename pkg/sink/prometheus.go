@@ -517,6 +517,18 @@ func (p *Prometheus) gather() string {
 		}
 	}
 
+	if p.rateLimitWaits > 0 {
+		waitsName := p.namespace + "_rpc_rate_limit_waits_total"
+		fmt.Fprintf(&b, "# HELP %s Rate-limit waits triggered by upstream Retry-After responses.\n", waitsName)
+		fmt.Fprintf(&b, "# TYPE %s counter\n", waitsName)
+		fmt.Fprintf(&b, "%s %d\n", waitsName, p.rateLimitWaits)
+
+		secsName := p.namespace + "_rpc_rate_limit_wait_seconds_total"
+		fmt.Fprintf(&b, "# HELP %s Cumulative seconds spent waiting on upstream Retry-After hints.\n", secsName)
+		fmt.Fprintf(&b, "# TYPE %s counter\n", secsName)
+		fmt.Fprintf(&b, "%s %s\n", secsName, formatFloat(p.rateLimitWaitSeconds))
+	}
+
 	latency := p.namespace + "_ledger_latency_seconds"
 	fmt.Fprintf(&b, "# HELP %s Delay between a ledger closing and prism emitting it.\n", latency)
 	fmt.Fprintf(&b, "# TYPE %s histogram\n", latency)
