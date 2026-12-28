@@ -4049,6 +4049,7 @@ prism rewind [flags]
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--back` | uint32 | — | number of ledgers to rewind |
+| `--by` | string | — | distance to rewind: a ledger count (1000) or wall-clock duration (1h, 30m, 2h) |
 | `--color` | string | `auto` | when to colourise output: "auto", "always" or "never" |
 | `--config` | string | — | explicit config file to load instead of the defaults (<user config dir>/prism/config.yaml, then .prism.yaml in the current directory); see docs/cli/config_options.md |
 | `--dry-run` | bool | — | validate RPC connectivity, filters and sinks, print a readiness checklist, then exit without streaming |
@@ -4099,6 +4100,17 @@ prism rewind [flags]
 | `--wire-log` | string | — | write a debug NDJSON log of RPC requests and responses to this file, with Authorization and other credential headers redacted ("-" writes to stderr) |
 | `--wire-log-max-body` | int64 | — | maximum bytes of each body recorded by --wire-log (0 uses 1 MiB, -1 disables body capture) |
 | `--ws` | string | — | alias for --serve-ws |
+
+```console
+# Rewind the cursor by 1000 ledgers
+  prism rewind --state-file state.json --by 1000
+
+  # Rewind the cursor by 1 hour (~720 ledgers)
+  prism rewind --state-file state.json --by 1h
+
+  # Rewind a specific stream in a shared state file to an exact ledger
+  prism rewind --state-file state.json --stream-id events_amm --to-ledger 100000
+```
 
 ### prism serve
 

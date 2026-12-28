@@ -85,29 +85,72 @@ func (w *rewindWatcher) Close() {
 	<-w.done
 }
 
-// newRewindCmd safely repositions a simple state-file cursor for replay.
+// newRewindCmd safely repositions a state-file cursor for replay.
 func newRewindCmd(stdout io.Writer) *cobra.Command {
 	var path string
 	var streamID string
 	var ledger uint32
 	var back uint32
+	var by string
 	cmd := &cobra.Command{
 		Use:   "rewind",
 		Short: "Rewind a state file so a stream can replay records",
-		Args:  cobra.NoArgs,
+		Example: `  # Rewind the cursor by 1000 ledgers
+  prism rewind --state-file state.json --by 1000
+
+  # Rewind the cursor by 1 hour (~720 ledgers)
+  prism rewind --state-file state.json --by 1h
+
+  # Rewind a specific stream in a shared state file to an exact ledger
+  prism rewind --state-file state.json --stream-id events_amm --to-ledger 100000`,
+		Args: cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
 			if path == "" {
 				return fmt.Errorf("--state-file is required")
 			}
-			if (ledger == 0) == (back == 0) {
-				return fmt.Errorf("pass exactly one of --to-ledger or --back")
+			modes := 0
+			if ledger > 0 {
+				modes++
 			}
-			streamID, err := rewindStreamID(path, streamID)
+			if back > 0 {
+				modes++
+			}
+			if by != "" {
+				modes++
+			}
+			if modes != 1 {
+				return fmt.Errorf("pass exactly one of --by, --to-ledger, or --back")
+			}
+
+			if by != "" {
+				distance, err := stream.ParseRewind(by)
+				if err != nil {
+					return err
+				}
+				var deltaLedgers uint32
+				var deltaDuration = distance.Duration
+				if distance.Unit == stream.RewindLedgers {
+					deltaLedgers = distance.LedgerCount
+					deltaDuration = 0
+				}
+				target, backup, err := stream.RewindCursorForStream(path, streamID, deltaLedgers, deltaDuration)
+				if err != nil {
+					return err
+				}
+				if streamID != "" {
+					_, err = fmt.Fprintf(stdout, "rewound stream %s to ledger %d; backup: %s\n", streamID, target.Ledger, backup)
+					return err
+				}
+				_, err = fmt.Fprintf(stdout, "rewound state to ledger %d; backup: %s\n", target.Ledger, backup)
+				return err
+			}
+
+			resolvedID, err := rewindStreamID(path, streamID)
 			if err != nil {
 				return err
 			}
 			state, err := stream.OpenStateFileWithOptions(path, stream.StateFileOptions{
-				StreamID:  streamID,
+				StreamID:  resolvedID,
 				Retention: stream.DefaultStateRetention,
 			})
 			if err != nil {
@@ -127,8 +170,8 @@ func newRewindCmd(stdout io.Writer) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if streamID != "" {
-				_, err = fmt.Fprintf(stdout, "rewound stream %s to ledger %d; backup: %s\n", streamID, ledger, backup)
+			if resolvedID != "" {
+				_, err = fmt.Fprintf(stdout, "rewound stream %s to ledger %d; backup: %s\n", resolvedID, ledger, backup)
 				return err
 			}
 			_, err = fmt.Fprintf(stdout, "rewound state to ledger %d; backup: %s\n", ledger, backup)
@@ -138,6 +181,8 @@ func newRewindCmd(stdout io.Writer) *cobra.Command {
 	cmd.Flags().StringVar(&path, "state-file", "", "state file to rewind")
 	cmd.Flags().StringVar(&streamID, "stream-id", "",
 		"stream to rewind in a shared state file (optional when the file holds a single stream)")
+	cmd.Flags().StringVar(&by, "by", "",
+		"distance to rewind: a ledger count (1000) or wall-clock duration (1h, 30m, 2h)")
 	cmd.Flags().Uint32Var(&ledger, "to-ledger", 0, "ledger to replay from")
 	cmd.Flags().Uint32Var(&back, "back", 0, "number of ledgers to rewind")
 	return cmd

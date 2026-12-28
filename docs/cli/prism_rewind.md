@@ -6,10 +6,24 @@ Rewind a state file so a stream can replay records
 prism rewind [flags]
 ```
 
+### Examples
+
+```
+  # Rewind the cursor by 1000 ledgers
+  prism rewind --state-file state.json --by 1000
+
+  # Rewind the cursor by 1 hour (~720 ledgers)
+  prism rewind --state-file state.json --by 1h
+
+  # Rewind a specific stream in a shared state file to an exact ledger
+  prism rewind --state-file state.json --stream-id events_amm --to-ledger 100000
+```
+
 ### Options
 
 ```
       --back uint32         number of ledgers to rewind
+      --by string           distance to rewind: a ledger count (1000) or wall-clock duration (1h, 30m, 2h)
   -h, --help                help for rewind
       --state-file string   state file to rewind
       --stream-id string    stream to rewind in a shared state file (optional when the file holds a single stream)
