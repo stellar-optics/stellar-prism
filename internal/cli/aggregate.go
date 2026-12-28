@@ -262,7 +262,7 @@ func runAggregate(
 	}
 
 	// The cursor metadata file
-	state, err := openCursorState(ctx, sf, sf.stateKey, stderr)
+	state, err := openCursorState(ctx, sf, sf.stateKey, g.network, stderr)
 	if err != nil {
 		return err
 	}

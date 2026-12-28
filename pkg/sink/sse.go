@@ -1,6 +1,7 @@
 package sink
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -162,6 +163,22 @@ func (s *SseServerSink) SetAuthenticator(auth *Authenticator) {
 	s.auth = auth
 }
 
+// SetMaxClients limits concurrent SSE subscribers. Zero or a negative value
+// disables the cap.
+func (s *SseServerSink) SetMaxClients(n int) { s.hub.setMaxClients(n) }
+
+// SetClientBuffer sets the per-client live queue depth.
+func (s *SseServerSink) SetClientBuffer(n int) { s.hub.setClientBuffer(n) }
+
+// SetReplayCapacity changes how many recent records are retained for replay.
+func (s *SseServerSink) SetReplayCapacity(n int) { s.hub.setReplayCapacity(n) }
+
+// BroadcastMetrics returns this hub's active-client and drop counters.
+func (s *SseServerSink) BroadcastMetrics() BroadcastMetrics { return s.hub.metrics() }
+
+// SubscriberCount reports how many SSE clients are subscribed.
+func (s *SseServerSink) SubscriberCount() int { return s.hub.clientCount() }
+
 // Emit implements stream.Sink.
 func (s *SseServerSink) Emit(r stream.Record) error {
 	if strings.ContainsAny(r.ID, "\r\n\x00") || r.ID == "" {
@@ -258,6 +275,9 @@ func (s *SseServerSink) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, errReplayExpired) {
 			code = http.StatusConflict
 		}
+		if errors.Is(err, errTooManyClients) {
+			w.Header().Set("Retry-After", "1")
+		}
 		http.Error(w, err.Error(), code)
 		return
 	}
@@ -286,6 +306,13 @@ func (s *SseServerSink) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		case m, ok := <-c.queue:
 			if !ok {
+				if c.Lagged() {
+					payload, _ := json.Marshal(struct {
+						Reason          string `json:"reason"`
+						LastDeliveredID string `json:"last_delivered_id"`
+					}{Reason: "lagged", LastDeliveredID: c.LastDeliveredID()})
+					_ = write("event: lagged\ndata: " + string(payload) + "\n\n")
+				}
 				return
 			}
 			if err := write("id: " + m.id + "\ndata: " + string(m.data) + "\n\n"); err != nil {

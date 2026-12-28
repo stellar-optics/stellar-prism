@@ -1,7 +1,10 @@
 package cli
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -61,6 +64,7 @@ type stateExport struct {
 // stateCmdFlags are the options every prism state subcommand shares.
 type stateCmdFlags struct {
 	stateFile string
+	network   string
 
 	redisURL string
 	redisKey string
@@ -266,7 +270,7 @@ func (f *stateCmdFlags) openBackend(allowMissing bool) (*stateBackend, error) {
 		if source == nil {
 			return nil, fmt.Errorf("%s is encrypted: pass --state-passphrase-env, --state-passphrase-file or --state-kms-provider (or set $PRISM_STATE_KEY)", f.stateFile)
 		}
-		enc, err := stream.NewEncryptedStateStore(f.stateFile, source)
+		enc, err := openStateEncryptedStore(f.stateFile, source, f.network)
 		if err != nil {
 			return nil, err
 		}
@@ -331,9 +335,9 @@ The runbook is docs/operations/state_recovery.md.`,
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
 	cmd.AddCommand(
-		newStateInspectCmd(stdout),
-		newStateVerifyCmd(stdout),
-		newStateExportCmd(stdout, stderr),
+		newStateInspectCmd(g, stdout),
+		newStateVerifyCmd(g, stdout),
+		newStateExportCmd(g, stdout, stderr),
 		newStateImportCmd(g, stdout),
 		newStateResetCmd(g, stdout),
 		newStateRekeyCmd(g, stdout),
@@ -351,8 +355,8 @@ func withBackend(f *stateCmdFlags, allowMissing bool, fn func(*stateBackend) err
 	return fn(b)
 }
 
-func newStateInspectCmd(stdout io.Writer) *cobra.Command {
-	f := &stateCmdFlags{}
+func newStateInspectCmd(g *globalFlags, stdout io.Writer) *cobra.Command {
+	f := &stateCmdFlags{network: g.network}
 	cmd := &cobra.Command{
 		Use:   "inspect",
 		Short: "Show what a state backend holds",
@@ -536,8 +540,8 @@ type stateProblem struct {
 	Message  string `json:"message"`
 }
 
-func newStateVerifyCmd(stdout io.Writer) *cobra.Command {
-	f := &stateCmdFlags{}
+func newStateVerifyCmd(g *globalFlags, stdout io.Writer) *cobra.Command {
+	f := &stateCmdFlags{network: g.network}
 	cmd := &cobra.Command{
 		Use:   "verify",
 		Short: "Check a state backend for corruption and inconsistencies",
@@ -728,8 +732,8 @@ func verifyState(ctx context.Context, b *stateBackend) (problems []stateProblem,
 	return problems, checked, nil
 }
 
-func newStateExportCmd(stdout, stderr io.Writer) *cobra.Command {
-	f := &stateCmdFlags{}
+func newStateExportCmd(g *globalFlags, stdout, stderr io.Writer) *cobra.Command {
+	f := &stateCmdFlags{network: g.network}
 	var output string
 	cmd := &cobra.Command{
 		Use:   "export",
@@ -820,7 +824,7 @@ func (f *stateCmdFlags) backup(w io.Writer, b *stateBackend) error {
 }
 
 func newStateImportCmd(g *globalFlags, stdout io.Writer) *cobra.Command {
-	f := &stateCmdFlags{}
+	f := &stateCmdFlags{network: g.network}
 	cmd := &cobra.Command{
 		Use:   "import FILE",
 		Short: "Replace a backend's state with a prism state export",
@@ -945,13 +949,49 @@ func importState(ctx context.Context, w io.Writer, g *globalFlags, f *stateCmdFl
 
 // newJournal creates the journal a new --state-file import writes:
 // encrypted when key flags were given, plaintext otherwise.
+// openStateEncryptedStore opens an encrypted journal for a state command.
+//
+// Streaming commands bind entries to the network identity. Files written by
+// older library callers (or tests) may still carry the empty identity; when
+// the first entry is bound to that empty identity, the state command opens
+// it with the same identity so inspect/verify/rekey keep working.
+func openStateEncryptedStore(path string, source stream.KeySource, network string) (*stream.EncryptedStateStore, error) {
+	pass := stateNetworkPassphrase(network)
+	if pass != "" {
+		if data, err := os.ReadFile(path); err == nil {
+			scanner := bufio.NewScanner(bytes.NewReader(data))
+			for scanner.Scan() {
+				line := bytes.TrimSpace(scanner.Bytes())
+				if len(line) == 0 {
+					continue
+				}
+				var env struct {
+					Alg         string `json:"alg"`
+					NetworkHash string `json:"network_hash"`
+				}
+				if json.Unmarshal(line, &env) == nil && env.Alg == "" {
+					if env.NetworkHash == fmt.Sprintf("%x", sha256.Sum256(nil)) {
+						pass = ""
+					}
+					break
+				}
+			}
+		}
+	}
+	return stream.NewEncryptedStateStoreWithOptions(path, source, stream.EncryptedStateOptions{
+		NetworkPassphrase: pass,
+	})
+}
+
 func (f *stateCmdFlags) newJournal(path string) (stream.JournalStore, error) {
 	if f.key.configured() {
 		source, err := f.key.source()
 		if err != nil {
 			return nil, err
 		}
-		return stream.NewEncryptedStateStore(path, source)
+		return stream.NewEncryptedStateStoreWithOptions(path, source, stream.EncryptedStateOptions{
+			NetworkPassphrase: stateNetworkPassphrase(f.network),
+		})
 	}
 	return stream.NewSharedFileMetadataStore(path)
 }
@@ -987,7 +1027,7 @@ func sortedKeys[V any](m map[string]V) []string {
 }
 
 func newStateResetCmd(g *globalFlags, stdout io.Writer) *cobra.Command {
-	f := &stateCmdFlags{}
+	f := &stateCmdFlags{network: g.network}
 	cmd := &cobra.Command{
 		Use:   "reset",
 		Short: "Forget saved positions, or release a stuck lease",
@@ -1134,7 +1174,7 @@ func resetState(ctx context.Context, w io.Writer, g *globalFlags, f *stateCmdFla
 }
 
 func newStateRekeyCmd(g *globalFlags, stdout io.Writer) *cobra.Command {
-	f := &stateCmdFlags{}
+	f := &stateCmdFlags{network: g.network}
 	next := &stateKeyFlags{}
 	cmd := &cobra.Command{
 		Use:   "rekey",

@@ -3,6 +3,7 @@ package sink
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"sort"
 	"strings"
@@ -90,6 +91,18 @@ func (s *WebSocketServerSink) SetAllowedOrigins(origins []string) {
 func (s *WebSocketServerSink) SetAuthenticator(auth *Authenticator) {
 	s.auth = auth
 }
+
+// SetMaxClients limits concurrent WebSocket subscribers. Zero disables the cap.
+func (s *WebSocketServerSink) SetMaxClients(n int) { s.hub.setMaxClients(n) }
+
+// SetClientBuffer sets the per-client live queue depth.
+func (s *WebSocketServerSink) SetClientBuffer(n int) { s.hub.setClientBuffer(n) }
+
+// SetReplayCapacity changes how many recent records are retained for replay.
+func (s *WebSocketServerSink) SetReplayCapacity(n int) { s.hub.setReplayCapacity(n) }
+
+// BroadcastMetrics returns this hub's active-client and drop counters.
+func (s *WebSocketServerSink) BroadcastMetrics() BroadcastMetrics { return s.hub.metrics() }
 
 // Emit implements stream.Sink.
 func (s *WebSocketServerSink) Emit(r stream.Record) error { return s.hub.emit(r) }
@@ -461,6 +474,9 @@ func (s *WebSocketServerSink) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
+		if errors.Is(err, errTooManyClients) {
+			w.Header().Set("Retry-After", "1")
+		}
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return
 	}
@@ -585,6 +601,11 @@ func (s *WebSocketServerSink) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 			}
 		case m, ok := <-c.queue:
 			if !ok {
+				if c.Lagged() {
+					msg := websocket.FormatCloseMessage(WSCloseLagged,
+						fmt.Sprintf("lagged: last delivered id %s", c.LastDeliveredID()))
+					_ = conn.WriteControl(websocket.CloseMessage, msg, time.Now().Add(5*time.Second))
+				}
 				return
 			}
 			if match(m.record) {

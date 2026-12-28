@@ -236,38 +236,43 @@ func isTerminalWriter(w io.Writer) bool {
 
 // globalFlags holds options shared by every subcommand.
 type globalFlags struct {
-	dryRun                bool
-	serveSSE              string
-	serveWS               string
-	serveGRPC             string
-	serveReflection       string
-	grpcSlowClient        string
-	grpcQueueSize         int
-	tlsCert               string
-	tlsKey                string
-	tlsAutoReload         bool
-	tlsClientCA           string
-	serveAuthToken        string
-	serveAllowedOrigins   []string
-	serveTokenTTL         time.Duration
-	serveTokenScope       string
-	serveTokenFile        string
-	serveJWKSURL          string
-	serveJWTIssuer        string
-	serveJWTAudience      string
-	serveGRPCMaxRecvBytes int
-	serveGRPCMaxSendBytes int
-	serveGRPCMaxStreams   uint32
-	serveGRPCMaxConnIdle  time.Duration
-	serveGRPCMaxConnAge   time.Duration
-	serveGRPCKeepalive    time.Duration
-	serveGRPCKeepaliveTO  time.Duration
-	serveGRPCReflection   bool
-	onAuthReject          func()
-	onAuthClient          func(clientID, transport, outcome string)
-	network               string
-	skipNetworkCheck      bool
-	strictProtocol        bool
+	dryRun                 bool
+	serveSSE               string
+	serveWS                string
+	serveGRPC              string
+	serveReflection        string
+	grpcSlowClient         string
+	grpcQueueSize          int
+	tlsCert                string
+	tlsKey                 string
+	tlsAutoReload          bool
+	tlsClientCA            string
+	serveAuthToken         string
+	serveAuthTokenFile     string
+	insecureAllowPlaintext bool
+	serveMaxClients        int
+	serveClientBuffer      int
+	serveHistory           int
+	serveAllowedOrigins    []string
+	serveTokenTTL          time.Duration
+	serveTokenScope        string
+	serveTokenFile         string
+	serveJWKSURL           string
+	serveJWTIssuer         string
+	serveJWTAudience       string
+	serveGRPCMaxRecvBytes  int
+	serveGRPCMaxSendBytes  int
+	serveGRPCMaxStreams    uint32
+	serveGRPCMaxConnIdle   time.Duration
+	serveGRPCMaxConnAge    time.Duration
+	serveGRPCKeepalive     time.Duration
+	serveGRPCKeepaliveTO   time.Duration
+	serveGRPCReflection    bool
+	onAuthReject           func()
+	onAuthClient           func(clientID, transport, outcome string)
+	network                string
+	skipNetworkCheck       bool
+	strictProtocol         bool
 	// color is one of "auto", "always" or "never", matching lens.
 	color string
 	// rpcURLs overrides the endpoints; empty falls back to the environment.
@@ -493,7 +498,12 @@ redacted before anything is written.`,
 	root.PersistentFlags().StringVar(&g.tlsKey, "tls-key", "", "path to TLS private key file (PEM)")
 	root.PersistentFlags().BoolVar(&g.tlsAutoReload, "tls-auto-reload", false, "dynamically reload TLS certificate on file change")
 	root.PersistentFlags().StringVar(&g.tlsClientCA, "tls-client-ca", "", "require and verify client certificates signed by this CA (PEM); enables mTLS")
-	root.PersistentFlags().StringVar(&g.serveAuthToken, "serve-auth-token", "", "require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN)")
+	root.PersistentFlags().StringVar(&g.serveAuthToken, "serve-auth-token", "", "require Authorization: Bearer <token> on served SSE, WebSocket and gRPC endpoints (default $PRISM_SERVE_AUTH_TOKEN; prefer --serve-auth-token-file)")
+	root.PersistentFlags().StringVar(&g.serveAuthTokenFile, "serve-auth-token-file", "", "path to a file containing the bearer token (must be mode 0600; default $PRISM_SERVE_AUTH_TOKEN_FILE)")
+	root.PersistentFlags().BoolVar(&g.insecureAllowPlaintext, "insecure-allow-plaintext", false, "allow bearer-token authentication on a non-loopback plaintext listener (unsafe; prefer TLS)")
+	root.PersistentFlags().IntVar(&g.serveMaxClients, "serve-max-clients", 1024, "maximum concurrent SSE/WebSocket subscribers (0 disables the cap)")
+	root.PersistentFlags().IntVar(&g.serveClientBuffer, "serve-client-buffer", 64, "per-client SSE/WebSocket live queue depth")
+	root.PersistentFlags().IntVar(&g.serveHistory, "serve-history", 1024, "number of recent records retained for SSE/WebSocket replay")
 	root.PersistentFlags().StringSliceVar(&g.serveAllowedOrigins, "serve-allowed-origins", nil, "allowed Origin headers for served SSE and WebSocket endpoints")
 	root.PersistentFlags().DurationVar(&g.serveTokenTTL, "serve-token-ttl", 15*time.Minute, "lifetime for minted browser URL tokens")
 	root.PersistentFlags().StringVar(&g.serveTokenScope, "serve-token-scope", "*", "scope for minted browser URL tokens (sse, ws, or *)")

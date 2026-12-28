@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"bufio"
+	"compress/gzip"
 	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -182,15 +185,47 @@ func openAuditInput(inputFile string, args []string) (io.Reader, func(), error) 
 	if path == "" && len(args) > 0 && args[0] != "-" {
 		path = args[0]
 	}
-	if path == "" {
-		return os.Stdin, func() {}, nil
+	var (
+		file   *os.File
+		closer io.Closer
+	)
+	if path == "" || path == "-" {
+		file = os.Stdin
+	} else {
+		var err error
+		file, err = os.Open(path)
+		if err != nil {
+			return nil, nil, fmt.Errorf("opening input file: %w", err)
+		}
+		closer = file
 	}
 
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, nil, fmt.Errorf("opening input file: %w", err)
+	reader := bufio.NewReader(file)
+	gzipped := strings.EqualFold(filepath.Ext(path), ".gz")
+	if !gzipped {
+		if magic, err := reader.Peek(2); err == nil && len(magic) == 2 && magic[0] == 0x1f && magic[1] == 0x8b {
+			gzipped = true
+		}
 	}
-	return file, func() { _ = file.Close() }, nil
+	if gzipped {
+		gz, err := gzip.NewReader(reader)
+		if err != nil {
+			if closer != nil {
+				_ = closer.Close()
+			}
+			return nil, nil, fmt.Errorf("opening gzip input: %w", err)
+		}
+		return gz, func() {
+			_ = gz.Close()
+			if closer != nil {
+				_ = closer.Close()
+			}
+		}, nil
+	}
+	if closer == nil {
+		return reader, func() {}, nil
+	}
+	return reader, func() { _ = closer.Close() }, nil
 }
 
 // readAuditPublicKey reads a PEM encoded Ed25519 public key.
@@ -256,21 +291,37 @@ func printAuditVerification(writer io.Writer, report *sink.AuditVerification) {
 	fmt.Fprintln(writer, "audit-verify: the trail was tampered with")
 }
 
+// maxAuditLineBytes bounds one NDJSON line read by `prism audit`. A record
+// is normally a few KB; an oversized line is reported instead of allocating
+// without bound.
+const maxAuditLineBytes = 1 << 20
+
 // auditStream validates NDJSON stream integrity and reports anomalies.
+//
+// Records are processed one line at a time as they arrive, so memory use is
+// bounded by the scanner buffer plus the anomalies reported, independent of
+// the input file size.
 func auditStream(reader io.Reader, writer io.Writer, cmd *cobra.Command) error {
-	// Read all lines from the stream
-	lines, err := readNDJSONLines(reader)
-	if err != nil {
-		return fmt.Errorf("reading NDJSON stream: %w", err)
+	state := newAuditAccumulator()
+	scanner := bufio.NewScanner(reader)
+	scanner.Buffer(make([]byte, 0, 64*1024), maxAuditLineBytes)
+	for scanner.Scan() {
+		trimmed := strings.TrimSpace(scanner.Text())
+		if trimmed == "" {
+			continue
+		}
+		state.processLine(trimmed)
+	}
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("reading NDJSON stream (maximum line length %d bytes): %w", maxAuditLineBytes, err)
 	}
 
-	if len(lines) == 0 {
+	if state.result.TotalRecords == 0 {
 		fmt.Fprintf(writer, "audit: no records found in stream\n")
 		return nil
 	}
 
-	// Audit the stream
-	auditResult := auditLines(lines)
+	auditResult := state.resultPtr()
 
 	// Print results
 	if auditResult.HasAnomalies {
@@ -287,103 +338,117 @@ func auditStream(reader io.Reader, writer io.Writer, cmd *cobra.Command) error {
 	return nil
 }
 
-// readNDJSONLines reads all NDJSON lines from a reader.
+// readNDJSONLines reads NDJSON lines from a reader. It is kept for callers
+// that need the lines in memory; auditStream uses the streaming path above.
 func readNDJSONLines(reader io.Reader) ([]string, error) {
-	data, err := io.ReadAll(reader)
-	if err != nil {
-		return nil, err
-	}
-
+	scanner := bufio.NewScanner(reader)
+	scanner.Buffer(make([]byte, 0, 64*1024), maxAuditLineBytes)
 	var lines []string
-	rawLines := strings.Split(string(data), "\n")
-	for _, line := range rawLines {
-		trimmed := strings.TrimSpace(line)
+	for scanner.Scan() {
+		trimmed := strings.TrimSpace(scanner.Text())
 		if trimmed != "" {
 			lines = append(lines, trimmed)
 		}
 	}
-
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("line exceeds maximum length %d bytes: %w", maxAuditLineBytes, err)
+	}
 	return lines, nil
+}
+
+// auditAccumulator keeps the constant-size state needed to audit a stream.
+// It never stores historical IDs or lines: IDs must be strictly increasing,
+// so a duplicate is always a repeat of the immediately previous ID, and only
+// the previous ID's line number is needed to report where it was first seen.
+type auditAccumulator struct {
+	result     auditResult
+	lastID     string
+	lastIDLine int
+	ledgerMin  uint32
+	ledgerMax  uint32
+}
+
+func newAuditAccumulator() *auditAccumulator {
+	return &auditAccumulator{ledgerMin: ^uint32(0)}
+}
+
+func (a *auditAccumulator) processLine(line string) {
+	a.result.TotalRecords++
+	lineNumber := a.result.TotalRecords
+
+	var record recordInfo
+	if err := parseNDJSONLine(line, &record); err != nil {
+		a.result.Anomalies = append(a.result.Anomalies, anomalyInfo{
+			Type:     "parse_error",
+			Line:     lineNumber,
+			Message:  fmt.Sprintf("failed to parse NDJSON line: %v", err),
+			Severity: "error",
+		})
+		return
+	}
+
+	if record.Ledger == 0 {
+		a.result.Anomalies = append(a.result.Anomalies, anomalyInfo{
+			Type:     "missing_ledger",
+			Line:     lineNumber,
+			Message:  "record missing ledger field",
+			Severity: "error",
+		})
+		return
+	}
+	if record.Ledger < a.ledgerMax && a.ledgerMax != 0 {
+		a.result.Anomalies = append(a.result.Anomalies, anomalyInfo{
+			Type:     "gap",
+			Line:     lineNumber,
+			Message:  fmt.Sprintf("ledger gap: expected ledger >= %d, got %d", a.ledgerMax, record.Ledger),
+			Severity: "warning",
+		})
+	}
+	if record.Ledger > a.ledgerMax {
+		a.ledgerMax = record.Ledger
+	}
+	if record.Ledger < a.ledgerMin {
+		a.ledgerMin = record.Ledger
+	}
+
+	if a.lastID != "" {
+		if record.ID == a.lastID {
+			a.result.Anomalies = append(a.result.Anomalies, anomalyInfo{
+				Type:     "duplicate_id",
+				Line:     lineNumber,
+				Message:  fmt.Sprintf("duplicate event ID: %s (first seen at line %d)", record.ID, a.lastIDLine),
+				Severity: "error",
+			})
+		} else if record.ID < a.lastID {
+			a.result.Anomalies = append(a.result.Anomalies, anomalyInfo{
+				Type:     "out_of_order",
+				Line:     lineNumber,
+				Message:  fmt.Sprintf("out-of-order event ID: %s (previous was %s)", record.ID, a.lastID),
+				Severity: "error",
+			})
+		}
+	}
+	a.lastID = record.ID
+	a.lastIDLine = lineNumber
+	a.result.HasAnomalies = len(a.result.Anomalies) > 0
+}
+
+func (a *auditAccumulator) resultPtr() *auditResult {
+	a.result.HasAnomalies = len(a.result.Anomalies) > 0
+	return &a.result
 }
 
 // auditLines performs the actual audit checks on NDJSON lines.
 func auditLines(lines []string) *auditResult {
-	result := &auditResult{
-		TotalRecords: len(lines),
-	}
-
-	// Track state for auditing
-	var lastID string
-	var seenIDs = make(map[string]int) // ID -> line number (1-indexed)
-	var anomalies []anomalyInfo
-	var ledgerMin = ^uint32(0) // max uint32
-	var ledgerMax uint32
-
-	for i, line := range lines {
-		// Parse the NDJSON line - extract ID and Ledger fields
-		var record recordInfo
-		if err := parseNDJSONLine(line, &record); err != nil {
-			// If we can't parse, skip this line
-			anomalies = append(anomalies, anomalyInfo{
-				Type:     "parse_error",
-				Line:     i + 1, // 1-indexed
-				Message:  fmt.Sprintf("failed to parse NDJSON line: %v", err),
-				Severity: "error",
-			})
+	state := newAuditAccumulator()
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
 			continue
 		}
-
-		// Check ledger sequence continuity
-		if record.Ledger == 0 {
-			anomalies = append(anomalies, anomalyInfo{
-				Type:     "missing_ledger",
-				Line:     i + 1,
-				Message:  "record missing ledger field",
-				Severity: "error",
-			})
-			continue
-		}
-		if record.Ledger < ledgerMax && ledgerMax != 0 {
-			anomalies = append(anomalies, anomalyInfo{
-				Type:     "gap",
-				Line:     i + 1,
-				Message:  fmt.Sprintf("ledger gap: expected ledger >= %d, got %d", ledgerMax, record.Ledger),
-				Severity: "warning",
-			})
-		}
-		if record.Ledger > ledgerMax {
-			ledgerMax = record.Ledger
-		}
-		if record.Ledger < ledgerMin {
-			ledgerMin = record.Ledger
-		}
-
-		// Check ID ordering (must be strictly increasing)
-		if lastID != "" {
-			if record.ID == lastID {
-				anomalies = append(anomalies, anomalyInfo{
-					Type:     "duplicate_id",
-					Line:     i + 1,
-					Message:  fmt.Sprintf("duplicate event ID: %s (first seen at line %d)", record.ID, seenIDs[record.ID]),
-					Severity: "error",
-				})
-			} else if record.ID < lastID {
-				anomalies = append(anomalies, anomalyInfo{
-					Type:     "out_of_order",
-					Line:     i + 1,
-					Message:  fmt.Sprintf("out-of-order event ID: %s (previous was %s)", record.ID, lastID),
-					Severity: "error",
-				})
-			}
-		}
-		lastID = record.ID
-		seenIDs[record.ID] = i + 1 // 1-indexed
+		state.processLine(trimmed)
 	}
-
-	result.Anomalies = anomalies
-	result.HasAnomalies = len(anomalies) > 0
-
-	return result
+	return state.resultPtr()
 }
 
 // auditResult holds the results of an audit check.

@@ -429,7 +429,7 @@ func (s *EncryptedStateStore) writeSealed(entries []CursorMetadata) error {
 	}
 	var buf bytes.Buffer
 	buf.Write(header)
-	for _, meta := range entries {
+	for i, meta := range entries {
 		if meta.RecordedAt.IsZero() {
 			meta.RecordedAt = time.Now().UTC()
 		}
@@ -437,14 +437,18 @@ func (s *EncryptedStateStore) writeSealed(entries []CursorMetadata) error {
 		if err != nil {
 			return fmt.Errorf("encoding cursor metadata: %w", err)
 		}
-		sealed, err := s.seal(plain)
+		sealed, err := s.seal(plain, meta.Key, uint64(i+1))
 		if err != nil {
 			return err
 		}
 		buf.Write(sealed)
 		buf.WriteByte('\n')
 	}
-	return replaceFileAtomic(s.path, buf.Bytes(), ".rekey-*")
+	if err := replaceFileAtomic(s.path, buf.Bytes(), ".rekey-*"); err != nil {
+		return err
+	}
+	s.highWater = uint64(len(entries))
+	return nil
 }
 
 // replaceFileAtomic replaces path with data through a synced temporary file
